@@ -14,31 +14,51 @@ from typing import Any, AsyncIterator
 
 from tomato.config import ProviderConfig
 
-# Status codes where trying again (or trying another provider) can help.
-# 429 = rate limited, 408 = request timeout, 5xx = the provider's server broke.
-RETRYABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504}
+# Errors fall into three groups, and each group gets a different reaction:
+#
+# 1. "Try the SAME provider again after a short wait": the provider is busy or
+#    had a hiccup. 429 = rate limited, 408 = timeout, 5xx = server broke,
+#    529 = Anthropic "overloaded". Network errors and timeouts also go here.
+RETRY_SAME_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+# 2. "The request itself is bad": another provider would reject it too, so we
+#    stop and tell the client. 400 = bad request, 413 = too large, 422 = invalid.
+CLIENT_ERROR_STATUSES = {400, 413, 422}
+# 3. Anything else (401/403 = OUR provider key is wrong, 404 = model missing):
+#    not the client's fault, and retrying the same provider won't help, so
+#    skip straight to the next provider.
 
 
 class ProviderError(Exception):
-    """Raised when a provider call fails.
-
-    `retryable` tells the router whether falling back to another provider makes
-    sense. A 400 (bad request) is our fault or the client's: another provider
-    would reject it too, so it is NOT retryable. A 429 or 503 is the provider's
-    problem, so it IS retryable.
-    """
+    """Raised when a provider call fails. The router reads `retry_same` and
+    `is_client_error` to decide what to do next."""
 
     def __init__(self, provider: str, message: str, status: int | None = None,
-                 retryable: bool = True):
+                 retry_same: bool = True, retry_after_s: float | None = None):
         super().__init__(f"[{provider}] {message}")
         self.provider = provider
         self.status = status
-        self.retryable = retryable
+        self.retry_same = retry_same
+        self.retry_after_s = retry_after_s
+
+    @property
+    def is_client_error(self) -> bool:
+        return self.status in CLIENT_ERROR_STATUSES
 
 
-def error_from_status(provider: str, status: int, body: str) -> ProviderError:
+def _parse_retry_after(value: str | None) -> float | None:
+    """Providers sometimes say how long to wait ('Retry-After: 2'). We only
+    understand the plain-seconds form; anything else is ignored."""
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def error_from_status(provider: str, status: int, body: str,
+                      retry_after: str | None = None) -> ProviderError:
     return ProviderError(provider, f"HTTP {status}: {body[:300]}", status=status,
-                         retryable=status in RETRYABLE_STATUSES)
+                         retry_same=status in RETRY_SAME_STATUSES or status >= 500,
+                         retry_after_s=_parse_retry_after(retry_after))
 
 
 @dataclass

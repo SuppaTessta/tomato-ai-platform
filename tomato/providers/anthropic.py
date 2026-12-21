@@ -235,7 +235,7 @@ class StreamTranslator:
             return [usage_chunk]
         if etype == "error":
             err = event.get("error", {})
-            raise ProviderError("anthropic", f"stream error: {err}", retryable=True)
+            raise ProviderError("anthropic", f"stream error: {err}", retry_same=True)
         return []  # "ping" and anything new we don't know yet
 
 
@@ -253,11 +253,12 @@ class AnthropicProvider(Provider):
         try:
             resp = await self.client.post("/v1/messages", json=req)
         except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"timeout: {e!r}", retry_same=True) from e
         except httpx.TransportError as e:
-            raise ProviderError(self.name, f"network error: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"network error: {e!r}", retry_same=True) from e
         if resp.status_code >= 400:
-            raise error_from_status(self.name, resp.status_code, resp.text)
+            raise error_from_status(self.name, resp.status_code, resp.text,
+                                    resp.headers.get("retry-after"))
         return from_anthropic_response(resp.json(), body["model"])
 
     async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
@@ -266,21 +267,22 @@ class AnthropicProvider(Provider):
         try:
             resp = await self.client.send(request, stream=True)
         except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"timeout: {e!r}", retry_same=True) from e
         except httpx.TransportError as e:
-            raise ProviderError(self.name, f"network error: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"network error: {e!r}", retry_same=True) from e
 
         translator = StreamTranslator(body["model"])
         try:
             if resp.status_code >= 400:
                 text = (await resp.aread()).decode(errors="replace")
-                raise error_from_status(self.name, resp.status_code, text)
+                raise error_from_status(self.name, resp.status_code, text,
+                                        resp.headers.get("retry-after"))
             async for line in resp.aiter_lines():
                 if line.startswith("data:"):
                     for chunk in translator.handle(json.loads(line[5:].strip())):
                         yield chunk
         except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout mid-stream: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"timeout mid-stream: {e!r}", retry_same=True) from e
         finally:
             await resp.aclose()
 

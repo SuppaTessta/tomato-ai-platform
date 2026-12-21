@@ -19,3 +19,11 @@ shell access.
 
 **Not delegated:** choosing the scope and priorities, the provider accounts and
 keys, and the final review of every file before submission.
+
+## M2: routing and resilience (21 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Error classes, backoff, breaker design | Proposed the three error groups, jittered backoff and a Redis breaker; alternatives written up in DECISIONS.md (D15–D23) | Design reviewed against the brief's M2 wording |
+| Code: executor, breaker, latency, routes | Wrote it | 23 new tests (38 total), including concurrent half-open probes and Redis-down behaviour; live curl demo of chaos, retry, breaker opening |
+| Mock failure switches | Added `[mock-a:fail=503]`-style switches so every failure path is testable without real outages | Used by the tests |

@@ -6,12 +6,14 @@ exact outputs. It is switched off on the live server (MOCK_PROVIDER_ENABLED).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import time
 import uuid
 from typing import Any, AsyncIterator
 
-from tomato.providers.base import Provider
+from tomato.providers.base import Provider, ProviderError, error_from_status
 
 
 def _last_user_text(body: dict[str, Any]) -> str:
@@ -29,6 +31,23 @@ def _count_tokens(text: str) -> int:
 
 
 class MockProvider(Provider):
+    """Test-only switches, written anywhere inside a message's text:
+        [mock-a:fail=503]   mock-a answers with HTTP 503 (any status works)
+        [mock-a:timeout]    mock-a raises a timeout
+        [mock-a:slow=300]   mock-a waits 300 ms before answering
+    Each switch only affects the provider it names.
+    """
+
+    async def _maybe_misbehave(self, body: dict[str, Any]) -> None:
+        text = json.dumps(body.get("messages", []))
+        tag = re.escape(self.name)
+        if m := re.search(rf"\[{tag}:slow=(\d+)\]", text):
+            await asyncio.sleep(int(m.group(1)) / 1000)
+        if re.search(rf"\[{tag}:timeout\]", text):
+            raise ProviderError(self.name, "timeout (simulated)", retry_same=True)
+        if m := re.search(rf"\[{tag}:fail=(\d+)\]", text):
+            raise error_from_status(self.name, int(m.group(1)), "simulated failure")
+
     def _plan(self, body: dict[str, Any]) -> tuple[str | None, dict | None]:
         """Decide the reply: (text, tool_call). Calls the first tool once, if
         tools were given and no tool result has come back yet."""
@@ -47,6 +66,7 @@ class MockProvider(Provider):
                 "total_tokens": prompt + completion}
 
     async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        await self._maybe_misbehave(body)
         text, tool_call = self._plan(body)
         message: dict[str, Any] = {"role": "assistant", "content": text}
         if tool_call:
@@ -60,6 +80,7 @@ class MockProvider(Provider):
         }
 
     async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        await self._maybe_misbehave(body)
         text, tool_call = self._plan(body)
         cid, created, model = "chatcmpl-" + uuid.uuid4().hex, int(time.time()), body["model"]
 

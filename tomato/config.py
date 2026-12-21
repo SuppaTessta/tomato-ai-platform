@@ -42,6 +42,22 @@ class Settings:
     provider_timeout_s: float = field(default_factory=lambda: float(os.getenv("PROVIDER_TIMEOUT_S", "30")))
     admin_token: str = field(default_factory=lambda: os.getenv("ADMIN_TOKEN", ""))
 
+    # --- Resilience (M2) ---
+    # Tries per provider before moving to the next one (1 = no retry).
+    max_attempts_per_provider: int = field(default_factory=lambda: int(os.getenv("MAX_ATTEMPTS_PER_PROVIDER", "2")))
+    # Wait before a retry: base * 2^attempt, plus random jitter, capped at max.
+    backoff_base_ms: int = field(default_factory=lambda: int(os.getenv("BACKOFF_BASE_MS", "200")))
+    backoff_max_ms: int = field(default_factory=lambda: int(os.getenv("BACKOFF_MAX_MS", "2000")))
+    # A streaming provider that sends nothing for this long is treated as failed.
+    first_chunk_timeout_s: float = field(default_factory=lambda: float(os.getenv("FIRST_CHUNK_TIMEOUT_S", "15")))
+    # Circuit breaker: open after N failures inside the window, stay open for cooldown.
+    cb_failure_threshold: int = field(default_factory=lambda: int(os.getenv("CB_FAILURE_THRESHOLD", "5")))
+    cb_window_s: int = field(default_factory=lambda: int(os.getenv("CB_WINDOW_S", "30")))
+    cb_cooldown_ms: int = field(default_factory=lambda: int(os.getenv("CB_COOLDOWN_MS", "20000")))
+    # Should chaos-header failures count towards the shared circuit breaker?
+    # Off by default: a test request must not take a provider offline for every team.
+    chaos_trips_breaker: bool = field(default_factory=lambda: _bool("CHAOS_TRIPS_BREAKER"))
+
     def providers(self) -> list[ProviderConfig]:
         """Build the list of providers that have an API key set.
 

@@ -93,3 +93,68 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - Rupee prices per million tokens are env settings with placeholder defaults.
   They must be set from each provider's pricing page before budgets (M3) go
   live.
+
+## M2: routing and resilience (21 Dec 2026)
+
+### D15. Three kinds of provider error, three reactions
+- **Retry the same provider** after a backoff: 408, 409, 425, 429, 5xx, 529,
+  timeouts, network errors (temporary trouble).
+- **Skip straight to the next provider:** 401/403/404 and anything unexpected
+  (our key or config for that provider is wrong; retrying can't fix it).
+- **Stop and tell the client:** 400/413/422 (the request itself is bad, and
+  every provider would refuse it).
+- **Rejected:** "retry everything" (wastes time on errors that can't heal and
+  hides client bugs); "fall back on everything including 400" (sends a broken
+  request to every provider and returns a confusing error).
+
+### D16. Backoff: exponential with full jitter, honouring Retry-After up to a cap
+- Wait a random time between 0 and `200 ms × 2^attempt`, capped at 2 s.
+- **Rejected:** fixed delays (many clients retry at the same moment and hit the
+  provider together: the "thundering herd"); no delay (hammers a provider that
+  is already struggling).
+- If the provider sends `Retry-After` longer than the cap, we don't wait;
+  falling back to another provider is faster for the user.
+
+### D17. Circuit breaker state lives in Redis
+- Closed → Open after 5 failures in 30 s → Half-open after a 20 s cooldown →
+  exactly one probe request decides Closed or Open again.
+- **Rejected:** in-process state (each of the gateway's worker processes would
+  learn about an outage separately); counting failures forever (an old blip
+  would trip the breaker days later, so failures expire after the window).
+- The single probe uses Redis `SET NX` ("set only if not already set"): an
+  atomic way to let exactly one request through, even across processes.
+- If Redis is down, the breaker **fails open** (allows traffic). Losing the
+  breaker is better than blocking every LLM call.
+
+### D18. Chaos header does not trip the shared breaker (configurable)
+- `X-Tomato-Chaos: fail-provider=<name>` fails that provider *for that request
+  only*, which is what the brief says. If chaos failures counted, a test
+  team could take a provider offline for all 40 real teams.
+- `CHAOS_TRIPS_BREAKER=true` turns it on if we want to demo the breaker with
+  chaos alone.
+
+### D19. Pinned models still get fallbacks
+- `"anthropic/claude-…"` tries Anthropic first, then others by policy.
+- **Trade-off:** availability over exactness. The response header
+  `X-Tomato-Fallback: true` makes the switch visible to the client.
+
+### D20. Streaming fallback only before the first chunk; first-chunk timeout 15 s
+- Once bytes reach the client we're committed (HTTP 200 already sent), so a
+  mid-stream failure becomes an SSE error event and a breaker failure.
+- A provider that sends nothing for 15 s counts as failed, so a hung provider
+  can't hold a request for the full 30 s timeout.
+
+### D21. "Fastest" = median of the last 50 time-to-first-byte samples
+- **Rejected:** average (one 20 s outlier distorts it for a long time); a
+  static ranking (providers' speed changes during the day).
+- Latency is only read from Redis when the policy is "fastest", keeping other
+  requests off that round trip.
+
+### D22. Named routes per team (`X-Tomato-Route`)
+- A route has its own policy and an optional provider allowlist (e.g. a
+  "pii-sensitive" route that may only use one provider). No header means the
+  team's default policy, as the brief requires for `"model": "auto"`.
+
+### D23. Last resort when every breaker is open
+- If every remaining provider was skipped only because its breaker was open,
+  try them once anyway rather than fail without trying anything.

@@ -30,7 +30,7 @@ services, so they can never slow down or break a team's LLM call.
 
 | Service | Job | Status |
 |---|---|---|
-| Gateway | OpenAI-compatible API; auth, routing, provider translation, streaming | Running |
+| Gateway | OpenAI-compatible API; auth, routing, fallback, circuit breaker, provider translation, streaming | Running |
 | Control plane | Teams, keys, budgets, policies, prompt registry, eval hooks, admin UI | Eval hooks only |
 | Trace worker | Reads trace events from a queue, writes them to Postgres | Planned |
 | Eval runner | Background jobs comparing prompt versions and models | Planned |
@@ -56,6 +56,29 @@ translates to and from its own API:
   (`message_start`, `content_block_delta`, …) become OpenAI chunks.
 
 Token usage is always taken from the provider's own numbers, never estimated.
+
+## Resilience (M2)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: 5 failures within 30 s
+    Open --> HalfOpen: 20 s cooldown passes
+    HalfOpen --> Closed: the single probe succeeds
+    HalfOpen --> Open: the single probe fails
+```
+
+For each provider in the fallback chain: chaos header → skip; breaker open →
+skip; call it; on 429/5xx/timeout retry once with jittered backoff; on
+401/403/404 move to the next provider; on 400/422 stop and return the error.
+Streams can only fall back before their first chunk (15 s first-chunk timeout).
+Breaker state and latency samples live in Redis so every gateway process
+shares them; if Redis is unreachable the breaker lets traffic through.
+
+```
+routes (id, team_id → teams, name, policy, providers[] NULL = all, UNIQUE(team_id, name))
+Redis: cb:<provider>:fails | :open_until | :probe     lat:<provider> (last 50 samples)
+```
 
 ## Trade-offs (so far)
 

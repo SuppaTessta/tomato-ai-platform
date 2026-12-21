@@ -16,7 +16,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | # | Requirement | Status |
 |---|---|---|
 | M1 | Gateway: chat completions, SSE streaming, tool calls, ≥2 providers, per-team keys | ✅ Done (Gemini, Anthropic, OpenRouter adapters; tested with mocks and the official OpenAI SDK) |
-| M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | 🟡 Policies done; fallback and chaos next |
+| M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | ✅ Done (cheapest / fastest / best-quality, named routes, Redis-backed breaker) |
 | M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ⬜ Planned |
 | M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ⬜ Planned |
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ⬜ Planned |
@@ -35,7 +35,12 @@ POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supporte
                                Authorization: Bearer <team api key>
                                model: "auto" (or any unknown name) = team routing policy
                                model: "<provider>/<model>" = pin a provider
+                               X-Tomato-Route: <name>   (optional named route)
+                               X-Tomato-Chaos: fail-provider=<name>   (test hook)
+                               Response headers: X-Tomato-Provider, -Model, -Route,
+                               -Fallback (true/false), -Attempts
 GET  /v1/models
+GET  /v1/providers/health      circuit state and median latency per provider
 POST /api/eval/team            {"rpm"?, "budget_inr"?, "blocked_topics"?} -> {"api_key"}
 GET  /api/eval/providers       -> {"providers": [...]}
 ```
@@ -82,6 +87,10 @@ tomato/
   teams.py               create team + key
   providers/             one adapter per LLM company, all speaking OpenAI format
   gateway/               data plane (hot path): /v1/chat/completions
+    routing.py           provider order per policy
+    executor.py          retries, backoff, fallback, chaos
+    breaker.py           circuit breaker (state in Redis)
+    latency.py           latency samples for the "fastest" policy
   control/               control plane: eval hooks, later admin and registry
 db/schema.sql            database tables
 deploy/Caddyfile         HTTPS front door and path routing

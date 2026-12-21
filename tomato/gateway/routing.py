@@ -44,18 +44,34 @@ def rank_by_policy(policy: str, providers: list[Provider],
 
 
 def candidates(requested_model: str, policy: str, providers: dict[str, Provider],
-               latency_ms: dict[str, float] | None = None) -> list[Target]:
-    """Return the ordered list of (provider, model) pairs to try."""
+               latency_ms: dict[str, float] | None = None,
+               allowed: list[str] | None = None) -> list[Target]:
+    """Return the ordered list of (provider, model) pairs to try.
+
+    The first item is the preferred choice; the rest are the fallback chain.
+    `allowed` (from a named route) limits which providers may be used at all.
+
+    A pinned request ("anthropic/...") still gets fallbacks after the pinned
+    provider. We chose availability over exactness: Tomato's support bot
+    answering with a different model beats it going down. The response header
+    X-Tomato-Fallback tells the client this happened.
+    """
+    pool = {n: p for n, p in providers.items() if not allowed or n in allowed}
     model = (requested_model or "auto").strip()
 
+    pinned: Target | None = None
     if "/" in model:
         prefix, rest = model.split("/", 1)
-        if prefix in providers:
-            return [Target(providers[prefix], rest, pinned=True)]
+        if prefix in pool:
+            pinned = Target(pool[prefix], rest, pinned=True)
+    if pinned is None:
+        for p in pool.values():
+            if model == p.config.default_model:
+                pinned = Target(p, model, pinned=True)
+                break
 
-    for p in providers.values():
-        if model == p.config.default_model:
-            return [Target(p, model, pinned=True)]
-
-    ranked = rank_by_policy(policy, list(providers.values()), latency_ms)
-    return [Target(p, p.config.default_model, pinned=False) for p in ranked]
+    ranked = rank_by_policy(policy, list(pool.values()), latency_ms)
+    chain = [Target(p, p.config.default_model, pinned=False) for p in ranked]
+    if pinned:
+        chain = [pinned] + [t for t in chain if t.provider.name != pinned.provider.name]
+    return chain

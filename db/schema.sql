@@ -34,3 +34,17 @@ CREATE TABLE IF NOT EXISTS api_keys (
 );
 
 CREATE INDEX IF NOT EXISTS api_keys_team_idx ON api_keys(team_id);
+
+-- Named routes: a team can give different parts of its app different policies,
+-- e.g. "support-chat" = fastest, "nightly-summary" = cheapest.
+-- A request picks one with the header  X-Tomato-Route: <name>.
+-- Without the header, the route is "default" and the team's routing_policy applies.
+CREATE TABLE IF NOT EXISTS routes (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    team_id     UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    policy      TEXT NOT NULL CHECK (policy IN ('cheapest', 'fastest', 'best_quality')),
+    providers   TEXT[],           -- allowed providers, in no particular order; NULL = all
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (team_id, name)
+);

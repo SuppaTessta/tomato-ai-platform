@@ -31,11 +31,12 @@ class OpenAICompatProvider(Provider):
         try:
             resp = await self.client.post("chat/completions", json=payload)
         except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"timeout: {e!r}", retry_same=True) from e
         except httpx.TransportError as e:
-            raise ProviderError(self.name, f"network error: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"network error: {e!r}", retry_same=True) from e
         if resp.status_code >= 400:
-            raise error_from_status(self.name, resp.status_code, resp.text)
+            raise error_from_status(self.name, resp.status_code, resp.text,
+                                    resp.headers.get("retry-after"))
         return resp.json()
 
     async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
@@ -45,14 +46,15 @@ class OpenAICompatProvider(Provider):
         try:
             resp = await self.client.send(request, stream=True)
         except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"timeout: {e!r}", retry_same=True) from e
         except httpx.TransportError as e:
-            raise ProviderError(self.name, f"network error: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"network error: {e!r}", retry_same=True) from e
 
         try:
             if resp.status_code >= 400:
                 text = (await resp.aread()).decode(errors="replace")
-                raise error_from_status(self.name, resp.status_code, text)
+                raise error_from_status(self.name, resp.status_code, text,
+                                        resp.headers.get("retry-after"))
             # Server-Sent Events: the body is lines like "data: {...}".
             # A blank line separates events, and "data: [DONE]" ends the stream.
             async for line in resp.aiter_lines():
@@ -64,7 +66,7 @@ class OpenAICompatProvider(Provider):
                 if data:
                     yield json.loads(data)
         except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout mid-stream: {e!r}", retryable=True) from e
+            raise ProviderError(self.name, f"timeout mid-stream: {e!r}", retry_same=True) from e
         finally:
             await resp.aclose()
 

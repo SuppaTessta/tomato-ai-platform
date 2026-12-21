@@ -8,6 +8,12 @@ import os
 
 # These must be set BEFORE the app modules read their settings.
 os.environ.setdefault("DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato")
+# Redis database 15 is used only by tests, and wiped before each test.
+os.environ["REDIS_URL"] = "redis://localhost:6379/15"
+# Short timings so resilience tests run fast.
+os.environ["BACKOFF_BASE_MS"] = "10"
+os.environ["CB_FAILURE_THRESHOLD"] = "3"
+os.environ["CB_COOLDOWN_MS"] = "300"
 os.environ["MOCK_PROVIDER_ENABLED"] = "true"
 os.environ["EVAL_HOOKS_ENABLED"] = "true"
 for var in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
@@ -15,6 +21,7 @@ for var in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
+import redis.asyncio as aioredis  # noqa: E402
 
 from tomato.control.app import app as control_app  # noqa: E402
 from tomato.gateway.app import app as gateway_app  # noqa: E402
@@ -31,6 +38,9 @@ async def control():
 
 @pytest.fixture
 async def gateway():
+    r = aioredis.from_url(os.environ["REDIS_URL"])
+    await r.flushdb()
+    await r.aclose()
     async with gateway_app.router.lifespan_context(gateway_app):
         transport = httpx.ASGITransport(app=gateway_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:

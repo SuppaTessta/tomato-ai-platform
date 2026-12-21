@@ -1,0 +1,185 @@
+"""Routing and resilience (milestone M2): fallback, retries, chaos, circuit breaker.
+
+The mock providers misbehave on command (see tomato/providers/mock.py):
+  [mock-a:fail=503]  [mock-a:timeout]  [mock-a:slow=300]
+With the default "cheapest" policy, mock-a is tried first and mock-b second.
+"""
+
+import dataclasses
+import json
+
+from tomato.gateway.app import app as gateway_app
+from tomato.gateway.executor import backoff_seconds, parse_chaos
+
+from .test_gateway_basic import auth, parse_sse
+
+
+def chat(text: str, **extra) -> dict:
+    return {"model": "auto", "messages": [{"role": "user", "content": text}], **extra}
+
+
+# ---------- chaos header (the hackathon's automated tests use this) ----------
+
+def test_parse_chaos_header():
+    assert parse_chaos("fail-provider=gemini") == {"gemini"}
+    assert parse_chaos("fail-provider=gemini,anthropic") == {"gemini", "anthropic"}
+    assert parse_chaos("fail-provider=a; fail-provider=b") == {"a", "b"}
+    assert parse_chaos(None) == set()
+    assert parse_chaos("something-else=1") == set()
+
+
+async def test_chaos_on_first_choice_falls_back(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"),
+                           headers={**auth(api_key), "X-Tomato-Chaos": "fail-provider=mock-a"})
+    assert r.status_code == 200
+    assert r.headers["x-tomato-provider"] == "mock-b"
+    assert r.headers["x-tomato-fallback"] == "true"
+
+
+async def test_chaos_streaming_still_succeeds(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True),
+                           headers={**auth(api_key), "X-Tomato-Chaos": "fail-provider=mock-a"})
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
+    assert parse_sse(r.text)[-1] == "[DONE]"
+
+
+async def test_chaos_on_every_provider_gives_503(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"),
+                           headers={**auth(api_key),
+                                    "X-Tomato-Chaos": "fail-provider=mock-a,mock-b"})
+    assert r.status_code == 503
+    err = r.json()["error"]
+    assert err["code"] == "all_providers_failed"
+    assert [a["reason"] for a in err["attempts"]] == ["chaos", "chaos"]
+
+
+async def test_chaos_does_not_trip_shared_breaker(gateway, api_key):
+    for _ in range(5):
+        await gateway.post("/v1/chat/completions", json=chat("hi"),
+                           headers={**auth(api_key), "X-Tomato-Chaos": "fail-provider=mock-a"})
+    # A normal request afterwards still goes to mock-a.
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
+    assert r.headers["x-tomato-provider"] == "mock-a"
+
+
+# ---------- real failures: retry, fallback, client errors ----------
+
+async def test_503_is_retried_then_falls_back(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:fail=503] hi"),
+                           headers=auth(api_key))
+    assert r.status_code == 200
+    assert r.headers["x-tomato-provider"] == "mock-b"
+    # mock-a tried twice (1 retry), then mock-b once.
+    assert r.headers["x-tomato-attempts"] == "3"
+
+
+async def test_401_skips_retry_and_falls_back(gateway, api_key):
+    # A wrong provider key won't fix itself on retry: go straight to the next provider.
+    r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:fail=401] hi"),
+                           headers=auth(api_key))
+    assert r.status_code == 200 and r.headers["x-tomato-attempts"] == "2"
+
+
+async def test_400_is_returned_without_fallback(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:fail=400] hi"),
+                           headers=auth(api_key))
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "provider_rejected_request"
+
+
+async def test_timeout_falls_back(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:timeout] hi"),
+                           headers=auth(api_key))
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
+
+
+async def test_slow_first_chunk_falls_back(gateway, api_key):
+    settings = gateway_app.state.settings
+    gateway_app.state.settings = dataclasses.replace(settings, first_chunk_timeout_s=0.1,
+                                                     max_attempts_per_provider=1)
+    try:
+        r = await gateway.post("/v1/chat/completions",
+                               json=chat("[mock-a:slow=1000] hi", stream=True),
+                               headers=auth(api_key))
+    finally:
+        gateway_app.state.settings = settings
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
+
+
+async def test_pinned_provider_still_has_fallback(gateway, api_key):
+    body = {"model": "mock-b/mock-b-model",
+            "messages": [{"role": "user", "content": "[mock-b:fail=500] hi"}]}
+    r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-a"
+
+
+# ---------- circuit breaker through the gateway ----------
+
+async def test_breaker_opens_and_then_skips_provider(gateway, api_key):
+    # Threshold is 3 in tests. Each request fails mock-a twice (retry), so
+    # two requests are enough to open the circuit.
+    for _ in range(2):
+        await gateway.post("/v1/chat/completions", json=chat("[mock-a:fail=503] x"),
+                           headers=auth(api_key))
+    health = (await gateway.get("/v1/providers/health")).json()["providers"]
+    assert {p["name"]: p["circuit"] for p in health}["mock-a"] == "open"
+
+    # Now a healthy request skips mock-a instantly (no call made).
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
+    assert r.headers["x-tomato-provider"] == "mock-b"
+    assert r.headers["x-tomato-attempts"] == "1"
+
+
+# ---------- routes and policies ----------
+
+async def test_named_route_policy_and_allowlist(gateway, api_key):
+    pool = gateway_app.state.pool
+    team_id = await pool.fetchval(
+        "SELECT team_id FROM api_keys ORDER BY created_at DESC LIMIT 1")
+    await pool.execute(
+        "INSERT INTO routes (team_id, name, policy, providers) VALUES ($1, 'quality', 'best_quality', NULL), "
+        "($1, 'only-a', 'best_quality', ARRAY['mock-a'])", team_id)
+
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"),
+                           headers={**auth(api_key), "X-Tomato-Route": "quality"})
+    assert r.headers["x-tomato-provider"] == "mock-b"        # higher quality
+    assert r.headers["x-tomato-route"] == "quality"
+
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"),
+                           headers={**auth(api_key), "X-Tomato-Route": "only-a"})
+    assert r.headers["x-tomato-provider"] == "mock-a"        # allowlist wins
+
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"),
+                           headers={**auth(api_key), "X-Tomato-Route": "nope"})
+    assert r.status_code == 400
+
+
+async def test_fastest_policy_uses_measured_latency(gateway, api_key):
+    redis = gateway_app.state.redis
+    await redis.lpush("lat:mock-a", 900, 950, 1000)
+    await redis.lpush("lat:mock-b", 100, 120, 90)
+    pool = gateway_app.state.pool
+    await pool.execute(
+        "UPDATE teams SET routing_policy = 'fastest' WHERE id = "
+        "(SELECT team_id FROM api_keys ORDER BY created_at DESC LIMIT 1)")
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
+    assert r.headers["x-tomato-provider"] == "mock-b"
+
+
+def test_backoff_grows_and_respects_cap_and_retry_after():
+    from tomato.config import get_settings
+    s = dataclasses.replace(get_settings(), backoff_base_ms=200, backoff_max_ms=2000)
+    assert all(0 <= backoff_seconds(0, s, None) <= 0.2 for _ in range(50))
+    assert all(0 <= backoff_seconds(5, s, None) <= 2.0 for _ in range(50))
+    assert backoff_seconds(0, s, 1.5) == 1.5          # provider said "wait 1.5 s"
+    assert backoff_seconds(0, s, 30) == 2.0           # but never longer than the cap
+
+
+async def test_error_body_lists_attempts_as_json(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions",
+                           json=chat("[mock-a:fail=503] [mock-b:fail=503] hi"),
+                           headers=auth(api_key))
+    assert r.status_code == 503
+    attempts = r.json()["error"]["attempts"]
+    assert [a["provider"] for a in attempts] == ["mock-a", "mock-a", "mock-b", "mock-b"]
+    json.dumps(attempts)  # must be plain JSON for the trace store later
