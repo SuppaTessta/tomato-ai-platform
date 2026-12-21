@@ -1,0 +1,91 @@
+"""Unit tests for the OpenAI <-> Anthropic translation (no network needed)."""
+
+import json
+
+from tomato.providers.anthropic import (StreamTranslator, from_anthropic_response,
+                                        to_anthropic_request)
+
+
+def test_request_moves_system_and_converts_tools():
+    body = {
+        "model": "claude-x",
+        "messages": [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Refund order 42"},
+            {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "get_order", "arguments": "{\"id\": 42}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "{\"status\": \"delivered\"}"},
+        ],
+        "tools": [{"type": "function", "function": {
+            "name": "get_order", "parameters": {"type": "object", "properties": {}}}}],
+        "tool_choice": "required",
+    }
+    req = to_anthropic_request(body)
+    assert req["system"] == "Be brief."
+    assert req["max_tokens"] == 1024
+    assert [m["role"] for m in req["messages"]] == ["user", "assistant", "user"]
+    assert req["messages"][1]["content"][0] == {
+        "type": "tool_use", "id": "call_1", "name": "get_order", "input": {"id": 42}}
+    assert req["messages"][2]["content"][0]["type"] == "tool_result"
+    assert req["tools"][0]["input_schema"] == {"type": "object", "properties": {}}
+    assert req["tool_choice"] == {"type": "any"}
+
+
+def test_consecutive_tool_results_merge_into_one_user_message():
+    body = {"model": "m", "messages": [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}},
+            {"id": "b", "type": "function", "function": {"name": "g", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "a", "content": "1"},
+        {"role": "tool", "tool_call_id": "b", "content": "2"},
+    ]}
+    req = to_anthropic_request(body)
+    assert len(req["messages"]) == 3
+    assert len(req["messages"][2]["content"]) == 2
+
+
+def test_response_with_tool_use():
+    data = {"id": "msg_1", "stop_reason": "tool_use",
+            "content": [{"type": "text", "text": "Checking."},
+                        {"type": "tool_use", "id": "toolu_1", "name": "get_order",
+                         "input": {"id": 7}}],
+            "usage": {"input_tokens": 100, "output_tokens": 20}}
+    out = from_anthropic_response(data, "claude-x")
+    choice = out["choices"][0]
+    assert choice["finish_reason"] == "tool_calls"
+    assert choice["message"]["content"] == "Checking."
+    assert json.loads(choice["message"]["tool_calls"][0]["function"]["arguments"]) == {"id": 7}
+    assert out["usage"] == {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+
+
+def test_stream_translation_text_and_tool_and_usage():
+    # Event sequence copied from the shape of Anthropic's own SDK test fixture.
+    events = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 377, "output_tokens": 1}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "ping"},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1,
+         "content_block": {"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {}}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": "{\"loc"}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": "\": \"Paris\"}"}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 65}},
+        {"type": "message_stop"},
+    ]
+    t = StreamTranslator("claude-x")
+    chunks = [c for e in events for c in t.handle(e)]
+    assert chunks[0]["choices"][0]["delta"]["role"] == "assistant"
+    text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks if c["choices"])
+    assert text == "Hi"
+    args = "".join(tc["function"].get("arguments", "") for c in chunks if c["choices"]
+                   for tc in c["choices"][0]["delta"].get("tool_calls", []))
+    assert json.loads(args) == {"loc": "Paris"}
+    assert chunks[-2]["choices"][0]["finish_reason"] == "tool_calls"
+    assert chunks[-1]["usage"] == {"prompt_tokens": 377, "completion_tokens": 65,
+                                   "total_tokens": 442}

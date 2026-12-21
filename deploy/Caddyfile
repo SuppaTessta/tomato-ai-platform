@@ -1,0 +1,12 @@
+# Caddy is the front door. It gets a free HTTPS certificate automatically when
+# SITE_ADDRESS is a real domain name, and sends each request to the right service.
+# Streaming replies (text/event-stream) are passed through without buffering.
+
+{$SITE_ADDRESS} {
+	handle /v1/* {
+		reverse_proxy gateway:8000
+	}
+	handle {
+		reverse_proxy control:8001
+	}
+}

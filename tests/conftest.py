@@ -1,0 +1,44 @@
+"""Shared test setup.
+
+Tests run against a real local Postgres (see README) and the mock providers,
+so they need no internet and no API keys.
+"""
+
+import os
+
+# These must be set BEFORE the app modules read their settings.
+os.environ.setdefault("DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato")
+os.environ["MOCK_PROVIDER_ENABLED"] = "true"
+os.environ["EVAL_HOOKS_ENABLED"] = "true"
+for var in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
+    os.environ.pop(var, None)
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+from tomato.control.app import app as control_app  # noqa: E402
+from tomato.gateway.app import app as gateway_app  # noqa: E402
+
+
+@pytest.fixture
+async def control():
+    # lifespan_context runs the app's startup/shutdown code, like a real server would.
+    async with control_app.router.lifespan_context(control_app):
+        transport = httpx.ASGITransport(app=control_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://control") as client:
+            yield client
+
+
+@pytest.fixture
+async def gateway():
+    async with gateway_app.router.lifespan_context(gateway_app):
+        transport = httpx.ASGITransport(app=gateway_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as client:
+            yield client
+
+
+@pytest.fixture
+async def api_key(control):
+    resp = await control.post("/api/eval/team", json={})
+    assert resp.status_code == 200
+    return resp.json()["api_key"]

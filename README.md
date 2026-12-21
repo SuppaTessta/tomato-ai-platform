@@ -1,0 +1,89 @@
+# Tomato AI Platform
+
+An internal AI platform for "Tomato": one **OpenAI-compatible gateway** that all
+40 product teams call instead of calling LLM providers directly. It adds
+routing, fallbacks, caching, guardrails, budgets, a prompt registry, evals and
+tracing, and is proven by a refund-resolution agent that runs through it.
+
+Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec 2026.
+
+- Architecture, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Every decision and the alternatives rejected: [docs/DECISIONS.md](docs/DECISIONS.md)
+- How AI tools were used: [docs/AI_USAGE_LOG.md](docs/AI_USAGE_LOG.md)
+
+## Feature status
+
+| # | Requirement | Status |
+|---|---|---|
+| M1 | Gateway: chat completions, SSE streaming, tool calls, ≥2 providers, per-team keys | ✅ Done (Gemini, Anthropic, OpenRouter adapters; tested with mocks and the official OpenAI SDK) |
+| M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | 🟡 Policies done; fallback and chaos next |
+| M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ⬜ Planned |
+| M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ⬜ Planned |
+| M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ⬜ Planned |
+| M6 | Prompt registry and evals | ⬜ Planned |
+| M7 | Async traces and dashboard | ⬜ Planned |
+| M8 | Refund agent through the gateway | ⬜ Planned |
+| G1 | Admin UI | ⬜ Planned |
+| G2 | Load test (50 streams, p95 overhead < 50 ms) | ⬜ Planned |
+| G3 | Shadow traffic | ⬜ Planned |
+| Test hooks | `POST /api/eval/team`, `GET /api/eval/providers` | ✅ Done |
+
+## API contract
+
+```
+POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supported.
+                               Authorization: Bearer <team api key>
+                               model: "auto" (or any unknown name) = team routing policy
+                               model: "<provider>/<model>" = pin a provider
+GET  /v1/models
+POST /api/eval/team            {"rpm"?, "budget_inr"?, "blocked_topics"?} -> {"api_key"}
+GET  /api/eval/providers       -> {"providers": [...]}
+```
+The `/api/eval/*` hooks only exist when `EVAL_HOOKS_ENABLED=true`.
+
+## Run it locally
+
+**With Docker (closest to production):**
+```bash
+cp .env.example .env        # then add at least two provider keys and a DB password
+docker compose up -d --build
+curl localhost/healthz
+```
+
+**Without Docker (how the tests run):** needs Python 3.13, Postgres 16 with
+pgvector, and Redis.
+```bash
+pip install -r requirements-dev.txt
+# a database "tomato" owned by user "tomato" (password "tomato") on localhost
+pytest                      # uses mock providers, no keys needed
+MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true uvicorn tomato.gateway.app:app --port 8000
+MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true uvicorn tomato.control.app:app --port 8001
+```
+
+**Try it with the OpenAI SDK:**
+```python
+import httpx, openai
+key = httpx.post("http://localhost:8001/api/eval/team", json={}).json()["api_key"]
+client = openai.OpenAI(api_key=key, base_url="http://localhost:8000/v1")
+print(client.chat.completions.create(model="auto",
+      messages=[{"role": "user", "content": "hi"}]).choices[0].message.content)
+```
+
+## Test logins
+
+The admin UI is not built yet. Test teams are created with `POST /api/eval/team`.
+
+## Project layout
+
+```
+tomato/
+  config.py              settings from environment variables
+  db.py, security.py     database pool; API-key creation and hashing
+  teams.py               create team + key
+  providers/             one adapter per LLM company, all speaking OpenAI format
+  gateway/               data plane (hot path): /v1/chat/completions
+  control/               control plane: eval hooks, later admin and registry
+db/schema.sql            database tables
+deploy/Caddyfile         HTTPS front door and path routing
+tests/                   pytest suite
+```

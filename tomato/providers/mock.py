@@ -1,0 +1,83 @@
+"""A fake provider for tests and local development.
+
+It answers instantly, costs nothing and behaves predictably, so tests can check
+exact outputs. It is switched off on the live server (MOCK_PROVIDER_ENABLED).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import Any, AsyncIterator
+
+from tomato.providers.base import Provider
+
+
+def _last_user_text(body: dict[str, Any]) -> str:
+    for m in reversed(body.get("messages", [])):
+        if m.get("role") == "user":
+            c = m.get("content")
+            return c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or [])
+    return ""
+
+
+def _count_tokens(text: str) -> int:
+    # Fake tokenizer: one token per word. Real providers count differently,
+    # which is exactly why the gateway trusts the provider's own numbers.
+    return max(1, len(text.split()))
+
+
+class MockProvider(Provider):
+    def _plan(self, body: dict[str, Any]) -> tuple[str | None, dict | None]:
+        """Decide the reply: (text, tool_call). Calls the first tool once, if
+        tools were given and no tool result has come back yet."""
+        tools = body.get("tools") or []
+        already_called = any(m.get("role") == "tool" for m in body.get("messages", []))
+        if tools and not already_called and body.get("tool_choice") != "none":
+            fn = tools[0]["function"]["name"]
+            return None, {"id": "call_" + uuid.uuid4().hex[:12], "type": "function",
+                          "function": {"name": fn, "arguments": json.dumps({"query": "mock"})}}
+        return f"[{self.name}] You said: {_last_user_text(body)}", None
+
+    def _usage(self, body: dict[str, Any], text: str | None) -> dict[str, int]:
+        prompt = sum(_count_tokens(json.dumps(m.get("content") or "")) for m in body.get("messages", []))
+        completion = _count_tokens(text or "tool")
+        return {"prompt_tokens": prompt, "completion_tokens": completion,
+                "total_tokens": prompt + completion}
+
+    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        text, tool_call = self._plan(body)
+        message: dict[str, Any] = {"role": "assistant", "content": text}
+        if tool_call:
+            message["tool_calls"] = [tool_call]
+        return {
+            "id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion",
+            "created": int(time.time()), "model": body["model"],
+            "choices": [{"index": 0, "message": message,
+                         "finish_reason": "tool_calls" if tool_call else "stop"}],
+            "usage": self._usage(body, text),
+        }
+
+    async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        text, tool_call = self._plan(body)
+        cid, created, model = "chatcmpl-" + uuid.uuid4().hex, int(time.time()), body["model"]
+
+        def chunk(delta: dict, finish: str | None = None) -> dict:
+            return {"id": cid, "object": "chat.completion.chunk", "created": created,
+                    "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+        yield chunk({"role": "assistant", "content": ""})
+        if tool_call:
+            yield chunk({"tool_calls": [{"index": 0, "id": tool_call["id"], "type": "function",
+                                         "function": {"name": tool_call["function"]["name"],
+                                                      "arguments": ""}}]})
+            yield chunk({"tool_calls": [{"index": 0, "function": {
+                "arguments": tool_call["function"]["arguments"]}}]})
+            yield chunk({}, "tool_calls")
+        else:
+            for word in (text or "").split(" "):
+                yield chunk({"content": word + " "})
+            yield chunk({}, "stop")
+        yield {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+               "choices": [], "usage": self._usage(body, text)}
