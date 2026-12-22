@@ -4,7 +4,8 @@ It is NOT on the hot path. If it is slow or briefly down, LLM calls through the
 gateway keep working, because the gateway reads what it needs from the
 database directly.
 
-Day 1 endpoints:
+Endpoints:
+  /api/admin/...             teams, keys, budgets, routes     (needs ADMIN_TOKEN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
   GET  /healthz
@@ -14,9 +15,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import redis.asyncio as aioredis
 from fastapi import Body, FastAPI, HTTPException, Request
 
+from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
+from tomato.control import admin
 from tomato.db import apply_schema, create_pool
 from tomato.teams import create_team_with_key, eval_team_name
 
@@ -27,11 +31,16 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.pool = await create_pool(settings.database_url)
     await apply_schema(app.state.pool)
+    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
+                                        socket_timeout=0.5, socket_connect_timeout=0.5)
+    app.state.budgets = BudgetTracker(app.state.redis)
     yield
+    await app.state.redis.aclose()
     await app.state.pool.close()
 
 
 app = FastAPI(title="Tomato Control Plane", lifespan=lifespan)
+app.include_router(admin.router)
 
 
 def require_eval_hooks(request: Request) -> None:
@@ -52,8 +61,10 @@ async def eval_create_team(request: Request, payload: dict | None = Body(default
     rpm = payload.get("rpm")
     budget = payload.get("budget_inr")
     topics = payload.get("blocked_topics") or []
-    if rpm is not None and (not isinstance(rpm, int) or rpm <= 0):
-        raise HTTPException(400, "rpm must be a positive integer")
+    if isinstance(rpm, float) and rpm.is_integer():
+        rpm = int(rpm)                    # accept 5.0 as 5
+    if rpm is not None and (not isinstance(rpm, int) or rpm < 0):
+        raise HTTPException(400, "rpm must be a whole number, 0 or more")
     if budget is not None and (not isinstance(budget, (int, float)) or budget < 0):
         raise HTTPException(400, "budget_inr must be a non-negative number")
     if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):

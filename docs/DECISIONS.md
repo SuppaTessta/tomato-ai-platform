@@ -158,3 +158,51 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 ### D23. Last resort when every breaker is open
 - If every remaining provider was skipped only because its breaker was open,
   try them once anyway rather than fail without trying anything.
+
+## M3: rate limits and budgets (22 Dec 2026)
+
+### D24. Rate limit = sliding window, decided inside Redis by a Lua script
+- For each key we remember the times of its requests in the last 60 seconds.
+- **Rejected: fixed window** ("100 per calendar minute"). A client can send 100 at
+  12:00:59 and 100 more at 12:01:00: 200 requests in two seconds.
+- **Rejected: "read the count, then add one" from Python.** Two requests can both
+  read "59 of 60" and both get in. A Lua script runs in Redis as one
+  uninterruptible step. Test: 20 requests at once with a limit of 5 lets exactly
+  5 through; live test: 60 at once across two gateway processes, limit 10, 10 pass.
+- The clock is Redis's own, so gateway machines with slightly different clocks agree.
+
+### D25. Limits are checked first, before reading the request body
+- Saying "no" should be cheap. A team that is over its limit costs us two quick
+  Redis lookups and no provider call.
+
+### D26. Both limits answer 429, with different codes
+- `rate_limit_exceeded` (with `Retry-After`): slow down and try again shortly.
+- `budget_exceeded` (type `insufficient_quota`, like OpenAI): waiting won't help.
+
+### D27. Budgets are checked before the call and charged after it
+- The real cost is only known when the provider reports its token counts, so
+  requests already in flight when a team hits its limit can overshoot a little.
+- **Rejected for now: reserving an estimated cost up front.** It needs cleanup when
+  a request crashes, and a wrong estimate refuses requests that would have fitted.
+  It is the next step if overshoot ever matters (many expensive calls at once).
+
+### D28. Usage comes from the provider's own numbers
+- We only estimate (about 4 characters per token) if the final count never
+  arrives, e.g. the client hangs up mid-stream. Hanging up early is still billed.
+- The cost is recorded *before* the reply is finished, so the team's next request
+  is checked against an up-to-date total. Measured cost of all of M3: about 0.4 ms.
+
+### D29. Money is stored as whole micro-rupees
+- Decimal fractions like 0.1 can't be stored exactly by computers; adding 0.1 a
+  thousand times gives 99.9999999999986. Whole numbers don't drift.
+- Budgets in Postgres have 6 decimal places. With 2, a budget of 0.001 became 0
+  and blocked everything (found by a test).
+
+### D30. If Redis is down: limits fail open, security fails closed
+- Limits and the breaker let traffic through: a few minutes without limits beats an
+  outage for 40 teams. `/v1/usage` says "unavailable" instead of a false zero.
+- The admin API does the opposite: without a real `ADMIN_TOKEN` it refuses everyone.
+- Every Redis call has a 0.5 s time limit, so a stuck Redis can't stall requests.
+
+### D31. Keys are revoked, never deleted
+- The row stays, so old usage can still be traced to the key that caused it.

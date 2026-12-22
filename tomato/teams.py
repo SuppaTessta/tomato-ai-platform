@@ -12,6 +12,7 @@ from tomato.security import hash_key, key_prefix, new_api_key
 
 async def create_team_with_key(pool: asyncpg.Pool, name: str, *, rpm: int | None = None,
                                budget_inr: float | None = None,
+                               token_budget: int | None = None,
                                blocked_topics: list[str] | None = None,
                                routing_policy: str = "cheapest") -> dict[str, Any]:
     """Create a team and one API key in a single transaction.
@@ -24,9 +25,10 @@ async def create_team_with_key(pool: asyncpg.Pool, name: str, *, rpm: int | None
     async with pool.acquire() as conn:
         async with conn.transaction():
             team_id = await conn.fetchval(
-                """INSERT INTO teams (name, budget_inr, blocked_topics, routing_policy)
-                   VALUES ($1, $2, $3, $4) RETURNING id""",
-                name, budget_inr, blocked_topics or [], routing_policy,
+                """INSERT INTO teams (name, budget_inr, token_budget, blocked_topics,
+                                      routing_policy)
+                   VALUES ($1, $2, $3, $4, $5) RETURNING id""",
+                name, budget_inr, token_budget, blocked_topics or [], routing_policy,
             )
             await conn.execute(
                 """INSERT INTO api_keys (team_id, key_hash, key_prefix, rpm)

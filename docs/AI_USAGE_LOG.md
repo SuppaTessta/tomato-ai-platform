@@ -27,3 +27,11 @@ keys, and the final review of every file before submission.
 | Error classes, backoff, breaker design | Proposed the three error groups, jittered backoff and a Redis breaker; alternatives written up in DECISIONS.md (D15–D23) | Design reviewed against the brief's M2 wording |
 | Code: executor, breaker, latency, routes | Wrote it | 23 new tests (38 total), including concurrent half-open probes and Redis-down behaviour; live curl demo of chaos, retry, breaker opening |
 | Mock failure switches | Added `[mock-a:fail=503]`-style switches so every failure path is testable without real outages | Used by the tests |
+
+## M3: rate limits and budgets (22 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Sliding-window limiter, budgets, admin API | Wrote the code and the alternatives in DECISIONS.md (D24–D31) | 26 new tests (64 total); live test with two gateway processes and a client that hangs up mid-stream |
+| Bug: tiny budgets rounded to zero | AI's own mistake (2 decimal places in the budget column) | Caught by a test written before the code was trusted; fixed with 6 decimal places |
+| Bug: usage shown as zero when Redis is down | AI's own mistake | Found while fixing a failing test; now answers "unavailable" |

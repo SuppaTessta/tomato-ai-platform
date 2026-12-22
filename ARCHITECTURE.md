@@ -21,8 +21,8 @@ flowchart LR
 
 ## Where the hot path ends
 
-A request's hot path is: Caddy → gateway → (auth lookup) → pick provider →
-provider call → stream back. Nothing else should sit on it. Writing traces,
+A request's hot path is: Caddy → gateway → who are you (key) → are you within your
+limits → pick provider → provider call → stream back → add the cost to the team's total. Nothing else should sit on it. Writing traces,
 updating dashboards and running evals happen *after* the reply or in other
 services, so they can never slow down or break a team's LLM call.
 
@@ -31,7 +31,7 @@ services, so they can never slow down or break a team's LLM call.
 | Service | Job | Status |
 |---|---|---|
 | Gateway | OpenAI-compatible API; auth, routing, fallback, circuit breaker, provider translation, streaming | Running |
-| Control plane | Teams, keys, budgets, policies, prompt registry, eval hooks, admin UI | Eval hooks only |
+| Control plane | Teams, keys, budgets, policies, prompt registry, eval hooks, admin UI | Admin API and eval hooks running; registry and UI planned |
 | Trace worker | Reads trace events from a queue, writes them to Postgres | Planned |
 | Eval runner | Background jobs comparing prompt versions and models | Planned |
 | Refund agent | Reference app; talks to LLMs only through the gateway | Planned |
@@ -79,6 +79,21 @@ shares them; if Redis is unreachable the breaker lets traffic through.
 routes (id, team_id → teams, name, policy, providers[] NULL = all, UNIQUE(team_id, name))
 Redis: cb:<provider>:fails | :open_until | :probe     lat:<provider> (last 50 samples)
 ```
+
+## Limits and budgets (M3)
+
+Two questions, asked in this order before anything else happens:
+
+1. **Too fast?** Requests per minute, per API key (sliding window in Redis).
+2. **Too much?** Rupees and tokens this month, per team (counters in Redis).
+
+```
+Redis: rl:key:<key_id>            times of this key's requests in the last 60 s
+       spend:<team_id>:<YYYY-MM>  micro_inr, prompt_tokens, completion_tokens, requests
+```
+
+Months follow Indian time. Limits live in Postgres and are read on every request, so
+an admin's change applies to the very next call.
 
 ## Trade-offs (so far)
 

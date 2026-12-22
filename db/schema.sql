@@ -12,8 +12,10 @@ CREATE TABLE IF NOT EXISTS teams (
     -- How "auto" requests are routed: 'cheapest', 'fastest' or 'best_quality'.
     routing_policy  TEXT NOT NULL DEFAULT 'cheapest'
                     CHECK (routing_policy IN ('cheapest', 'fastest', 'best_quality')),
-    -- Monthly limits. NULL means "no limit".
-    budget_inr      NUMERIC(12, 2),
+    -- Monthly limits. NULL means "no limit", 0 means "nothing allowed".
+    -- 6 decimal places, not 2: one LLM call can cost a fraction of a paisa, and
+    -- with 2 decimals a tiny budget like 0.001 would silently become 0.
+    budget_inr      NUMERIC(14, 6),
     token_budget    BIGINT,
     -- Topics this team's requests may not talk about (guardrail, filled in later).
     blocked_topics  TEXT[] NOT NULL DEFAULT '{}',

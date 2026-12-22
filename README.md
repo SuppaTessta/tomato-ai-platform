@@ -17,7 +17,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 |---|---|---|
 | M1 | Gateway: chat completions, SSE streaming, tool calls, ≥2 providers, per-team keys | ✅ Done (Gemini, Anthropic, OpenRouter adapters; tested with mocks and the official OpenAI SDK) |
 | M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | ✅ Done (cheapest / fastest / best-quality, named routes, Redis-backed breaker) |
-| M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ⬜ Planned |
+| M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ✅ Done (sliding window, monthly budgets, provider-accurate accounting, admin API) |
 | M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ⬜ Planned |
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ⬜ Planned |
 | M6 | Prompt registry and evals | ⬜ Planned |
@@ -39,12 +39,23 @@ POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supporte
                                X-Tomato-Chaos: fail-provider=<name>   (test hook)
                                Response headers: X-Tomato-Provider, -Model, -Route,
                                -Fallback (true/false), -Attempts
+                               Over a limit: 429 with code rate_limit_exceeded
+                               (+ Retry-After) or budget_exceeded
+GET  /v1/usage                 this team's tokens and ₹ this month, and its limits
 GET  /v1/models
 GET  /v1/providers/health      circuit state and median latency per provider
 POST /api/eval/team            {"rpm"?, "budget_inr"?, "blocked_topics"?} -> {"api_key"}
 GET  /api/eval/providers       -> {"providers": [...]}
 ```
 The `/api/eval/*` hooks only exist when `EVAL_HOOKS_ENABLED=true`.
+
+**Admin API** (`Authorization: Bearer <ADMIN_TOKEN>`; disabled until a real token is set):
+```
+GET|POST /api/admin/teams                  list / create (returns the API key once)
+GET|PATCH /api/admin/teams/{id}            view / change budgets, policy, blocked topics
+POST /api/admin/teams/{id}/keys            add a key          PATCH|DELETE /api/admin/keys/{id}
+PUT|DELETE /api/admin/teams/{id}/routes/{name}   named routes
+```
 
 ## Run it locally
 
@@ -76,7 +87,8 @@ print(client.chat.completions.create(model="auto",
 
 ## Test logins
 
-The admin UI is not built yet. Test teams are created with `POST /api/eval/team`.
+The admin UI is not built yet; use the admin API with `ADMIN_TOKEN`. Test teams are
+created with `POST /api/eval/team`.
 
 ## Project layout
 
@@ -85,13 +97,15 @@ tomato/
   config.py              settings from environment variables
   db.py, security.py     database pool; API-key creation and hashing
   teams.py               create team + key
+  budgets.py             monthly spend per team (shared by gateway and control plane)
   providers/             one adapter per LLM company, all speaking OpenAI format
   gateway/               data plane (hot path): /v1/chat/completions
     routing.py           provider order per policy
     executor.py          retries, backoff, fallback, chaos
     breaker.py           circuit breaker (state in Redis)
     latency.py           latency samples for the "fastest" policy
-  control/               control plane: eval hooks, later admin and registry
+    limits.py            requests-per-minute limit (Redis + Lua)
+  control/               control plane: eval hooks, admin API, later the prompt registry
 db/schema.sql            database tables
 deploy/Caddyfile         HTTPS front door and path routing
 tests/                   pytest suite

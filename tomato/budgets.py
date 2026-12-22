@@ -1,0 +1,109 @@
+"""Monthly budgets per team: "how MUCH may this team spend?"
+
+Shared by two services: the gateway ENFORCES budgets on every request, and the
+control plane SHOWS them to admins.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import redis.asyncio as aioredis
+
+from tomato.config import ProviderConfig
+
+log = logging.getLogger("tomato.budgets")
+
+IST = ZoneInfo("Asia/Kolkata")   # Tomato is an Indian company: months start at midnight IST
+MICRO = 1_000_000                # money is stored as whole micro-rupees (see BudgetTracker)
+
+
+def current_period() -> str:
+    """'2026-12': the budget month, in Indian time."""
+    return datetime.now(IST).strftime("%Y-%m")
+
+
+def cost_inr(cfg: ProviderConfig, prompt_tokens: int, completion_tokens: int) -> float:
+    """Price list is per 1 million tokens; input and output are priced separately."""
+    return (prompt_tokens * cfg.input_inr_per_m + completion_tokens * cfg.output_inr_per_m) / 1_000_000
+
+
+@dataclass
+class TeamUsage:
+    period: str
+    spent_inr: float = 0.0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    requests: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+class BudgetTracker:
+    """Monthly spend per team, in a Redis hash  spend:<team_id>:<YYYY-MM>.
+
+    Money is stored as an INTEGER number of micro-rupees (1 rupee = 1,000,000).
+    Decimal fractions like 0.1 can't be stored exactly as floating-point
+    numbers, and adding thousands of them slowly drifts. Whole numbers never
+    drift.
+    """
+
+    def __init__(self, redis: aioredis.Redis):
+        self.redis = redis
+
+    @staticmethod
+    def _key(team_id: str, period: str) -> str:
+        return f"spend:{team_id}:{period}"
+
+    async def usage(self, team_id: str, period: str | None = None) -> TeamUsage:
+        """Raises if Redis is unreachable: "we don't know" must never be
+        reported as "zero spent"."""
+        period = period or current_period()
+        micro, prompt, completion, reqs = await self.redis.hmget(
+            self._key(team_id, period), "micro_inr", "prompt_tokens",
+            "completion_tokens", "requests")
+        return TeamUsage(period, int(micro or 0) / MICRO, int(prompt or 0),
+                         int(completion or 0), int(reqs or 0))
+
+    async def record(self, team_id: str, inr: float, prompt_tokens: int,
+                     completion_tokens: int) -> None:
+        key = self._key(team_id, current_period())
+        try:
+            pipe = self.redis.pipeline()
+            pipe.hincrby(key, "micro_inr", round(inr * MICRO))
+            pipe.hincrby(key, "prompt_tokens", prompt_tokens)
+            pipe.hincrby(key, "completion_tokens", completion_tokens)
+            pipe.hincrby(key, "requests", 1)
+            pipe.expire(key, 60 * 60 * 24 * 62)   # keep about two months, then clean up
+            await pipe.execute()
+        except Exception as e:  # noqa: BLE001
+            log.error("budget record failed for team %s: %r", team_id, e)
+
+    async def over_budget(self, team: dict) -> str | None:
+        """Return a message if the team has used up a budget, else None.
+
+        This check happens BEFORE the call, but the cost is only known AFTER
+        it. So requests already in flight when the limit is reached can push
+        the total slightly over. See DECISIONS.md D27 for why we accept that.
+        """
+        if team.get("budget_inr") is None and team.get("token_budget") is None:
+            return None
+        if team.get("budget_inr") is not None and float(team["budget_inr"]) <= 0:
+            return "Team monthly budget is ₹0, so no requests are allowed."
+        try:
+            used = await self.usage(str(team["team_id"]))
+        except Exception as e:  # noqa: BLE001
+            log.warning("budget check failed open: %r", e)
+            return None
+        if team.get("budget_inr") is not None and used.spent_inr >= float(team["budget_inr"]):
+            return (f"Team monthly budget of ₹{float(team['budget_inr']):.2f} is used up "
+                    f"(spent ₹{used.spent_inr:.4f} in {used.period}).")
+        if team.get("token_budget") is not None and used.tokens >= int(team["token_budget"]):
+            return (f"Team monthly token budget of {team['token_budget']} is used up "
+                    f"({used.tokens} tokens in {used.period}).")
+        return None

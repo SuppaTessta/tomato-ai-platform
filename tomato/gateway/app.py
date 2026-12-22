@@ -7,6 +7,7 @@ provider. Slow work (writing traces, running evals) belongs elsewhere.
 Endpoints:
   POST /v1/chat/completions   OpenAI-compatible, with streaming and tool calls
   GET  /v1/models             models a client can ask for
+  GET  /v1/usage              what the calling team has used this month
   GET  /v1/providers/health   circuit-breaker state of each provider
   GET  /healthz               "am I alive?" check for the load balancer
 
@@ -16,11 +17,14 @@ Request headers we understand (all optional):
 
 Response headers we add:
   X-Tomato-Route, X-Tomato-Provider, X-Tomato-Model,
-  X-Tomato-Fallback (true/false), X-Tomato-Attempts (number of provider tries)
+  X-Tomato-Fallback (true/false), X-Tomato-Attempts (number of provider tries),
+  X-Tomato-Cost-Inr (non-streaming only: a stream's cost is unknown until it ends),
+  X-RateLimit-Limit-Requests, X-RateLimit-Remaining-Requests, Retry-After (on 429)
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -30,13 +34,15 @@ import redis.asyncio as aioredis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tomato.budgets import BudgetTracker, cost_inr
 from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.executor import (AllProvidersFailed, Attempt, ClientRequestError,
                                      Executor, parse_chaos)
 from tomato.gateway.latency import LatencyTracker
-from tomato.gateway.routing import candidates
+from tomato.gateway.limits import RateDecision, RateLimiter
+from tomato.gateway.routing import Target, candidates
 from tomato.providers import ProviderError, build_providers
 from tomato.security import hash_key
 
@@ -57,12 +63,23 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.pool = await create_pool(settings.database_url)
     await apply_schema(app.state.pool)
-    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
+    # Redis normally answers in under a millisecond. If it takes longer than
+    # half a second something is wrong, so give up and "fail open" (see
+    # breaker.py and limits.py) instead of making every LLM call wait.
+    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
+                                        socket_timeout=0.5, socket_connect_timeout=0.5)
     app.state.providers = build_providers(settings)
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
     app.state.latency = LatencyTracker(app.state.redis)
+    app.state.limiter = RateLimiter(app.state.redis)
+    app.state.budgets = BudgetTracker(app.state.redis)
+    # Background jobs started with asyncio.create_task must be kept in a set,
+    # or Python may garbage-collect a job before it finishes.
+    app.state.background = set()
     yield
+    if app.state.background:
+        await asyncio.gather(*app.state.background, return_exceptions=True)
     for p in app.state.providers.values():
         await p.aclose()
     await app.state.redis.aclose()
@@ -123,9 +140,90 @@ def _failure_response(exc: Exception, route: str) -> JSONResponse:
                         extra={"attempts": [a.as_dict() for a in exc.attempts]})
 
 
+def _rate_headers(decision: RateDecision | None) -> dict[str, str]:
+    """Same header names OpenAI uses, so clients that already read them work."""
+    if decision is None:
+        return {}
+    return {"X-RateLimit-Limit-Requests": str(decision.limit),
+            "X-RateLimit-Remaining-Requests": str(decision.remaining)}
+
+
+def _text_length(messages: list[Any]) -> int:
+    # ensure_ascii=False keeps Hindi and other scripts as real characters;
+    # otherwise each one becomes a 6-character code and inflates the count.
+    return sum(len(json.dumps(m.get("content") or "", ensure_ascii=False))
+               for m in messages if isinstance(m, dict))
+
+
+def _reply_length(result: dict[str, Any]) -> int:
+    """Characters the model wrote: text plus tool-call arguments. Works for a
+    full reply ("message") and for one streamed chunk ("delta")."""
+    total = 0
+    for choice in result.get("choices") or []:
+        part = choice.get("message") or choice.get("delta") or {}
+        total += len(part.get("content") or "")
+        for call in part.get("tool_calls") or []:
+            total += len((call.get("function") or {}).get("arguments") or "")
+    return total
+
+
+def _tokens(usage: dict[str, Any] | None, body: dict[str, Any], reply_chars: int) -> tuple[int, int]:
+    """(prompt_tokens, completion_tokens) for billing.
+
+    We always trust the provider's own count when it sends one. Only if it is
+    missing (e.g. the client hung up mid-stream, so the final usage chunk never
+    came) do we estimate, with the common rule of thumb: 1 token is about 4
+    characters. An estimate is fairer than recording zero.
+    """
+    if usage and usage.get("prompt_tokens") is not None:
+        return int(usage["prompt_tokens"]), int(usage.get("completion_tokens") or 0)
+    return max(1, _text_length(body["messages"]) // 4), max(0, reply_chars // 4)
+
+
+async def _record_usage(app: FastAPI, team: dict[str, Any], target: Target,
+                        prompt: int, completion: int) -> None:
+    """Add this request to the team's monthly total (one quick Redis call).
+
+    We do this BEFORE finishing the reply, so the team's very next request is
+    checked against an up-to-date total. The slow part of bookkeeping, writing
+    a full trace to the database, will go through a queue instead (M7).
+    """
+    inr = cost_inr(target.provider.config, prompt, completion)
+    await app.state.budgets.record(str(team["team_id"]), inr, prompt, completion)
+
+
+def _start_task(app: FastAPI, coro) -> asyncio.Task:
+    """Run something as its own task, so that it finishes even if the request
+    it came from is cancelled."""
+    task = asyncio.create_task(coro)
+    app.state.background.add(task)
+    task.add_done_callback(app.state.background.discard)
+    return task
+
+
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
+
+
+@app.get("/v1/usage")
+async def usage(request: Request):
+    """What this team has used so far this month, and its limits."""
+    team = await authenticate(request)
+    if team is None:
+        return openai_error(401, "Missing or invalid API key.", "invalid_request_error",
+                            "invalid_api_key")
+    try:
+        used = await request.app.state.budgets.usage(str(team["team_id"]))
+    except Exception:  # noqa: BLE001
+        return openai_error(503, "Usage numbers are temporarily unavailable.", "server_error")
+    return {
+        "team": team["team_name"], "period": used.period, "requests": used.requests,
+        "prompt_tokens": used.prompt_tokens, "completion_tokens": used.completion_tokens,
+        "total_tokens": used.tokens, "spent_inr": round(used.spent_inr, 6),
+        "budget_inr": float(team["budget_inr"]) if team["budget_inr"] is not None else None,
+        "token_budget": team["token_budget"], "rpm": team["rpm"],
+    }
 
 
 @app.get("/v1/models")
@@ -156,9 +254,25 @@ async def chat_completions(request: Request):
         return openai_error(401, "Missing or invalid API key.", "invalid_request_error",
                             "invalid_api_key")
 
+    # Limits come first: refusing a request should be cheap, so we do it before
+    # reading the body or contacting anyone.
+    rate: RateDecision | None = None
+    if team["rpm"] is not None:
+        rate = await state.limiter.hit(str(team["key_id"]), team["rpm"])
+        if not rate.allowed:
+            return openai_error(
+                429, f"Rate limit reached: {rate.limit} requests per minute for this key. "
+                     f"Try again in {rate.retry_after_s} s.",
+                "rate_limit_error", "rate_limit_exceeded",
+                headers={"Retry-After": str(rate.retry_after_s), **_rate_headers(rate)})
+    over = await state.budgets.over_budget(team)
+    if over:
+        return openai_error(429, over, "insufficient_quota", "budget_exceeded",
+                            headers=_rate_headers(rate))
+
     try:
         body: dict[str, Any] = await request.json()
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return openai_error(400, "Request body must be JSON.", "invalid_request_error")
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list) \
             or not body["messages"]:
@@ -191,7 +305,12 @@ async def chat_completions(request: Request):
             target, result, attempts = await executor.chat(targets, chaos, provider_body)
         except (ClientRequestError, AllProvidersFailed) as exc:
             return _failure_response(exc, route["name"])
-        return JSONResponse(result, headers=_result_headers(route["name"], target, attempts))
+        prompt, completion = _tokens(result.get("usage"), body, _reply_length(result))
+        await _record_usage(request.app, team, target, prompt, completion)
+        inr = cost_inr(target.provider.config, prompt, completion)
+        return JSONResponse(result, headers={**_result_headers(route["name"], target, attempts),
+                                             **_rate_headers(rate),
+                                             "X-Tomato-Cost-Inr": f"{inr:.6f}"})
 
     # Streaming: the executor returns once a provider has produced its first
     # chunk. Fallback is only possible up to that moment.
@@ -202,8 +321,12 @@ async def chat_completions(request: Request):
 
     async def sse() -> AsyncIterator[bytes]:
         chunk: dict[str, Any] | None = first
+        final_usage: dict[str, Any] | None = None
+        reply_chars = 0
         try:
             while chunk is not None:
+                final_usage = chunk.get("usage") or final_usage
+                reply_chars += _reply_length(chunk)
                 is_usage_only = not chunk.get("choices") and chunk.get("usage")
                 # OpenAI only sends the usage chunk if the client asked for it.
                 if not is_usage_only or wants_usage:
@@ -220,8 +343,16 @@ async def chat_completions(request: Request):
             err = {"error": {"message": str(e), "type": "provider_error"}}
             yield f"data: {json.dumps(err)}\n\n".encode()
         finally:
+            # `finally` also runs when the client hangs up half-way, so a team
+            # can't dodge its budget by disconnecting early. In that case this
+            # function is being cancelled, so the recording runs as its own task.
+            prompt, completion = _tokens(final_usage, body, reply_chars)
+            recording = _start_task(request.app, _record_usage(request.app, team, target,
+                                                               prompt, completion))
             await stream.aclose()
+        await recording          # normal ending: be sure it's counted before saying "done"
         yield b"data: [DONE]\n\n"
 
     return StreamingResponse(sse(), media_type="text/event-stream",
-                             headers=_result_headers(route["name"], target, attempts))
+                             headers={**_result_headers(route["name"], target, attempts),
+                                      **_rate_headers(rate)})

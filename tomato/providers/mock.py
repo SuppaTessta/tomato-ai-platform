@@ -35,6 +35,7 @@ class MockProvider(Provider):
         [mock-a:fail=503]   mock-a answers with HTTP 503 (any status works)
         [mock-a:timeout]    mock-a raises a timeout
         [mock-a:slow=300]   mock-a waits 300 ms before answering
+        [mock-a:drip=50]    mock-a waits 50 ms between streamed words
     Each switch only affects the provider it names.
     """
 
@@ -97,7 +98,10 @@ class MockProvider(Provider):
                 "arguments": tool_call["function"]["arguments"]}}]})
             yield chunk({}, "tool_calls")
         else:
+            drip = re.search(rf"\[{re.escape(self.name)}:drip=(\d+)\]", text or "")
             for word in (text or "").split(" "):
+                if drip:
+                    await asyncio.sleep(int(drip.group(1)) / 1000)
                 yield chunk({"content": word + " "})
             yield chunk({}, "stop")
         yield {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
