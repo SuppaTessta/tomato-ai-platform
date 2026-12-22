@@ -23,7 +23,7 @@ def test_request_moves_system_and_converts_tools():
     }
     req = to_anthropic_request(body)
     assert req["system"] == "Be brief."
-    assert req["max_tokens"] == 1024
+    assert req["max_tokens"] == 4096
     assert [m["role"] for m in req["messages"]] == ["user", "assistant", "user"]
     assert req["messages"][1]["content"][0] == {
         "type": "tool_use", "id": "call_1", "name": "get_order", "input": {"id": 42}}

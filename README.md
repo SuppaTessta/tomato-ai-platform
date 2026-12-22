@@ -34,7 +34,8 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supported.
                                Authorization: Bearer <team api key>
                                model: "auto" (or any unknown name) = team routing policy
-                               model: "<provider>/<model>" = pin a provider
+                               model: "<provider>/<model>" = ask for one model
+                               reasoning_effort = how much it may think (default: least)
                                X-Tomato-Route: <name>   (optional named route)
                                X-Tomato-Chaos: fail-provider=<name>   (test hook)
                                Response headers: X-Tomato-Provider, -Model, -Route,
@@ -61,7 +62,7 @@ PUT|DELETE /api/admin/teams/{id}/routes/{name}   named routes
 
 **With Docker (closest to production):**
 ```bash
-cp .env.example .env        # then add at least two provider keys and a DB password
+cp .env.example .env        # then add at least two provider keys, a DB password and an ADMIN_TOKEN
 docker compose up -d --build
 curl localhost/healthz
 ```
@@ -95,6 +96,7 @@ created with `POST /api/eval/team`.
 ```
 tomato/
   config.py              settings from environment variables
+  catalog.py             the model menu: prices, quality, thinking habits
   db.py, security.py     database pool; API-key creation and hashing
   teams.py               create team + key
   budgets.py             monthly spend per team (shared by gateway and control plane)

@@ -7,6 +7,7 @@ Anthropic's format differs from OpenAI's in a few important ways:
   * Messages must alternate user/assistant, so we merge neighbours with the
     same role.
   * max_tokens is required.
+  * Current models refuse temperature/top_p, and think before answering unless told not to.
   * Streaming sends its own event types (message_start, content_block_delta,
     ...), which we convert into OpenAI-style chunks.
 
@@ -21,30 +22,36 @@ import time
 import uuid
 from typing import Any, AsyncIterator
 
-import httpx
-
-from tomato.providers.base import Provider, ProviderError, error_from_status
+from tomato import catalog
+from tomato.providers.base import HttpProvider, ProviderError
 
 ANTHROPIC_VERSION = "2023-06-01"
-DEFAULT_MAX_TOKENS = 1024
+DEFAULT_MAX_TOKENS = 4096     # OpenAI has no limit unless you set one; Anthropic needs a number
 
 FINISH_REASONS = {
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
     "tool_use": "tool_calls",
+    "refusal": "content_filter",
+    "model_context_window_exceeded": "length",
 }
 
 
 # ---------- OpenAI request  ->  Anthropic request ----------
 
 def _text_of(content: Any) -> str:
-    """OpenAI content can be a plain string or a list of parts. Keep the text."""
+    """OpenAI content can be a plain string or a list of parts. Return the text."""
     if content is None:
         return ""
     if isinstance(content, str):
         return content
-    return "".join(p.get("text", "") for p in content if p.get("type") == "text")
+    other = {p.get("type") for p in content} - {"text"}
+    if other:
+        # Say so, rather than quietly dropping a picture and answering as if we saw it.
+        # The executor then tries another provider, and Gemini does accept images.
+        raise ValueError(f"unsupported content: {sorted(map(str, other))}")
+    return "".join(p.get("text", "") for p in content)
 
 
 def _convert_tools(tools: list[dict]) -> list[dict]:
@@ -72,51 +79,61 @@ def _convert_tool_choice(choice: Any) -> dict | None:
 
 
 def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
+    spec = catalog.find("anthropic", body["model"])
     system_parts: list[str] = []
     messages: list[dict[str, Any]] = []
 
     def add(role: str, blocks: list[dict]) -> None:
+        if not blocks:
+            return                       # Anthropic refuses empty messages
         # Merge with the previous message when the role repeats.
         if messages and messages[-1]["role"] == role:
             messages[-1]["content"].extend(blocks)
         else:
             messages.append({"role": role, "content": blocks})
 
+    def text_block(content: Any) -> list[dict]:
+        text = _text_of(content)
+        return [{"type": "text", "text": text}] if text.strip() else []
+
     for m in body.get("messages", []):
         role = m.get("role")
         if role in ("system", "developer"):
             system_parts.append(_text_of(m.get("content")))
         elif role == "user":
-            add("user", [{"type": "text", "text": _text_of(m.get("content"))}])
+            add("user", text_block(m.get("content")))
         elif role == "assistant":
-            blocks: list[dict] = []
-            text = _text_of(m.get("content"))
-            if text:
-                blocks.append({"type": "text", "text": text})
+            blocks = text_block(m.get("content"))
             for tc in m.get("tool_calls") or []:
                 args = tc["function"].get("arguments") or "{}"
                 blocks.append({
                     "type": "tool_use", "id": tc["id"], "name": tc["function"]["name"],
                     "input": json.loads(args) if isinstance(args, str) else args,
                 })
-            add("assistant", blocks or [{"type": "text", "text": ""}])
+            add("assistant", blocks)
         elif role == "tool":
             add("user", [{
                 "type": "tool_result",
                 "tool_use_id": m["tool_call_id"],
                 "content": _text_of(m.get("content")),
             }])
+    # Newer Claude models only answer a user, so the conversation must end with one.
+    if not messages or messages[-1]["role"] == "assistant":
+        add("user", [{"type": "text", "text": "Please continue."}])
 
-    req: dict[str, Any] = {
-        "model": body["model"],
-        "messages": messages,
-        "max_tokens": body.get("max_completion_tokens") or body.get("max_tokens") or DEFAULT_MAX_TOKENS,
-    }
-    if system_parts:
+    effort = spec.effort_for(body.get("reasoning_effort"))
+    asked = body.get("max_completion_tokens") or body.get("max_tokens") or DEFAULT_MAX_TOKENS
+    req: dict[str, Any] = {"model": body["model"], "messages": messages,
+                           "max_tokens": spec.output_limit(asked, effort)}
+    if effort == "none":
+        req["thinking"] = {"type": "disabled"}
+    elif effort:
+        req["output_config"] = {"effort": effort}
+    if any(system_parts):
         req["system"] = "\n\n".join(p for p in system_parts if p)
-    for key in ("temperature", "top_p"):
-        if body.get(key) is not None:
-            req[key] = body[key]
+    # Deliberately NOT copied: temperature and top_p. Current Claude models refuse any
+    # request that sets them, and many apps send temperature=0 out of habit. Answering
+    # without the setting is more useful than failing.
     if body.get("stop"):
         stop = body["stop"]
         req["stop_sequences"] = [stop] if isinstance(stop, str) else stop
@@ -234,57 +251,30 @@ class StreamTranslator:
             }
             return [usage_chunk]
         if etype == "error":
-            err = event.get("error", {})
-            raise ProviderError("anthropic", f"stream error: {err}", retry_same=True)
-        return []  # "ping" and anything new we don't know yet
+            raise ProviderError("anthropic", f"stream error: {event.get('error')}")
+        return []  # "ping", hidden thinking, and anything new we don't know yet
 
 
-class AnthropicProvider(Provider):
-    def __init__(self, config, timeout_s):
-        super().__init__(config, timeout_s)
-        self.client = httpx.AsyncClient(
-            base_url=config.base_url.rstrip("/"),
-            headers={"x-api-key": config.api_key, "anthropic-version": ANTHROPIC_VERSION},
-            timeout=httpx.Timeout(timeout_s, connect=5.0),
-        )
+class AnthropicProvider(HttpProvider):
+    def __init__(self, config):
+        super().__init__(config, headers={"x-api-key": config.api_key,
+                                          "anthropic-version": ANTHROPIC_VERSION})
+
+    def _translate(self, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return to_anthropic_request(body)
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            # The client's messages are malformed, or contain something this adapter can't
+            # send (images). That's a 400, NOT a sign that Anthropic is unhealthy.
+            raise ProviderError(self.name, f"can't translate this request: {e!r}",
+                                status=400, retry_same=False) from e
 
     async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        req = to_anthropic_request(body)
-        try:
-            resp = await self.client.post("/v1/messages", json=req)
-        except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout: {e!r}", retry_same=True) from e
-        except httpx.TransportError as e:
-            raise ProviderError(self.name, f"network error: {e!r}", retry_same=True) from e
-        if resp.status_code >= 400:
-            raise error_from_status(self.name, resp.status_code, resp.text,
-                                    resp.headers.get("retry-after"))
-        return from_anthropic_response(resp.json(), body["model"])
+        return from_anthropic_response(await self._post("v1/messages", self._translate(body)),
+                                       body["model"])
 
     async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
-        req = {**to_anthropic_request(body), "stream": True}
-        request = self.client.build_request("POST", "/v1/messages", json=req)
-        try:
-            resp = await self.client.send(request, stream=True)
-        except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout: {e!r}", retry_same=True) from e
-        except httpx.TransportError as e:
-            raise ProviderError(self.name, f"network error: {e!r}", retry_same=True) from e
-
         translator = StreamTranslator(body["model"])
-        try:
-            if resp.status_code >= 400:
-                text = (await resp.aread()).decode(errors="replace")
-                raise error_from_status(self.name, resp.status_code, text,
-                                        resp.headers.get("retry-after"))
-            async for line in resp.aiter_lines():
-                if line.startswith("data:"):
-                    for chunk in translator.handle(json.loads(line[5:].strip())):
-                        yield chunk
-        except httpx.TimeoutException as e:
-            raise ProviderError(self.name, f"timeout mid-stream: {e!r}", retry_same=True) from e
-        finally:
-            await resp.aclose()
-
-    async def aclose(self) -> None:
-        await self.client.aclose()
+        async for event in self._post_stream("v1/messages", {**self._translate(body), "stream": True}):
+            for chunk in translator.handle(event):
+                yield chunk

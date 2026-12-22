@@ -45,7 +45,7 @@ class MockProvider(Provider):
         if m := re.search(rf"\[{tag}:slow=(\d+)\]", text):
             await asyncio.sleep(int(m.group(1)) / 1000)
         if re.search(rf"\[{tag}:timeout\]", text):
-            raise ProviderError(self.name, "timeout (simulated)", retry_same=True)
+            raise ProviderError(self.name, "timeout (simulated)", retry_same=False)
         if m := re.search(rf"\[{tag}:fail=(\d+)\]", text):
             raise error_from_status(self.name, int(m.group(1)), "simulated failure")
 

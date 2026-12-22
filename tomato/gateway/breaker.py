@@ -84,6 +84,14 @@ class CircuitBreaker:
         except Exception as e:  # noqa: BLE001
             log.warning("breaker record_success failed for %s: %r", provider, e)
 
+    async def release_probe(self, provider: str) -> None:
+        """The request told us nothing about the provider's health (e.g. the client sent
+        nonsense). If it was the probe, free the slot so another request can test."""
+        try:
+            await self.redis.delete(self._keys(provider)[2])
+        except Exception as e:  # noqa: BLE001
+            log.warning("breaker release_probe failed for %s: %r", provider, e)
+
     async def record_failure(self, provider: str) -> bool:
         """Count a failure. Returns True if the breaker is now OPEN."""
         fails_key, open_key, probe_key = self._keys(provider)

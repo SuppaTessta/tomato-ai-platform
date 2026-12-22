@@ -80,17 +80,36 @@ async def test_401_skips_retry_and_falls_back(gateway, api_key):
     assert r.status_code == 200 and r.headers["x-tomato-attempts"] == "2"
 
 
-async def test_400_is_returned_without_fallback(gateway, api_key):
+async def test_one_400_gets_a_second_opinion(gateway, api_key):
+    # Maybe only mock-a is picky (like Claude refusing "temperature"): ask one more.
     r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:fail=400] hi"),
+                           headers=auth(api_key))
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
+    assert r.headers["x-tomato-attempts"] == "2"            # and no pointless retry
+
+
+async def test_two_400s_mean_the_request_is_bad(gateway, api_key):
+    r = await gateway.post("/v1/chat/completions",
+                           json=chat("[mock-a:fail=400] [mock-b:fail=422] hi"),
                            headers=auth(api_key))
     assert r.status_code == 400
     assert r.json()["error"]["code"] == "provider_rejected_request"
+
+
+async def test_bad_requests_never_open_the_breaker(gateway, api_key):
+    # One team's buggy app must not take a healthy provider away from everyone.
+    for status in (400, 404, 413, 422) * 3:
+        await gateway.post("/v1/chat/completions", json=chat(f"[mock-a:fail={status}] hi"),
+                           headers=auth(api_key))
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
+    assert r.headers["x-tomato-provider"] == "mock-a"
 
 
 async def test_timeout_falls_back(gateway, api_key):
     r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:timeout] hi"),
                            headers=auth(api_key))
     assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
+    assert r.headers["x-tomato-attempts"] == "2"     # we don't wait for a timeout twice
 
 
 async def test_slow_first_chunk_falls_back(gateway, api_key):
@@ -143,6 +162,7 @@ async def test_named_route_policy_and_allowlist(gateway, api_key):
     r = await gateway.post("/v1/chat/completions", json=chat("hi"),
                            headers={**auth(api_key), "X-Tomato-Route": "quality"})
     assert r.headers["x-tomato-provider"] == "mock-b"        # higher quality
+    assert r.headers["x-tomato-model"] == "mock-b-pro"       # its best model, not its cheapest
     assert r.headers["x-tomato-route"] == "quality"
 
     r = await gateway.post("/v1/chat/completions", json=chat("hi"),
@@ -156,14 +176,20 @@ async def test_named_route_policy_and_allowlist(gateway, api_key):
 
 async def test_fastest_policy_uses_measured_latency(gateway, api_key):
     redis = gateway_app.state.redis
-    await redis.lpush("lat:mock-a", 900, 950, 1000)
-    await redis.lpush("lat:mock-b", 100, 120, 90)
+    await redis.lpush("lat:mock-a/mock-a-model", 900, 950, 1000)
+    await redis.lpush("lat:mock-b/mock-b-model", 100, 120, 90)
     pool = gateway_app.state.pool
     await pool.execute(
         "UPDATE teams SET routing_policy = 'fastest' WHERE id = "
         "(SELECT team_id FROM api_keys ORDER BY created_at DESC LIMIT 1)")
+    # mock-b-pro has never been measured, so it gets its chance first...
     r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
-    assert r.headers["x-tomato-provider"] == "mock-b"
+    assert r.headers["x-tomato-model"] == "mock-b-pro"
+    # ...and once it turns out to be slow, the fastest measured model wins.
+    await redis.delete("lat:mock-b/mock-b-pro")
+    await redis.lpush("lat:mock-b/mock-b-pro", 2000)
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
+    assert r.headers["x-tomato-model"] == "mock-b-model"
 
 
 def test_backoff_grows_and_respects_cap_and_retry_after():

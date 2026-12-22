@@ -35,3 +35,14 @@ keys, and the final review of every file before submission.
 | Sliding-window limiter, budgets, admin API | Wrote the code and the alternatives in DECISIONS.md (D24–D31) | 26 new tests (64 total); live test with two gateway processes and a client that hangs up mid-stream |
 | Bug: tiny budgets rounded to zero | AI's own mistake (2 decimal places in the budget column) | Caught by a test written before the code was trusted; fixed with 6 decimal places |
 | Bug: usage shown as zero when Redis is down | AI's own mistake | Found while fixing a failing test; now answers "unavailable" |
+
+## Model catalogue and provider quirks (22 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Real prices and model rules | Looked them up in the official Anthropic, Google and OpenRouter docs | Sources and date noted in `tomato/catalog.py` |
+| Wrong assumptions in AI's earlier code | Found and fixed: guessed prices (9x off), `temperature` sent to Claude, empty replies from hidden thinking, bad requests opening the breaker | 39 new tests (103 total) run the real adapters against a fake network that answers as the docs describe |
+| Are the tests any good? | Broke a copy of the code in five ways on purpose | All five were caught |
+
+**Not yet checked:** real calls to Gemini, Anthropic and OpenRouter. That happens on the
+server, where the keys are.

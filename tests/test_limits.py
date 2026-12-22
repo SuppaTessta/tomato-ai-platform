@@ -1,7 +1,7 @@
 """Rate limits and budgets (milestone M3).
 
-Prices of the mock providers (tomato/config.py), in rupees per 1M tokens:
-  mock-a: 10 in / 40 out        mock-b: 20 in / 80 out
+Prices of the mock models (tomato/catalog.py) at 100 rupees per dollar, per 1M tokens:
+  mock-a-model: 10 in / 40 out        mock-b-model: 20 in / 80 out
 """
 
 import asyncio
@@ -9,8 +9,7 @@ import asyncio
 import pytest
 import redis.asyncio as aioredis
 
-from tomato.budgets import BudgetTracker, cost_inr
-from tomato.config import get_settings
+from tomato.budgets import BudgetTracker, rupees
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.limits import RateLimiter
 from tomato.security import hash_key
@@ -111,7 +110,7 @@ async def test_rupee_budget_blocks_once_spent(gateway, control):
     assert blocked.status_code == 429
     err = blocked.json()["error"]
     assert err["code"] == "budget_exceeded" and err["type"] == "insufficient_quota"
-    assert "₹" in err["message"]
+    assert "₹0.0001 is used up" in err["message"]          # not a puzzling "₹0.00"
 
 
 async def test_zero_budget_blocks_immediately(gateway, control):
@@ -172,11 +171,17 @@ async def test_fallback_is_billed_at_the_price_of_who_answered(gateway, api_key)
         2 * float(cheap.headers["x-tomato-cost-inr"]), rel=0.01)   # mock-b costs double
 
 
-def test_cost_formula():
-    cfg = {p.name: p for p in get_settings().providers()}["mock-a"]
-    assert cost_inr(cfg, 1_000_000, 0) == 10
-    assert cost_inr(cfg, 0, 1_000_000) == 40
-    assert cost_inr(cfg, 500_000, 250_000) == 15
+async def test_pinned_model_is_billed_at_its_own_price(gateway, api_key):
+    # Same company, very different price: mock-b-pro costs 10 times mock-b-model.
+    normal = await ask(gateway, api_key, {**chat("hi"), "model": "mock-b/mock-b-model"})
+    pro = await ask(gateway, api_key, {**chat("hi"), "model": "mock-b/mock-b-pro"})
+    assert float(pro.headers["x-tomato-cost-inr"]) == pytest.approx(
+        10 * float(normal.headers["x-tomato-cost-inr"]), rel=0.01)
+
+
+def test_rupees_are_readable():
+    assert [rupees(x) for x in (0, 0.004, 0.5, 1, 1250)] == [
+        "₹0", "₹0.004", "₹0.5", "₹1.00", "₹1,250.00"]
 
 
 async def test_money_does_not_drift(redis):

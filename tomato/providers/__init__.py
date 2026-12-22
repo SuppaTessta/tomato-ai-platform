@@ -2,7 +2,7 @@
 
 from tomato.config import Settings
 from tomato.providers.anthropic import AnthropicProvider
-from tomato.providers.base import Provider, ProviderError, Usage
+from tomato.providers.base import Provider, ProviderError
 from tomato.providers.mock import MockProvider
 from tomato.providers.openai_compat import OpenAICompatProvider
 
@@ -17,9 +17,9 @@ def build_providers(settings: Settings) -> dict[str, Provider]:
     """Return {"gemini": <adapter>, "anthropic": <adapter>, ...} for every
     provider that has a key configured."""
     return {
-        cfg.name: ADAPTERS[cfg.kind](cfg, settings.provider_timeout_s)
+        cfg.name: ADAPTERS[cfg.kind](cfg)
         for cfg in settings.providers()
     }
 
 
-__all__ = ["Provider", "ProviderError", "Usage", "build_providers"]
+__all__ = ["Provider", "ProviderError", "build_providers"]

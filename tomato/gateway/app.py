@@ -34,7 +34,8 @@ import redis.asyncio as aioredis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from tomato.budgets import BudgetTracker, cost_inr
+from tomato.budgets import BudgetTracker
+from tomato.catalog import cost_inr
 from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.breaker import CircuitBreaker
@@ -43,7 +44,7 @@ from tomato.gateway.executor import (AllProvidersFailed, Attempt, ClientRequestE
 from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.limits import RateDecision, RateLimiter
 from tomato.gateway.routing import Target, candidates
-from tomato.providers import ProviderError, build_providers
+from tomato.providers import Provider, build_providers
 from tomato.security import hash_key
 
 log = logging.getLogger("tomato.gateway")
@@ -181,15 +182,17 @@ def _tokens(usage: dict[str, Any] | None, body: dict[str, Any], reply_chars: int
 
 
 async def _record_usage(app: FastAPI, team: dict[str, Any], target: Target,
-                        prompt: int, completion: int) -> None:
+                        prompt: int, completion: int) -> float:
     """Add this request to the team's monthly total (one quick Redis call).
 
     We do this BEFORE finishing the reply, so the team's very next request is
     checked against an up-to-date total. The slow part of bookkeeping, writing
     a full trace to the database, will go through a queue instead (M7).
     """
-    inr = cost_inr(target.provider.config, prompt, completion)
+    inr = cost_inr(target.provider.name, target.model, prompt, completion,
+                   app.state.settings.usd_inr)
     await app.state.budgets.record(str(team["team_id"]), inr, prompt, completion)
+    return inr
 
 
 def _start_task(app: FastAPI, coro) -> asyncio.Task:
@@ -230,19 +233,26 @@ async def usage(request: Request):
 async def list_models(request: Request):
     data = [{"id": "auto", "object": "model", "owned_by": "tomato"}]
     for p in request.app.state.providers.values():
-        data.append({"id": f"{p.name}/{p.config.default_model}", "object": "model",
-                     "owned_by": p.name})
+        data += [{"id": f"{p.name}/{m.name}", "object": "model", "owned_by": p.name}
+                 for m in p.config.models]
     return {"object": "list", "data": data}
+
+
+def _all_models(providers: dict[str, Provider]) -> list[str]:
+    return [f"{n}/{m.name}" for n, p in providers.items() for m in p.config.models]
 
 
 @app.get("/v1/providers/health")
 async def providers_health(request: Request):
     breaker: CircuitBreaker = request.app.state.breaker
     latency: LatencyTracker = request.app.state.latency
-    names = list(request.app.state.providers)
-    medians = await latency.medians(names)
-    return {"providers": [{"name": n, "circuit": await breaker.state(n),
-                           "median_latency_ms": medians.get(n)} for n in names]}
+    providers = request.app.state.providers
+    medians = await latency.medians(_all_models(providers))
+    return {"providers": [
+        {"name": n, "circuit": await breaker.state(n),
+         "models": [{"name": m.name, "median_latency_ms": medians.get(f"{n}/{m.name}")}
+                    for m in p.config.models]}
+        for n, p in providers.items()]}
 
 
 @app.post("/v1/chat/completions")
@@ -277,6 +287,11 @@ async def chat_completions(request: Request):
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list) \
             or not body["messages"]:
         return openai_error(400, "'messages' must be a non-empty list.", "invalid_request_error")
+    for name in ("max_tokens", "max_completion_tokens"):
+        limit = body.get(name)
+        if limit is not None and (type(limit) is not int or limit < 1):
+            return openai_error(400, f"'{name}' must be a whole number, 1 or more.",
+                                "invalid_request_error")
 
     if not state.providers:
         return openai_error(503, "No LLM providers are configured.", "server_error")
@@ -288,7 +303,7 @@ async def chat_completions(request: Request):
 
     # Latency numbers only matter for the "fastest" policy; skip the Redis
     # round trip otherwise (hot path!).
-    latency_ms = (await state.latency.medians(list(state.providers))
+    latency_ms = (await state.latency.medians(_all_models(state.providers))
                   if route["policy"] == "fastest" else None)
     targets = candidates(body.get("model", "auto"), route["policy"], state.providers,
                          latency_ms, route["providers"])
@@ -306,41 +321,42 @@ async def chat_completions(request: Request):
         except (ClientRequestError, AllProvidersFailed) as exc:
             return _failure_response(exc, route["name"])
         prompt, completion = _tokens(result.get("usage"), body, _reply_length(result))
-        await _record_usage(request.app, team, target, prompt, completion)
-        inr = cost_inr(target.provider.config, prompt, completion)
+        inr = await _record_usage(request.app, team, target, prompt, completion)
         return JSONResponse(result, headers={**_result_headers(route["name"], target, attempts),
                                              **_rate_headers(rate),
                                              "X-Tomato-Cost-Inr": f"{inr:.6f}"})
 
     # Streaming: the executor returns once a provider has produced its first
-    # chunk. Fallback is only possible up to that moment.
+    # words. Fallback is only possible up to that moment.
     try:
-        target, (first, stream), attempts = await executor.open_stream(targets, chaos, provider_body)
+        target, (early, stream), attempts = await executor.open_stream(targets, chaos, provider_body)
     except (ClientRequestError, AllProvidersFailed) as exc:
         return _failure_response(exc, route["name"])
 
+    async def chunks() -> AsyncIterator[dict[str, Any]]:
+        for chunk in early:
+            yield chunk
+        async for chunk in stream:
+            yield chunk
+
     async def sse() -> AsyncIterator[bytes]:
-        chunk: dict[str, Any] | None = first
         final_usage: dict[str, Any] | None = None
         reply_chars = 0
         try:
-            while chunk is not None:
+            async for chunk in chunks():
                 final_usage = chunk.get("usage") or final_usage
                 reply_chars += _reply_length(chunk)
-                is_usage_only = not chunk.get("choices") and chunk.get("usage")
-                # OpenAI only sends the usage chunk if the client asked for it.
-                if not is_usage_only or wants_usage:
+                # OpenAI only sends the usage-only chunk if the client asked for it.
+                if chunk.get("choices") or wants_usage:
                     yield f"data: {json.dumps(chunk)}\n\n".encode()
-                try:
-                    chunk = await stream.__anext__()
-                except StopAsyncIteration:
-                    chunk = None
-        except ProviderError as e:
-            # Mid-stream failure: too late to switch provider or change the
-            # status code, so we send an error event (OpenAI does the same)
-            # and tell the breaker this provider just failed.
+        except Exception as e:  # noqa: BLE001
+            # The provider broke mid-stream. Too late to switch provider or change the
+            # status code, so we send an error event (OpenAI does the same) and tell the
+            # breaker that this provider just failed.
+            log.warning("stream from %s broke: %r", target.label, e)
             await state.breaker.record_failure(target.provider.name)
-            err = {"error": {"message": str(e), "type": "provider_error"}}
+            err = {"error": {"message": f"{target.provider.name} failed mid-stream.",
+                             "type": "provider_error"}}
             yield f"data: {json.dumps(err)}\n\n".encode()
         finally:
             # `finally` also runs when the client hangs up half-way, so a team

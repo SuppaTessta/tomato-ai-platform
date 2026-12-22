@@ -13,8 +13,6 @@ from zoneinfo import ZoneInfo
 
 import redis.asyncio as aioredis
 
-from tomato.config import ProviderConfig
-
 log = logging.getLogger("tomato.budgets")
 
 IST = ZoneInfo("Asia/Kolkata")   # Tomato is an Indian company: months start at midnight IST
@@ -26,9 +24,11 @@ def current_period() -> str:
     return datetime.now(IST).strftime("%Y-%m")
 
 
-def cost_inr(cfg: ProviderConfig, prompt_tokens: int, completion_tokens: int) -> float:
-    """Price list is per 1 million tokens; input and output are priced separately."""
-    return (prompt_tokens * cfg.input_inr_per_m + completion_tokens * cfg.output_inr_per_m) / 1_000_000
+def rupees(amount: float) -> str:
+    """₹1,250.00 for normal amounts, ₹0.004 for tiny ones (never a puzzling "₹0.00")."""
+    if amount >= 1:
+        return f"₹{amount:,.2f}"
+    return "₹" + (f"{amount:.6f}".rstrip("0").rstrip(".") or "0")
 
 
 @dataclass
@@ -101,8 +101,8 @@ class BudgetTracker:
             log.warning("budget check failed open: %r", e)
             return None
         if team.get("budget_inr") is not None and used.spent_inr >= float(team["budget_inr"]):
-            return (f"Team monthly budget of ₹{float(team['budget_inr']):.2f} is used up "
-                    f"(spent ₹{used.spent_inr:.4f} in {used.period}).")
+            return (f"Team monthly budget of {rupees(float(team['budget_inr']))} is used up "
+                    f"(spent {rupees(used.spent_inr)} in {used.period}).")
         if team.get("token_budget") is not None and used.tokens >= int(team["token_budget"]):
             return (f"Team monthly token budget of {team['token_budget']} is used up "
                     f"({used.tokens} tokens in {used.period}).")

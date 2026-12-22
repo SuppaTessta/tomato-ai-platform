@@ -1,15 +1,18 @@
 """Calling providers with retries, backoff, fallback and the circuit breaker.
 
-For each provider in the fallback chain (best first):
+For each model in the chain (best first, each from a different company):
 
   1. Chaos header names it?      -> pretend it failed, move on.
   2. Circuit breaker open?       -> skip it instantly, move on.
-  3. Call it.
+  3. Call it. What happened?
        success                   -> done.
-       client error (400/422)    -> stop; another provider would refuse too.
-       busy/broken (429/5xx/
-       timeout) and tries left   -> wait (backoff), try the SAME provider again.
-       otherwise                 -> move on to the next provider.
+       busy/broken (429/5xx)     -> wait a little (backoff), try the SAME one once
+                                    more, then move on.
+       timeout                   -> move on (we have waited long enough already).
+       "bad request" (400)       -> get ONE second opinion from the next provider. If
+                                    it refuses too, the request really is bad: stop
+                                    and tell the client.
+       anything else             -> move on.
 
 If every provider was skipped only because its breaker was open, we try them
 once anyway (last resort) instead of failing without having tried anything.
@@ -26,6 +29,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 
+from tomato import catalog
 from tomato.config import Settings
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.latency import LatencyTracker
@@ -33,6 +37,9 @@ from tomato.gateway.routing import Target
 from tomato.providers import ProviderError
 
 T = TypeVar("T")
+
+# A model asked to think hard may stay silent for a while without being broken.
+THINKING_PATIENCE = 4
 
 
 @dataclass
@@ -50,7 +57,7 @@ class Attempt:
 
 
 class ClientRequestError(Exception):
-    """The provider said the request itself is invalid. Don't fall back."""
+    """The request itself is invalid; no provider will accept it."""
 
     def __init__(self, error: ProviderError, attempts: list[Attempt]):
         super().__init__(str(error))
@@ -91,6 +98,15 @@ def backoff_seconds(attempt_no: int, settings: Settings, retry_after_s: float | 
     return random.uniform(0, min(cap, settings.backoff_base_ms / 1000 * (2 ** attempt_no)))
 
 
+def _has_words(chunk: dict[str, Any]) -> bool:
+    """Does this chunk carry anything besides "the assistant is about to speak"?"""
+    if chunk.get("usage"):
+        return True
+    return any(choice.get("finish_reason")
+               or any(v for k, v in (choice.get("delta") or {}).items() if k != "role")
+               for choice in chunk.get("choices") or [])
+
+
 class Executor:
     def __init__(self, settings: Settings, breaker: CircuitBreaker, latency: LatencyTracker):
         self.settings = settings
@@ -100,7 +116,20 @@ class Executor:
     async def _run(self, targets: list[Target], chaos: set[str],
                    call: Callable[[Target], Awaitable[T]]) -> tuple[Target, T, list[Attempt]]:
         attempts: list[Attempt] = []
-        skipped_by_breaker: list[Target] = []
+        skipped: list[Target] = []
+        refused: ProviderError | None = None      # the first "bad request" answer we got
+
+        async def attempt(target: Target) -> tuple[T] | None:
+            """(value,) on success, None to move on to the next provider."""
+            nonlocal refused
+            try:
+                return (await self._try_provider(target, call, attempts),)
+            except ProviderError as e:
+                if e.is_client_error:
+                    if refused is not None:       # two companies agree: it IS the request
+                        raise ClientRequestError(refused, attempts) from e
+                    refused = e
+                return None
 
         for target in targets:
             name = target.provider.name
@@ -109,85 +138,101 @@ class Executor:
                                         error="forced failure (X-Tomato-Chaos)", reason="chaos"))
                 if self.settings.chaos_trips_breaker:
                     await self.breaker.record_failure(name)
-                continue
-            if not await self.breaker.allow(name):
+            elif not await self.breaker.allow(name):
                 attempts.append(Attempt(name, target.model, ok=False, reason="circuit_open"))
-                skipped_by_breaker.append(target)
-                continue
-            result = await self._try_provider(target, call, attempts)
-            if result is not None:
-                return target, result[0], attempts
+                skipped.append(target)
+            elif done := await attempt(target):
+                return target, done[0], attempts
 
         # Last resort: everything left was only skipped by open breakers.
-        for target in skipped_by_breaker:
+        for target in skipped:
             attempts.append(Attempt(target.provider.name, target.model, ok=False,
                                     reason="last_resort"))
-            result = await self._try_provider(target, call, attempts)
-            if result is not None:
-                return target, result[0], attempts
+            if done := await attempt(target):
+                return target, done[0], attempts
 
+        if refused is not None:
+            raise ClientRequestError(refused, attempts)
         raise AllProvidersFailed(attempts)
 
     async def _try_provider(self, target: Target, call: Callable[[Target], Awaitable[T]],
-                            attempts: list[Attempt]) -> tuple[T] | None:
-        """Try one provider, with retries. Returns (value,) on success, None to move on."""
+                            attempts: list[Attempt]) -> T:
+        """Try one provider, with retries. Raises the last ProviderError if it gives up."""
         name = target.provider.name
         for attempt_no in range(self.settings.max_attempts_per_provider):
             started = time.perf_counter()
             try:
-                try:
-                    value = await call(target)
-                except ProviderError:
-                    raise
-                except Exception as unexpected:  # noqa: BLE001
-                    # e.g. the provider sent broken JSON. Treat it as that
-                    # provider failing, not as a crash of the whole request.
-                    raise ProviderError(name, f"unexpected error: {unexpected!r}",
-                                        retry_same=False) from unexpected
-            except ProviderError as e:
-                ms = int((time.perf_counter() - started) * 1000)
-                attempts.append(Attempt(name, target.model, ok=False, latency_ms=ms,
-                                        status=e.status, error=str(e)[:300]))
-                if e.is_client_error:
-                    raise ClientRequestError(e, attempts) from e
-                now_open = await self.breaker.record_failure(name)
+                value = await call(target)
+            except Exception as e:  # noqa: BLE001
+                # Anything that isn't a ProviderError (e.g. the provider sent broken JSON)
+                # is that provider failing, not a crash of the whole request.
+                err = e if isinstance(e, ProviderError) else ProviderError(
+                    name, f"unexpected error: {e!r}", retry_same=False)
+                attempts.append(Attempt(name, target.model, ok=False, status=err.status,
+                                        latency_ms=int((time.perf_counter() - started) * 1000),
+                                        error=str(err)[:300]))
+                if err.counts_against_provider:
+                    now_open = await self.breaker.record_failure(name)
+                else:
+                    now_open = False
+                    await self.breaker.release_probe(name)
                 last_try = attempt_no + 1 >= self.settings.max_attempts_per_provider
-                if not e.retry_same or now_open or last_try:
-                    return None
-                await asyncio.sleep(backoff_seconds(attempt_no, self.settings, e.retry_after_s))
-                continue
-            ms = int((time.perf_counter() - started) * 1000)
-            attempts.append(Attempt(name, target.model, ok=True, latency_ms=ms))
-            await self.breaker.record_success(name)
-            await self.latency.record(name, ms)
-            return (value,)
-        return None
+                if not err.retry_same or err.is_client_error or now_open or last_try:
+                    raise err from (None if err is e else e)
+                await asyncio.sleep(backoff_seconds(attempt_no, self.settings, err.retry_after_s))
+            else:
+                ms = int((time.perf_counter() - started) * 1000)
+                attempts.append(Attempt(name, target.model, ok=True, latency_ms=ms))
+                await self.breaker.record_success(name)
+                await self.latency.record(target.label, ms)
+                return value
+        raise AssertionError("unreachable: the last try either returns or raises")
 
     # ---- the two kinds of call ----
+
+    def _time_limit(self, normal_s: float, target: Target, body: dict[str, Any]) -> float:
+        effort = catalog.find(target.provider.name, target.model).effort_for(
+            body.get("reasoning_effort"))
+        return normal_s * (THINKING_PATIENCE if catalog.thinks_hard(effort) else 1)
 
     async def chat(self, targets: list[Target], chaos: set[str],
                    body: dict[str, Any]) -> tuple[Target, dict[str, Any], list[Attempt]]:
         async def call(t: Target) -> dict[str, Any]:
-            return await t.provider.chat({**body, "model": t.model})
+            limit = self._time_limit(self.settings.provider_timeout_s, t, body)
+            try:
+                async with asyncio.timeout(limit):
+                    return await t.provider.chat({**body, "model": t.model})
+            except TimeoutError:
+                raise ProviderError(t.provider.name, f"no answer within {limit:g}s",
+                                    retry_same=False) from None
         return await self._run(targets, chaos, call)
 
     async def open_stream(self, targets: list[Target], chaos: set[str], body: dict[str, Any]
-                          ) -> tuple[Target, tuple[dict, AsyncIterator[dict]], list[Attempt]]:
-        """Start a stream and wait for its FIRST chunk. Fallback can only
-        happen up to this point; after the first chunk reaches the client we
-        are committed to this provider."""
-        timeout = self.settings.first_chunk_timeout_s
+                          ) -> tuple[Target, tuple[list[dict], AsyncIterator[dict]], list[Attempt]]:
+        """Start a stream and wait for its first WORDS. Returns the chunks received so far
+        plus the still-running stream.
 
-        async def call(t: Target) -> tuple[dict, AsyncIterator[dict]]:
+        We can only switch providers while the client has received nothing. Some providers
+        first send an empty "I'm starting" chunk and only then fail, so we hold everything
+        back until there is something worth sending.
+        """
+        async def call(t: Target) -> tuple[list[dict], AsyncIterator[dict]]:
+            limit = self._time_limit(self.settings.first_chunk_timeout_s, t, body)
             stream = t.provider.stream({**body, "model": t.model})
+            early: list[dict] = []
             try:
-                first = await asyncio.wait_for(stream.__anext__(), timeout=timeout)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(limit):
+                    async for chunk in stream:
+                        early.append(chunk)
+                        if _has_words(chunk):
+                            return early, stream
+                raise ProviderError(t.provider.name, "empty stream")
+            except TimeoutError:
                 await stream.aclose()
-                raise ProviderError(t.provider.name, f"no first chunk within {timeout}s",
-                                    retry_same=True)
-            except StopAsyncIteration:
-                raise ProviderError(t.provider.name, "empty stream", retry_same=True)
-            return first, stream
+                raise ProviderError(t.provider.name, f"no words within {limit:g}s",
+                                    retry_same=False) from None
+            except BaseException:
+                await stream.aclose()
+                raise
 
         return await self._run(targets, chaos, call)

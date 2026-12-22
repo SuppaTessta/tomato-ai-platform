@@ -55,7 +55,19 @@ translates to and from its own API:
   in a user message, same-role messages are merged, and stream events
   (`message_start`, `content_block_delta`, …) become OpenAI chunks.
 
-Token usage is always taken from the provider's own numbers, never estimated.
+What makes each *model* different (price, quality, how it "thinks") is data in
+`tomato/catalog.py`, not special cases in the code:
+
+| Model | Company | $ in / out per 1M tokens | Quality | Thinks |
+|---|---|---|---|---|
+| claude-haiku-5-5 | anthropic | 0.10 / 0.50 (5x above 100k-token prompts) | 3 | off by default |
+| gemini-3.5-flash-lite | gemini | 0.30 / 2.50 | 2 | low |
+| openai/gpt-5-mini | openrouter | 0.25 / 2.00 | 3 | minimal |
+| gemini-3.8-flash | gemini | 0.75 / 3.75, then 1.50 / 7.50 from 1 Jan 2027 | 4 | low |
+| claude-sonnet-5-6 | anthropic | 2.00 / 10.00 | 5 | always |
+
+Token usage is the provider's own count. It is estimated only when that count never
+arrives (the client hung up mid-stream).
 
 ## Resilience (M2)
 
@@ -68,16 +80,24 @@ stateDiagram-v2
     HalfOpen --> Open: the single probe fails
 ```
 
-For each provider in the fallback chain: chaos header → skip; breaker open →
-skip; call it; on 429/5xx/timeout retry once with jittered backoff; on
-401/403/404 move to the next provider; on 400/422 stop and return the error.
-Streams can only fall back before their first chunk (15 s first-chunk timeout).
+The chain has one model per company, best first for the policy. For each one: chaos
+header → skip; breaker open → skip; call it. Then:
+
+| What happened | What we do |
+|---|---|
+| 429, 5xx, network error | wait briefly (jittered backoff), try the same one once more, then move on |
+| timeout | move on at once: we have waited long enough |
+| 401, 403, 404 | move on: our key or a model name is wrong |
+| 400, 413, 422 | one second opinion from another company; if it refuses too, tell the client |
+
+Streams can only fall back before their first words reach the client (15 s limit).
+Only health problems count towards the breaker; bad requests and wrong names don't.
 Breaker state and latency samples live in Redis so every gateway process
 shares them; if Redis is unreachable the breaker lets traffic through.
 
 ```
 routes (id, team_id → teams, name, policy, providers[] NULL = all, UNIQUE(team_id, name))
-Redis: cb:<provider>:fails | :open_until | :probe     lat:<provider> (last 50 samples)
+Redis: cb:<provider>:fails | :open_until | :probe     lat:<company>/<model> (last 50 samples, 10 min)
 ```
 
 ## Limits and budgets (M3)

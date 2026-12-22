@@ -89,10 +89,10 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
   splitting across several free services (more to break, and Upstash's
   monthly command cap would not survive a load test).
 
-### D14. Placeholder prices
-- Rupee prices per million tokens are env settings with placeholder defaults.
-  They must be set from each provider's pricing page before budgets (M3) go
-  live.
+### D14. Placeholder prices (replaced by D32)
+- Rupee prices per million tokens were env settings with guessed defaults, marked
+  "check before budgets go live". When checked, the Claude Haiku guess was 9 times
+  too high. Real prices now live in `tomato/catalog.py`.
 
 ## M2: routing and resilience (21 Dec 2026)
 
@@ -102,7 +102,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - **Skip straight to the next provider:** 401/403/404 and anything unexpected
   (our key or config for that provider is wrong; retrying can't fix it).
 - **Stop and tell the client:** 400/413/422 (the request itself is bad, and
-  every provider would refuse it).
+  every provider would refuse it). *Revised in D33: that assumption was wrong.*
 - **Rejected:** "retry everything" (wastes time on errors that can't heal and
   hides client bugs); "fall back on everything including 400" (sends a broken
   request to every provider and returns a confusing error).
@@ -206,3 +206,62 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 
 ### D31. Keys are revoked, never deleted
 - The row stays, so old usage can still be traced to the key that caused it.
+
+## Model catalogue and provider quirks (22 Dec 2026)
+
+While looking up real prices for M3, the provider docs showed that our "one format fits
+all" adapters would have failed on real traffic. These decisions fix that.
+
+### D32. A model catalogue (`tomato/catalog.py`): prices and habits belong to models
+- Billing used one price per *company*. Claude Sonnet costs 20 times more than Claude
+  Haiku, so a team pinning Sonnet would have been billed 1/20th of the real cost.
+- **Prices have start dates.** Google doubles the Gemini 3.8 Flash price on 1 Jan 2027,
+  while this project must stay live until 31 Jan. The switch happens by itself.
+- Policies now choose between *models*: "best quality" picks Claude Sonnet, not merely
+  a different company's small model. Each company appears once in the chain, because if
+  Anthropic is down, another Anthropic model doesn't help.
+- An unknown model is billed like an expensive one, so budgets err on the safe side.
+- **Rejected: prices in env variables** (easy to forget, not reviewed); **prices in the
+  database** (nicer with an admin screen, but one more thing to load on the hot path).
+- The 1–5 quality scores are our own judgement until the evals (M6) test them.
+
+### D33. One "bad request" gets a second opinion (revises D15)
+- D15 assumed a 400 means the client is wrong. In reality providers are picky in
+  different ways: Claude refuses `temperature`, some models refuse images.
+- Now one 400 leads to ONE more try with another company. If that also refuses, the
+  request really is bad and the client gets the 400.
+- **Cost:** a truly bad request makes one extra call. **Benefit:** a quirk we haven't
+  discovered yet degrades into a fallback instead of an outage.
+
+### D34. `temperature` and `top_p` are not sent to Claude
+- Current Claude models answer 400 if they are set, and many apps send
+  `temperature: 0` out of habit. Answering without the setting beats failing.
+- **Trade-off:** the client isn't told. Documented here and in the adapter.
+
+### D35. Think as little as possible, unless asked
+- Many models write hidden notes before answering. That is slower, is billed, and uses up
+  `max_tokens`: with a small limit the visible reply can come back empty.
+- Default: the lowest level each model accepts (Haiku: off; Gemini: "low"; Sonnet always
+  thinks). Clients opt in with OpenAI's own `reasoning_effort` field.
+- Models that must think get extra room on top of the client's `max_tokens`, so the
+  notes can't eat the answer. **Trade-off:** a reply can run a little over the limit.
+- Gemini leaves hidden tokens out of `completion_tokens` but charges for them. The
+  adapter adds them back, so budgets match the bill.
+
+### D36. Commit to a stream at its first *words* (revises D9 and D20)
+- Anthropic first sends "I'm starting", and only then may say "overloaded". Waiting for
+  real content means the client gets another provider's answer instead of an error.
+
+### D37. Only health problems count against a provider
+- 400/404/413/422 never move the circuit breaker. Before this, five malformed requests
+  from one buggy app could have taken Anthropic away from all 40 teams.
+
+### D38. "Fastest" gives every model a chance (extends D21)
+- A model without a recent measurement is tried first; otherwise the first one ever
+  measured would win forever. Measurements expire after 10 minutes, so a model that was
+  slow this morning is tested again.
+
+### D39. A timeout is not retried on the same provider
+- Limits: 60 s for a full answer, 15 s for a stream's first words, four times that when
+  the client asks for deep thinking. After waiting that long, asking the same provider
+  again would double the wait; the next provider is the better bet.

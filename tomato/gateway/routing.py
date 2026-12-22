@@ -1,77 +1,76 @@
-"""Choosing which provider and model answer a request.
-
-Day 1 version: pick ONE provider. Fallbacks, retries and the circuit breaker
-come in the next step, built on top of `candidates()` below.
+"""Choosing which model answers a request, and who takes over if it can't.
 
 How the client's "model" field is read:
-  * "anthropic/claude-haiku-5-5" -> that provider, that exact model (pinned).
-  * a provider's default model name, e.g. "gemini-3.8-flash" -> that provider.
-  * "auto" or any name we don't know -> the team's routing policy decides.
+  * "anthropic/claude-haiku-5-5"  -> exactly that model ("pinned")
+  * "claude-haiku-5-5"            -> same thing, if the name is on our menu
+  * "auto" or any name we don't know -> the policy decides
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from tomato.catalog import Model, typical_cost
 from tomato.providers import Provider
-
-POLICIES = ("cheapest", "fastest", "best_quality")
 
 
 @dataclass(frozen=True)
 class Target:
     provider: Provider
     model: str
-    pinned: bool  # True when the client named this provider explicitly
+    pinned: bool = False  # True when the client asked for this model by name
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider.name}/{self.model}"
 
 
-def _price(p: Provider) -> float:
-    # Weighted towards output tokens, which usually cost more and dominate replies.
-    return p.config.input_inr_per_m + 3 * p.config.output_inr_per_m
-
-
-def rank_by_policy(policy: str, providers: list[Provider],
-                   latency_ms: dict[str, float] | None = None) -> list[Provider]:
-    """Order providers best-first for a policy. The order matters because the
-    fallback step will try them one after another."""
+def _rank(policy: str, provider: Provider, model: Model, latency_ms: dict[str, float]) -> tuple:
+    """A sort key: the smallest comes first. Ties are broken by price."""
+    price = typical_cost(provider.name, model.name)
     if policy == "best_quality":
-        return sorted(providers, key=lambda p: (-p.config.quality, _price(p)))
+        return (-model.quality, price)
     if policy == "fastest":
-        lat = latency_ms or {}
-        # Providers we have no measurement for go last but keep a stable order.
-        return sorted(providers, key=lambda p: (lat.get(p.name, float("inf")), _price(p)))
-    return sorted(providers, key=_price)  # "cheapest" is the default
+        # A model we have no recent measurement for counts as 0 ms, so it gets tried
+        # next and THEN has a number. If unmeasured models went last instead, the
+        # first one we ever measured would win forever.
+        return (latency_ms.get(f"{provider.name}/{model.name}", 0), price)
+    return (price,)       # "cheapest", also the default
 
 
 def candidates(requested_model: str, policy: str, providers: dict[str, Provider],
                latency_ms: dict[str, float] | None = None,
                allowed: list[str] | None = None) -> list[Target]:
-    """Return the ordered list of (provider, model) pairs to try.
+    """The models to try, best first. The first is our choice; the rest are backups.
 
-    The first item is the preferred choice; the rest are the fallback chain.
-    `allowed` (from a named route) limits which providers may be used at all.
+    Backups are always from DIFFERENT companies: if Anthropic is down, another
+    Anthropic model won't help. So each company appears once, with its best model
+    for this policy.
 
-    A pinned request ("anthropic/...") still gets fallbacks after the pinned
-    provider. We chose availability over exactness: Tomato's support bot
-    answering with a different model beats it going down. The response header
-    X-Tomato-Fallback tells the client this happened.
+    `allowed` (from a named route) limits which companies may be used at all.
+
+    A pinned request still gets backups. We chose availability over exactness:
+    Tomato's support bot answering with a different model beats it going down. The
+    response header X-Tomato-Fallback tells the client when this happened.
     """
     pool = {n: p for n, p in providers.items() if not allowed or n in allowed}
-    model = (requested_model or "auto").strip()
+    wanted = (requested_model or "auto").strip()
 
     pinned: Target | None = None
-    if "/" in model:
-        prefix, rest = model.split("/", 1)
-        if prefix in pool:
-            pinned = Target(pool[prefix], rest, pinned=True)
-    if pinned is None:
+    company, _, name = wanted.partition("/")
+    if name and company in pool:
+        pinned = Target(pool[company], name, pinned=True)
+    else:
         for p in pool.values():
-            if model == p.config.default_model:
-                pinned = Target(p, model, pinned=True)
+            if any(m.name == wanted for m in p.config.models):
+                pinned = Target(p, wanted, pinned=True)
                 break
 
-    ranked = rank_by_policy(policy, list(pool.values()), latency_ms)
-    chain = [Target(p, p.config.default_model, pinned=False) for p in ranked]
-    if pinned:
-        chain = [pinned] + [t for t in chain if t.provider.name != pinned.provider.name]
+    menu = [(p, m) for p in pool.values() for m in p.config.models]
+    menu.sort(key=lambda pm: _rank(policy, *pm, latency_ms or {}))
+
+    chain = [pinned] if pinned else []
+    for provider, model in menu:
+        if all(t.provider.name != provider.name for t in chain):
+            chain.append(Target(provider, model.name))
     return chain
