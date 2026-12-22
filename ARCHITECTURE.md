@@ -74,7 +74,7 @@ arrives (the client hung up mid-stream).
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: 5 failures within 30 s
+    Closed --> Open: 5 failures in a row
     Open --> HalfOpen: 20 s cooldown passes
     HalfOpen --> Closed: the single probe succeeds
     HalfOpen --> Open: the single probe fails

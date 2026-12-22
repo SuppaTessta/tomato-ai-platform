@@ -6,9 +6,10 @@ patience) on a provider that is down.
 
 The three states, per provider:
 
-  CLOSED     normal. Every request may use the provider. Failures are counted
-             in a rolling window (cb_window_s).
-     |  failures in the window reach cb_failure_threshold
+  CLOSED     normal. Every request may use the provider. We count failures IN A
+             ROW: any success sets the count back to 0, and so does a quiet
+             spell of cb_window_s without a failure.
+     |  cb_failure_threshold failures in a row
      v
   OPEN       provider skipped instantly (no waiting for a timeout) until the
              cooldown (cb_cooldown_ms) passes.
@@ -99,7 +100,7 @@ class CircuitBreaker:
             was_probing = await self.redis.get(open_key) is not None
             pipe = self.redis.pipeline()
             pipe.incr(fails_key)
-            pipe.expire(fails_key, self.window_s)   # rolling window: old failures fade out
+            pipe.expire(fails_key, self.window_s)   # forgotten after a quiet spell
             fails, _ = await pipe.execute()
             if was_probing or fails >= self.threshold:
                 open_until = time.time() * 1000 + self.cooldown_ms

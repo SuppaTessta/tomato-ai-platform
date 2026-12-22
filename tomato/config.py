@@ -65,7 +65,8 @@ class Settings:
     # Wait before a retry: base * 2^attempt, plus random jitter, capped at max.
     backoff_base_ms: int = _setting("BACKOFF_BASE_MS", "200", int)
     backoff_max_ms: int = _setting("BACKOFF_MAX_MS", "2000", int)
-    # Circuit breaker: open after N failures inside the window, stay open for cooldown.
+    # Circuit breaker: open after N failures in a row (at most window_s apart), stay open
+    # for the cooldown.
     cb_failure_threshold: int = _setting("CB_FAILURE_THRESHOLD", "5", int)
     cb_window_s: int = _setting("CB_WINDOW_S", "30", int)
     cb_cooldown_ms: int = _setting("CB_COOLDOWN_MS", "20000", int)

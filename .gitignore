@@ -12,6 +12,11 @@ __pycache__/
 .venv/
 venv/
 
+# Local database files (Redis saves one wherever it was started)
+*.rdb
+*.aof
+appendonlydir/
+
 # Editors / OS
 .vscode/
 .idea/

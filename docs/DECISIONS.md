@@ -116,8 +116,10 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
   falling back to another provider is faster for the user.
 
 ### D17. Circuit breaker state lives in Redis
-- Closed → Open after 5 failures in 30 s → Half-open after a 20 s cooldown →
+- Closed → Open after 5 failures in a row → Half-open after a 20 s cooldown →
   exactly one probe request decides Closed or Open again.
+- "In a row" (wording corrected 22 Dec; it used to say "in 30 s"): any success sets
+  the count back to 0, and so do 30 seconds without a failure.
 - **Rejected:** in-process state (each of the gateway's worker processes would
   learn about an outage separately); counting failures forever (an old blip
   would trip the breaker days later, so failures expire after the window).
