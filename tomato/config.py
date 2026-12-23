@@ -18,6 +18,11 @@ def _bool(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _secret(name: str) -> str:
+    """A key or password, without the spaces and line breaks that copying easily brings along."""
+    return os.getenv(name, "").strip()
+
+
 def _setting(name: str, default, kind=str):
     """A settings field read from the environment when Settings() is created."""
     return field(default_factory=lambda: kind(os.getenv(name, default)))
@@ -51,11 +56,11 @@ class Settings:
     eval_hooks_enabled: bool = field(default_factory=lambda: _bool("EVAL_HOOKS_ENABLED"))
     # The mock providers are for local tests only. Never enable them on the live server.
     mock_provider_enabled: bool = field(default_factory=lambda: _bool("MOCK_PROVIDER_ENABLED"))
-    admin_token: str = field(default_factory=lambda: os.getenv("ADMIN_TOKEN", ""), repr=False)
+    admin_token: str = field(default_factory=lambda: _secret("ADMIN_TOKEN"), repr=False)
     # For visitors who want to try things (see control/access.py for what they can't do).
-    tester_token: str = field(default_factory=lambda: os.getenv("TESTER_TOKEN", ""), repr=False)
+    tester_token: str = field(default_factory=lambda: _secret("TESTER_TOKEN"), repr=False)
     # May look at the dashboard and the traces, but can't change or create anything.
-    viewer_token: str = field(default_factory=lambda: os.getenv("VIEWER_TOKEN", ""), repr=False)
+    viewer_token: str = field(default_factory=lambda: _secret("VIEWER_TOKEN"), repr=False)
     # Offer visitors a button that signs them in with the tester's key, or else the viewer's.
     guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
     # How long traces are kept.
@@ -87,7 +92,7 @@ class Settings:
     # The big switch for all teams. Each team has its own switch, threshold and time limit, too.
     cache_enabled: bool = field(default_factory=lambda: _bool("CACHE_ENABLED", True))
     embedding_model: str = _setting("EMBEDDING_MODEL", "gemini-embedding-2")
-    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip(), repr=False)
+    gemini_api_key: str = field(default_factory=lambda: _secret("GEMINI_API_KEY"), repr=False)
 
     # --- Resilience (M2) ---
     # Longest we wait for a complete (non-streaming) answer.
@@ -113,8 +118,8 @@ class Settings:
         a key is skipped, so the platform still starts when only some are available."""
         out = [
             ProviderConfig(name, kind, os.getenv(f"{name.upper()}_BASE_URL", url),
-                           os.environ[key_var], CATALOG[name])
-            for name, (kind, key_var, url) in _REAL_PROVIDERS.items() if os.getenv(key_var)
+                           key, CATALOG[name])
+            for name, (kind, key_var, url) in _REAL_PROVIDERS.items() if (key := _secret(key_var))
         ]
         if self.mock_provider_enabled:
             out += [ProviderConfig(name, "mock", "", "", CATALOG[name])

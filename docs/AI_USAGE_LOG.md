@@ -124,7 +124,7 @@ prompt versions runs on the server, where the keys are.
 | Task | What AI did | How it was checked |
 |---|---|---|
 | Finding a host without a card | Read the live pages of about 15 providers | I named the services to check and questioned the first answers. AI had wrongly written off Railway the day before ("sleeps"), and corrected itself from Railway's documentation |
-| One program for all parts, start script | Wrote them, with alternatives in D87 | 10 new tests (423 total). Container with one core and 512 MB: tour, power cut, each part killed, update, load test |
+| One program for all parts, start script | Wrote them, with alternatives in D87 | 12 new tests (425 total). Container with one core and 512 MB: tour, power cut, each part killed, update, load test |
 | Bugs in AI's own start script | Three, see D87 | All found by the ugly cases, not by reading the code |
 
 **Not yet checked:** the real host, real models, and how well the cache's threshold fits.

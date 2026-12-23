@@ -168,13 +168,23 @@ one Python program ([tomato/onebox.py](tomato/onebox.py)), and beside it a small
 
 1. [railway.com](https://railway.com): sign in with GitHub, **New Project**, **GitHub repo**, this repository,
    **Add variables**.
-2. Variables: `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `ADMIN_TOKEN` (a long password of your own), `PORT=8080`,
-   `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`.
-3. Right-click on the canvas, **Volume**, connect it to the service, mount path `/data`.
-4. Service, **Settings**, **Networking**, **Generate Domain** (port 8080). Then **Deploy**.
+2. **RAW Editor**, and paste this with your own values. (Railway may also suggest variables that it found
+   in `.env.example`. They are for the setup below, so leave them out.)
 
-To test it, add the variable `SELF_TEST=yes` once. After the start, every model gets one small question
-and the tour below runs; the result is in the deploy log. Then remove the variable again.
+   ```
+   ANTHROPIC_API_KEY=your key
+   GEMINI_API_KEY=your key
+   ADMIN_TOKEN=a long password of your own
+   PORT=8080
+   RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15
+   SELF_TEST=yes
+   ```
+3. Right-click on the canvas, **Volume**, connect it to the service, mount path `/data`.
+4. Service, **Settings**: choose the region, then **Networking**, **Generate Domain** (port 8080).
+5. **Deploy**.
+
+With `SELF_TEST=yes`, every model gets one small question after the start and the tour below runs. The
+result is in the deploy log. Then remove this variable, or every start costs about a rupee.
 
 The same container runs on any host that builds a `Dockerfile`. With `DATABASE_URL` and `REDIS_URL` it
 uses a database and a Redis from elsewhere and needs no disk.

@@ -103,7 +103,9 @@ main() {
   fi
   mkdir -p "$DISK"
   visitors_keys
-  [ -n "${ADMIN_TOKEN:-}" ] || say "ADMIN_TOKEN is not set, so nobody can sign in as admin."
+  case ${ADMIN_TOKEN:-change-me} in
+    change-me) say "ADMIN_TOKEN is not set, so nobody can sign in as admin." ;;
+  esac
   # The eval runner and the agent talk to the gateway like everybody else: through the front door.
   export GATEWAY_URL="http://127.0.0.1:$PORT" CONTROL_URL="http://127.0.0.1:$PORT"
   trap 'trap - TERM INT; say "stopping"; stop; exit 0' TERM INT
