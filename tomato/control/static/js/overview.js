@@ -51,7 +51,9 @@ export function overview(page) {
 function tiles(t) {
   const tile = (name, value, more) => h("div", { class: "card tile" },
     h("div", { class: "name" }, name), h("div", { class: "value" }, value), h("div", { class: "more" }, more));
-  const lookups = t.cache_lookups ? `${count(t.cache_hits)} of ${count(t.cache_lookups)} lookups` : "no lookups yet";
+  const lookups = t.cache_lookups
+    ? `${count(t.cache_hits)} of ${count(t.cache_lookups)} lookups, saved ${rupees(t.cache_saved_inr)}`
+    : "no lookups yet";
   return h("div", { class: "tiles" },
     tile("Requests", count(t.requests), `${count(t.refused)} refused by a rule`),
     tile("Error rate", percent(t.error_rate), `${count(t.errors)} failed`),

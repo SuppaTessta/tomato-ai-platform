@@ -38,6 +38,7 @@ _STATS = f"""
     coalesce(sum(x.prompt_tokens + x.completion_tokens), 0) AS tokens,
     count(x.id) FILTER (WHERE x.cache = 'hit') AS cache_hits,
     count(x.id) FILTER (WHERE x.cache IN ('hit', 'miss')) AS cache_lookups,
+    coalesce(sum(x.saved_inr), 0) AS cache_saved_inr,
     count(x.id) FILTER (WHERE x.fallback AND x.status < 400) AS saved_by_fallback,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY x.latency_ms) {_ANSWERED} AS p50_ms,
     percentile_cont(0.95) WITHIN GROUP (ORDER BY x.latency_ms) {_ANSWERED} AS p95_ms,
@@ -48,7 +49,7 @@ _WHERE = "x.created_at > now() - $1::interval AND ($2::uuid IS NULL OR x.team_id
 
 def _numbers(row: asyncpg.Record) -> dict[str, Any]:
     out = dict(row)
-    out["cost_inr"] = float(out["cost_inr"])
+    out["cost_inr"], out["cache_saved_inr"] = float(out["cost_inr"]), float(out["cache_saved_inr"])
     out["tokens"] = int(out["tokens"])
     for name in ("p50_ms", "p95_ms", "overhead_p50_ms", "overhead_p95_ms"):
         out[name] = None if out[name] is None else round(out[name], 1)
@@ -135,17 +136,17 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
 
 _SUMMARY = ("id, created_at, team_id, team_name, session_id, route, policy, requested_model, stream, provider, model, "
             "status, error_code, prompt_tokens, completion_tokens, cost_inr, latency_ms, first_words_ms, overhead_ms, "
-            "cache, fallback, guardrails")
+            "cache, saved_inr, fallback, guardrails")
 _OUTCOMES = {"ok": "status < 400", "refused": "status BETWEEN 400 AND 498", "failed": "status >= 500"}
 
 
 def _story(row: asyncpg.Record) -> dict[str, Any]:
     out = dict(row)
-    for name in ("attempts", "guardrails", "request", "response"):
+    for name in ("attempts", "cache_info", "guardrails", "request", "response"):
         if name in out:
             out[name] = None if out[name] is None else json.loads(out[name])
     out.update(id=str(out["id"]), team_id=str(out["team_id"]), created_at=out["created_at"].isoformat(),
-               cost_inr=float(out["cost_inr"]))
+               cost_inr=float(out["cost_inr"]), saved_inr=float(out["saved_inr"]))
     if "key_id" in out:
         out["key_id"] = str(out["key_id"])
     return out

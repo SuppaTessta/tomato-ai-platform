@@ -115,6 +115,14 @@ CATALOG: dict[str, tuple[Model, ...]] = {
                Model("mock-b-pro", quality=5, prices=(Price(_2026, 2.00, 8.00),))),
 }
 
+# Embedding models: US dollars per 1 million tokens, input only.
+EMBEDDINGS = {"gemini-embedding-2": 0.20, "gemini-embedding-001": 0.15, "mock-embedding": 0.10}
+
+
+def embedding_cost_inr(model: str, tokens: int, usd_inr: float) -> float:
+    return tokens * EMBEDDINGS.get(model, 0.20) / 1_000_000 * usd_inr
+
+
 # A client may pin a model that isn't on the menu, e.g. "anthropic/claude-opus-5-6".
 # We don't know its price, so we bill it like an expensive one: budgets should err
 # on the safe side, never let someone overspend unnoticed.

@@ -11,11 +11,13 @@ Request headers we understand (all optional):
   X-Tomato-Route: <name>                  use a named route's policy
   X-Tomato-Chaos: fail-provider=<name>    pretend that provider is down (testing)
   X-Tomato-Session: <id>                  groups several calls in the traces (e.g. one agent run)
+  X-Tomato-Cache: off                     don't look in the cache, give a fresh answer
 
 Response headers we add:
   X-Tomato-Trace-Id, X-Tomato-Route, X-Tomato-Provider, X-Tomato-Model,
   X-Tomato-Fallback (true/false), X-Tomato-Attempts (number of provider tries),
   X-Tomato-Hidden (personal details we replaced, e.g. PHONE=1),
+  X-Tomato-Cache (hit, miss, off), X-Tomato-Cache-Similarity (on a hit),
   X-Tomato-Cost-Inr (non-streaming only: a stream's cost is unknown until it ends),
   X-RateLimit-Limit-Requests, X-RateLimit-Remaining-Requests, Retry-After (on 429)
 """
@@ -31,8 +33,10 @@ from fastapi import FastAPI, Request
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
+from tomato.embeddings import build_embedder
 from tomato.gateway.auth import authenticate
 from tomato.gateway.breaker import CircuitBreaker
+from tomato.gateway.cache import SemanticCache
 from tomato.gateway.chat import ChatCall, all_models
 from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.limits import RateLimiter
@@ -64,6 +68,8 @@ async def lifespan(app: FastAPI):
     app.state.budgets = BudgetTracker(app.state.redis)
     app.state.topics = TopicGuard(app.state.redis)
     app.state.traces = TraceSink(app.state.redis)
+    app.state.embedder = build_embedder(settings)
+    app.state.cache = SemanticCache(app.state.pool, app.state.embedder, app.state.breaker)
     # Background jobs started with asyncio.create_task must be kept in a set,
     # or Python may garbage-collect a job before it finishes.
     app.state.background = set()
@@ -72,6 +78,8 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(*app.state.background, return_exceptions=True)
     for p in app.state.providers.values():
         await p.aclose()
+    if app.state.embedder:
+        await app.state.embedder.aclose()
     await app.state.redis.aclose()
     await app.state.pool.close()
 
@@ -101,6 +109,8 @@ async def usage(request: Request):
         "total_tokens": used.tokens, "spent_inr": round(used.spent_inr, 6),
         "budget_inr": float(team["budget_inr"]) if team["budget_inr"] is not None else None,
         "token_budget": team["token_budget"], "rpm": team["rpm"],
+        "cache": {"lookups": used.cache_lookups, "hits": used.cache_hits,
+                  "hit_rate": round(used.cache_hits / used.cache_lookups, 4) if used.cache_lookups else None},
     }
 
 

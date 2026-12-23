@@ -40,6 +40,7 @@ nav a[aria-current] { color: var(--ink); background: var(--page); }
 main { max-width: 1320px; margin: 0 auto; padding: 22px 24px 64px; display: grid; gap: 18px; }
 .top { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; }
 .top h1 { flex: 1 1 200px; }
+.top select { max-width: 240px; }
 .group { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
 .group button { border: 0; border-radius: 0; }
 .group button[aria-pressed=true] { background: var(--ink); color: var(--page); }
@@ -95,7 +96,7 @@ aside { position: fixed; inset: 0 0 0 auto; width: min(680px, 100%); background:
 aside .top { position: sticky; top: -18px; background: var(--card); padding: 10px 0; z-index: 1; }
 aside h1 { font-size: 21px; }
 aside .card { border-width: 1px 0 0; border-radius: 0; padding: 16px 0 0; }
-aside .card > form { margin-top: 14px; }
+aside .card > form, .after { margin-top: 14px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .facts dt { color: var(--soft); font-size: 13px; } .facts dd { font-weight: 600; overflow-wrap: anywhere; }
 .steps { display: grid; gap: 6px; margin-top: 8px; }

@@ -110,7 +110,7 @@ function story(t, showSession) {
       fact("Gateway overhead", millis(t.overhead_ms)),
       t.session_id && fact("Session", session())),
     h("section", {}, h("h2", {}, "What happened"), h("div", { class: "steps" }, steps(t))),
-    guards(t),
+    checks(t),
     messages.length > 0 && h("section", { class: "talk" }, h("h2", {}, "The conversation"), messages.map(message)),
     t.request?.left_out && h("p", { class: "soft" }, `The texts were too long to keep (${t.request.left_out}).`),
     h("p", { class: "soft" }, "Trace ", h("code", {}, t.id)),
@@ -143,18 +143,27 @@ function steps(t) {
 }
 
 const HIDDEN = { PHONE: "phone number", EMAIL: "email address", AADHAAR: "Aadhaar number", PAN: "PAN", CARD: "card number" };
-function guards(t) {
+const CHECKED_BY = { words: "its words", model: "a small model", remembered: "a small model, a moment ago" };
+function checks(t) {
   const { hidden, topic, json, json_problems = [] } = t.guardrails;
   const why = json_problems.join("; ");
+  const cache = t.cache_info || {};
   const found = Object.entries(hidden || {}).map(([kind, n]) => `${n} ${HIDDEN[kind] || kind}${n > 1 ? "s" : ""}`);
   const lines = [
     found.length > 0 && `Hidden before the request left us: ${found.join(", ")}`,
-    topic && (topic.blocked ? `Banned topic: ${topic.blocked} (found by ${topic.checked_by})` : `No banned topic (checked by ${topic.checked_by})`),
+    topic?.blocked && `Banned topic: ${topic.blocked} (found by ${CHECKED_BY[topic.checked_by]})`,
+    topic && !topic.blocked && (topic.checked_by === "unchecked"
+      ? "The topic check didn't work, so the message was let through"
+      : `No banned topic (checked by ${CHECKED_BY[topic.checked_by]})`),
+    t.cache === "hit" && `Answered from the cache: an earlier question had the ${cache.how}`
+      + `${cache.similarity < 1 ? ` (similarity ${cache.similarity})` : ""}. Saved ${rupees(t.saved_inr)}.`,
+    t.cache === "miss" && "Not in the cache yet",
+    cache.skipped && `Cache not used: ${cache.skipped}`,
     json === "ok" && "The JSON matched the schema",
     json === "repaired" && `The JSON didn't match the schema at first (${why}). One retry repaired it.`,
     json === "failed" && `The JSON didn't match the schema, even after a retry (${why}).`,
   ].filter(Boolean);
-  return lines.length > 0 && h("section", {}, h("h2", {}, "Guards"), lines.map(line => h("p", {}, line)));
+  return lines.length > 0 && h("section", {}, h("h2", {}, "Checks"), lines.map(line => h("p", {}, line)));
 }
 
 const SPEAKERS = { user: "Customer", assistant: "AI", system: "Instructions", tool: "Tool result", answer: "Answer" };

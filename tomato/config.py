@@ -63,6 +63,12 @@ class Settings:
     # Providers charge in dollars, Tomato budgets in rupees. Rate of 22 Dec 2026.
     usd_inr: float = _setting("USD_INR", "92.4", float)
 
+    # --- Semantic cache (M4) ---
+    # The big switch for all teams. Each team has its own switch, threshold and time limit, too.
+    cache_enabled: bool = field(default_factory=lambda: _bool("CACHE_ENABLED", True))
+    embedding_model: str = _setting("EMBEDDING_MODEL", "gemini-embedding-2")
+    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip(), repr=False)
+
     # --- Resilience (M2) ---
     # Longest we wait for a complete (non-streaming) answer.
     provider_timeout_s: float = _setting("PROVIDER_TIMEOUT_S", "60", float)

@@ -41,9 +41,9 @@ TAKE_OVER_AFTER_MS = 30_000
 
 COLUMNS = ("id", "created_at", "team_id", "team_name", "key_id", "session_id", "route", "policy",
            "requested_model", "stream", "provider", "model", "status", "error_code", "prompt_tokens",
-           "completion_tokens", "cost_inr", "latency_ms", "first_words_ms", "overhead_ms", "cache",
-           "fallback", "attempts", "guardrails", "request", "response")
-_JSON = {"attempts", "guardrails", "request", "response"}
+           "completion_tokens", "cost_inr", "latency_ms", "first_words_ms", "overhead_ms", "cache", "cache_info",
+           "saved_inr", "fallback", "attempts", "guardrails", "request", "response")
+_JSON = {"attempts", "cache_info", "guardrails", "request", "response"}
 _UUID = {"id", "team_id", "key_id"}
 _INSERT = (f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES "
            f"({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) ON CONFLICT (id) DO NOTHING")
@@ -122,6 +122,8 @@ class TraceFiler:
 
     async def tidy_up(self, keep_days: int) -> None:
         await self.pool.execute("DELETE FROM traces WHERE created_at < now() - make_interval(days => $1)", keep_days)
+        # Cached answers count for a week at most (see TeamIn in control/admin.py).
+        await self.pool.execute("DELETE FROM cache_entries WHERE created_at < now() - interval '7 days'")
 
 
 def _flatten(entries: Any) -> list[Note]:

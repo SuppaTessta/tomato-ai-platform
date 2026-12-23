@@ -44,6 +44,8 @@ class Trace:
         self.model: str | None = None
         self.attempts: list[dict[str, Any]] = []
         self.cache = "off"                        # off, miss, hit
+        self.cache_info: dict[str, Any] | None = None     # how it was found, or why we didn't look
+        self.saved_inr = 0.0                      # what a cached answer would have cost again
         self.guardrails: dict[str, Any] = {}
         self.prompt_tokens = 0
         self.completion_tokens = 0
@@ -74,7 +76,7 @@ class Trace:
             "cost_inr": round(self.cost_inr, 6), "latency_ms": round(self.latency_ms, 1),
             "first_words_ms": None if self.first_words_ms is None else round(self.first_words_ms, 1),
             "overhead_ms": None if self.overhead_ms is None else round(self.overhead_ms, 2),
-            "cache": self.cache, "fallback": any(not a["ok"] for a in self.attempts),
+            "cache": self.cache, "cache_info": self.cache_info, "saved_inr": round(self.saved_inr, 6), "fallback": any(not a["ok"] for a in self.attempts),
             "attempts": self.attempts, "guardrails": self.guardrails,
             "request": shorten(self.request), "response": shorten(self.response),
         }

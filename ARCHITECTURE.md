@@ -11,7 +11,7 @@ flowchart LR
     caddy -->|/v1/*| gw["Gateway<br/>(data plane, hot path)"]
     caddy -->|everything else| cp["Control plane<br/>(control room, teams, keys,<br/>budgets, policies, reports)"]
     gw -->|translate + route| prov[("LLM providers<br/>Gemini · Anthropic · OpenRouter")]
-    gw --> pg[(Postgres + pgvector)]
+    gw -->|keys, cache| pg[(Postgres + pgvector)]
     cp --> pg
     gw --> redis[(Redis<br/>limits, budgets, breaker)]
     gw -. "trace, after the answer" .-> q[[Redis Stream]]
@@ -26,11 +26,12 @@ The hot path is everything that runs while somebody waits for an answer. It is o
 
 ```
 check_card → check_limits → read_form → hide_personal_details → check_topic
-           → choose_models → call the provider → check the JSON → add up the cost → last piece sent
+           → choose_models → look_in_cache → call the provider → check the JSON → add up the cost
+           → last piece sent
 ```
 
-It ends when the last piece of the answer has been sent. Writing traces, updating dashboards
-and running evals happen after that, in other programs, so they can never slow down or
+It ends when the last piece of the answer has been sent. Saving the answer in the cache, writing
+traces, updating dashboards and running evals happen after that, in other programs, so they can never slow down or
 break a team's LLM call.
 
 ## Services
@@ -134,6 +135,32 @@ an admin's change applies to the very next call.
 Redis: topic:<fingerprint of list + message>    verdict, 10 min
 ```
 Known gaps: names, street addresses, and text inside pictures are not recognised.
+
+## Semantic cache (M4)
+
+```mermaid
+flowchart TD
+    q[question] --> s{"tools, personal details,<br/>pictures, long, chaos?"}
+    s -->|yes| ask[ask the model]
+    s -->|no| w{"same team, same context,<br/>same words?"}
+    w -->|yes| hit[saved answer]
+    w -->|no| c{"anything saved with<br/>this context?"}
+    c -->|no| ask
+    c -->|yes| e["embedding: nearest questions"] --> t{"similar enough, same numbers,<br/>same 'not'?"}
+    t -->|no| ask
+    t -->|yes| j{"small model: does one<br/>answer fit both?"}
+    j -->|yes| hit
+    j -->|no / unsure / too slow| ask
+    ask -.->|after the answer| save[(save)]
+```
+
+If anything in this picture breaks, the customer still gets a normal answer from the model.
+
+```
+teams + (cache_enabled, cache_threshold, cache_ttl_s)
+cache_entries (team_id → teams, context, words, question, embedding vector(768), answer JSON,
+               cost_inr, created_at)   PRIMARY KEY (team_id, context, words)
+```
 
 ## Traces and dashboard (M7)
 

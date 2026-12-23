@@ -38,6 +38,8 @@ class TeamUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     requests: int = 0
+    cache_lookups: int = 0
+    cache_hits: int = 0
 
     @property
     def tokens(self) -> int:
@@ -64,16 +66,15 @@ class BudgetTracker:
         """Raises if Redis is unreachable: "we don't know" must never be
         reported as "zero spent"."""
         period = period or current_period()
-        micro, prompt, completion, reqs = await self.redis.hmget(
+        micro, *counts = await self.redis.hmget(
             self._key(team_id, period), "micro_inr", "prompt_tokens",
-            "completion_tokens", "requests")
-        return TeamUsage(period, int(micro or 0) / MICRO, int(prompt or 0),
-                         int(completion or 0), int(reqs or 0))
+            "completion_tokens", "requests", "cache_lookups", "cache_hits")
+        return TeamUsage(period, int(micro or 0) / MICRO, *(int(n or 0) for n in counts))
 
     async def record(self, team_id: str, inr: float, prompt_tokens: int,
-                     completion_tokens: int, requests: int = 1) -> None:
+                     completion_tokens: int, requests: int = 1, cache: str | None = None) -> None:
         """`requests=0` adds the cost of a helper call (topic check, repair) without counting it
-        as one more request."""
+        as one more request. `cache` says whether the cache was asked: "hit", "miss" or "off"."""
         key = self._key(team_id, current_period())
         try:
             pipe = self.redis.pipeline()
@@ -81,6 +82,9 @@ class BudgetTracker:
             pipe.hincrby(key, "prompt_tokens", prompt_tokens)
             pipe.hincrby(key, "completion_tokens", completion_tokens)
             pipe.hincrby(key, "requests", requests)
+            if cache in ("hit", "miss"):
+                pipe.hincrby(key, "cache_lookups", 1)
+                pipe.hincrby(key, "cache_hits", 1 if cache == "hit" else 0)
             pipe.expire(key, 60 * 60 * 24 * 62)   # keep about two months, then clean up
             await pipe.execute()
         except Exception as e:  # noqa: BLE001

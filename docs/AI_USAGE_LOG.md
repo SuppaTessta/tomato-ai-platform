@@ -65,3 +65,12 @@ server, where the keys are.
 | Control room | Designed and wrote the page (D56–D58) | Clicked through in a real browser by a script: 26 checks, also with hostile input (a team name and a message that contain scripts) |
 | Bugs in AI's own page | The team menu jumped to the last team; the address was wrong after leaving an open request; a table view was lost at every refresh | All found by looking at screenshots and by the click-through; fixed |
 | How far does it scale? | Filled a practice database with 1 million invented traces and measured | Numbers in D59 |
+
+## M4: semantic cache (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Design against wrong answers | Proposed the five locks (D60); alternatives in DECISIONS.md | 49 tests, most of them about when the cache must NOT answer |
+| Embedding service | Looked up the request format in Google's API reference | A pretend service that answers as documented; the real one is tried on the server with `tomato.tools.check` |
+| A slow query in AI's own code | 160 ms for 1,000 entries; found by measuring before believing | Rewritten, 3 to 4 ms for up to 20,000 entries |
+| Are the tests any good? | Broke a copy of the code in fourteen ways | All fourteen were caught |

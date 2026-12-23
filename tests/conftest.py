@@ -21,6 +21,8 @@ os.environ["EVAL_HOOKS_ENABLED"] = "true"
 os.environ["ADMIN_TOKEN"] = "test-admin-token"
 os.environ["VIEWER_TOKEN"] = "test-viewer-token"
 os.environ["REPORT_SECONDS"] = "0"            # tests want fresh numbers every time
+# Many tests send the same message twice and want two real answers. test_cache.py switches it on.
+os.environ["CACHE_ENABLED"] = "false"
 for var in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
     os.environ.pop(var, None)
 

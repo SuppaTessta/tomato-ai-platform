@@ -9,7 +9,8 @@ The steps, in order. Each of them may end the journey by raising a Refusal:
   hide_personal_details   the black marker; from here on nobody sees phone numbers
   check_topic             is this team allowed to talk about this?  400
   choose_models           which models may answer, best first
-  answer...               call them, check the answer, add the cost to the team's total
+  look_in_cache           has this team asked the same before? Then we are done here
+  answer...               call the models, check the answer, add the cost to the team's total
 
 Cheap checks come first: saying no should cost almost nothing. The trace of the request is
 filled in along the way and sent off when everything is over.
@@ -20,13 +21,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+import uuid
+from datetime import datetime
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from tomato.catalog import cost_inr
+from tomato.catalog import cost_inr, embedding_cost_inr
 from tomato.gateway.auth import authenticate
+from tomato.gateway.cache import MAX_ANSWER, Found, Question, read_question
 from tomato.gateway.executor import AllProvidersFailed, Attempt, ClientRequestError, Executor, parse_chaos
 from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal
@@ -86,6 +91,9 @@ class ChatCall:
         self.format: OutputFormat | None = None
         self.targets: list[Target] = []
         self.answered_by: Target | None = None
+        self.answer_cost = 0.0                    # the answer alone, without helpers like the topic check
+        self.question: Question | None = None     # None: this request has nothing to do with the cache
+        self.to_save: tuple[dict[str, Any], float, datetime | None] | None = None
 
     async def run(self) -> Response:
         try:
@@ -95,6 +103,8 @@ class ChatCall:
             self.hide_personal_details()
             await self.check_topic()
             await self.choose_models()
+            if found := await self.look_in_cache():
+                return await self.answer_from_cache(found)
             if self.trace.stream:
                 return await self.answer_in_pieces()
             return await self.answer_at_once()
@@ -194,6 +204,32 @@ class ChatCall:
         if not self.targets:
             raise Refusal(503, "No provider is allowed for this route.", "server_error")
 
+    async def look_in_cache(self) -> Found | None:
+        question = self._question_for_cache()
+        if isinstance(question, str):             # a reason why not
+            self.trace.cache_info = {"skipped": question}
+            return None
+        self.question = question
+        found = await self.state.cache.look(self.team, question, self._ask_small_model)
+        self.executor.outside_s += question.outside_s
+        await self._bill_embedding()
+        self.trace.cache = "hit" if found else "miss"
+        if found:
+            self.trace.cache_info = {"how": found.how, "similarity": found.similarity,
+                                     "answer_from": found.created_at.isoformat()}
+        return found
+
+    def _question_for_cache(self) -> Question | str:
+        if not (self.state.settings.cache_enabled and self.team["cache_enabled"]):
+            return "switched off"
+        if self.request.headers.get("x-tomato-cache", "").strip().lower() == "off":
+            return "the app asked for a fresh answer"
+        if self.chaos:                            # somebody is testing the fallback: let them see it work
+            return "chaos test"
+        if "hidden" in self.trace.guardrails:     # [PHONE_1] may stand for anybody's number
+            return "personal details"
+        return read_question(self.body, self.trace.route, self.trace.policy, self.state.settings.embedding_model)
+
     # ---------- asking models ----------
 
     async def _ask(self, messages: list[Any]) -> dict[str, Any]:
@@ -210,15 +246,13 @@ class ChatCall:
         return result
 
     async def _ask_small_model(self, body: dict[str, Any]) -> str:
-        """For the topic check: the cheapest model that is available. The team pays for it, but
-        it doesn't count as one of its requests."""
+        """For the topic check and the cache's judge: the cheapest model that is available. The
+        team pays for it, but it doesn't count as one of its requests."""
         targets = candidates("auto", "cheapest", self.state.providers, None, None)
         target, result, _ = await self.executor.chat(targets, self.chaos, body)
         message = result["choices"][0]["message"]
         prompt, completion = count_tokens(result.get("usage"), body["messages"], message)
-        inr = self._price(target, prompt, completion)
-        self.trace.cost_inr += inr
-        await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion, requests=0)
+        await self._bill_helper(self._price(target, prompt, completion), prompt, completion)
         return message.get("content") or ""
 
     def _nobody_answered(self, e: ClientRequestError | AllProvidersFailed) -> Refusal:
@@ -247,8 +281,19 @@ class ChatCall:
         self.trace.prompt_tokens += prompt
         self.trace.completion_tokens += completion
         self.trace.cost_inr += inr
+        self.answer_cost += inr
         await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion,
-                                        requests=1 if first else 0)
+                                        requests=1 if first else 0, cache=self.trace.cache if first else None)
+
+    async def _bill_helper(self, inr: float, prompt: int, completion: int = 0) -> None:
+        self.trace.cost_inr += inr
+        await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion, requests=0)
+
+    async def _bill_embedding(self) -> None:
+        """Only the money. Embedding tokens are not chat tokens, so a token budget ignores them."""
+        while self.question and self.question.embedded:
+            model, tokens = self.question.embedded.pop()
+            await self._bill_helper(embedding_cost_inr(model, tokens, self.state.settings.usd_inr), 0)
 
     async def _checked_answer(self) -> dict[str, Any]:
         """An answer that is guaranteed to fit the client's JSON format, or a Refusal."""
@@ -280,9 +325,40 @@ class ChatCall:
 
     # ---------- answering ----------
 
+    async def answer_from_cache(self, found: Found) -> Response:
+        """The same as a fresh answer, except that it is quick, costs nothing and says so."""
+        self.trace.provider, self.trace.model = "cache", found.answer["model"]
+        self.trace.saved_inr = found.saved_inr
+        self.trace.response = found.answer["message"]
+        if found.how == "same meaning":           # next time, this wording is found without embedding and judge
+            self.to_save = (found.answer, found.saved_inr, found.created_at)
+        await self.state.budgets.record(str(self.team["team_id"]), 0, 0, 0, cache="hit")
+        result = {"id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
+                  "model": found.answer["model"],
+                  "choices": [{"index": 0, "message": found.answer["message"], "finish_reason": "stop"}],
+                  "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+        self._note_overhead()
+        if self.trace.stream:
+            return StreamingResponse(self._replay(result), media_type="text/event-stream", headers=self.headers())
+        self.finish(200)
+        return JSONResponse(result, headers={**self.headers(), "X-Tomato-Cost-Inr": f"{self.trace.cost_inr:.6f}"})
+
+    def _remember(self, choice: dict[str, Any]) -> None:
+        """Keep a good answer for the next one who asks. Only complete, plain texts without
+        anybody's personal details. The saving itself happens after the customer has been served."""
+        message = choice.get("message") or {}
+        text = message.get("content")
+        if (self.question and self.answered_by and choice.get("finish_reason") == "stop"
+                and isinstance(text, str) and 0 < len(text) <= MAX_ANSWER and not message.get("tool_calls")
+                and self.redactor.message(message).get("content") == text):
+            answer = {"model": self.answered_by.model, "message": {"role": "assistant", "content": text}}
+            self.to_save = (answer, self.answer_cost, None)
+
     async def answer_at_once(self) -> Response:
         result = await (self._checked_answer() if self.format else self._ask(self.body["messages"]))
-        self.trace.response = self.redactor.message((result.get("choices") or [{}])[0].get("message"))
+        choice = (result.get("choices") or [{}])[0]
+        self.trace.response = self.redactor.message(choice.get("message"))
+        self._remember(choice)
         self._note_overhead()
         response = JSONResponse(result, headers={**self.headers(),
                                                  "X-Tomato-Cost-Inr": f"{self.trace.cost_inr:.6f}"})
@@ -291,13 +367,13 @@ class ChatCall:
 
     async def answer_in_pieces(self) -> Response:
         """Server-Sent Events. A stream's cost is unknown until it ends, so there is no cost header."""
-        wants_usage = bool((self.body.get("stream_options") or {}).get("include_usage"))
         if self.format:
             # You can't check an answer that is already half eaten. So a checked answer is
             # finished first and then sent as a stream in one piece.
             result = await self._checked_answer()
             self.trace.response = self.redactor.message(result["choices"][0]["message"])
-            stream = self._replay(result, wants_usage)
+            self._remember(result["choices"][0])
+            stream = self._replay(result)
         else:
             # The executor returns once a provider has produced its first words. Changing the
             # provider is only possible up to that moment.
@@ -307,12 +383,16 @@ class ChatCall:
             except (ClientRequestError, AllProvidersFailed) as e:
                 raise self._nobody_answered(e) from e
             self._answered(target, attempts)
-            stream = self._live(target, early, rest, wants_usage)
+            stream = self._live(target, early, rest)
         self._note_overhead()
         return StreamingResponse(stream, media_type="text/event-stream", headers=self.headers())
 
-    async def _live(self, target: Target, early: list[dict], rest: AsyncIterator[dict],
-                    wants_usage: bool) -> AsyncIterator[bytes]:
+    @property
+    def _wants_usage(self) -> bool:
+        """OpenAI only sends token counts in a stream if the client asks for them."""
+        return bool((self.body.get("stream_options") or {}).get("include_usage"))
+
+    async def _live(self, target: Target, early: list[dict], rest: AsyncIterator[dict]) -> AsyncIterator[bytes]:
         reply = ReplyCollector()
         outcome, code = 499, "client_left"        # true unless we get to the end
 
@@ -326,14 +406,15 @@ class ChatCall:
             message = reply.message()
             await self._bill(target, *count_tokens(reply.usage, self.body["messages"], message))
             self.trace.response = self.redactor.message(message)
+            if outcome == 200:
+                self._remember({"message": message, "finish_reason": reply.finish_reason})
             self.finish(outcome, code)
 
         self.trace.first_words_ms = self.trace.elapsed_ms()
         try:
             async for chunk in chunks():
                 reply.add(chunk)
-                # OpenAI only sends the usage-only chunk if the client asked for it.
-                if chunk.get("choices") or wants_usage:
+                if chunk.get("choices") or self._wants_usage:
                     yield _sse(chunk)
             outcome, code = 200, None
         except Exception as e:  # noqa: BLE001
@@ -354,7 +435,7 @@ class ChatCall:
         await closing                             # normal ending: be sure it's counted before "done"
         yield b"data: [DONE]\n\n"
 
-    async def _replay(self, result: dict[str, Any], wants_usage: bool) -> AsyncIterator[bytes]:
+    async def _replay(self, result: dict[str, Any]) -> AsyncIterator[bytes]:
         """A finished answer, sent as a stream."""
         head = {"id": result.get("id"), "object": "chat.completion.chunk", "created": result.get("created"),
                 "model": result.get("model")}
@@ -365,7 +446,7 @@ class ChatCall:
         self.trace.first_words_ms = self.trace.elapsed_ms()
         yield _sse({**head, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
         yield _sse({**head, "choices": [{"index": 0, "delta": {}, "finish_reason": choice.get("finish_reason")}]})
-        if wants_usage:
+        if self._wants_usage:
             yield _sse({**head, "choices": [], "usage": result.get("usage")})
         self.finish(200)
         yield b"data: [DONE]\n\n"
@@ -381,6 +462,11 @@ class ChatCall:
                     "X-RateLimit-Remaining-Requests": str(self.rate.remaining)}
         if hidden := self.trace.guardrails.get("hidden"):
             out["X-Tomato-Hidden"] = ", ".join(f"{kind}={n}" for kind, n in hidden.items())
+        if self.targets:
+            out["X-Tomato-Cache"] = self.trace.cache
+        if self.trace.cache == "hit":
+            out |= {"X-Tomato-Provider": "cache", "X-Tomato-Model": self.trace.model or "",
+                    "X-Tomato-Cache-Similarity": f"{self.trace.cache_info['similarity']:.3f}"}
         if self.answered_by:
             # Real provider calls are the attempts without a `reason`; the others are markers
             # ("chaos", "circuit_open", "last_resort") where no call was made.
@@ -397,7 +483,14 @@ class ChatCall:
     def finish(self, status: int, error_code: str | None = None) -> None:
         self.trace.status, self.trace.error_code = status, error_code
         self.trace.latency_ms = self.trace.elapsed_ms()
-        start_task(self.request.app, self.state.traces.send(self.trace))
+        start_task(self.request.app, self._paperwork())
+
+    async def _paperwork(self) -> None:
+        """After the hot path: nobody is waiting for this any more."""
+        if self.question and self.to_save:
+            await self.state.cache.save(self.team, self.question, *self.to_save)
+            await self._bill_embedding()
+        await self.state.traces.send(self.trace)
 
 
 def _sse(data: dict[str, Any]) -> bytes:

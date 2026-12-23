@@ -2,7 +2,7 @@
 -- Every statement uses IF NOT EXISTS, so running this file twice is safe.
 -- The services run it at startup (see tomato/db.py).
 
-CREATE EXTENSION IF NOT EXISTS vector;     -- pgvector, used later by the semantic cache
+CREATE EXTENSION IF NOT EXISTS vector;     -- pgvector: the semantic cache compares meanings with it
 CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gives gen_random_uuid()
 
 -- A team is one of Tomato's 40 product teams. Budgets and routing are per team.
@@ -17,10 +17,15 @@ CREATE TABLE IF NOT EXISTS teams (
     -- with 2 decimals a tiny budget like 0.001 would silently become 0.
     budget_inr      NUMERIC(14, 6),
     token_budget    BIGINT,
-    -- Topics this team's requests may not talk about (guardrail, filled in later).
+    -- Topics this team's requests may not talk about.
     blocked_topics  TEXT[] NOT NULL DEFAULT '{}',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Settings of the team's semantic cache (see tomato/gateway/cache.py).
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_enabled   BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_threshold REAL    NOT NULL DEFAULT 0.85;   -- 1 = same meaning
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_ttl_s     INTEGER NOT NULL DEFAULT 3600;   -- how long answers count
 
 -- API keys. We never store the key itself, only a SHA-256 hash of it.
 -- If the database leaks, nobody can use the hashes to call the gateway.
@@ -85,3 +90,23 @@ CREATE TABLE IF NOT EXISTS traces (
 CREATE INDEX IF NOT EXISTS traces_time_idx ON traces (created_at DESC);
 CREATE INDEX IF NOT EXISTS traces_team_time_idx ON traces (team_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS traces_session_idx ON traces (session_id) WHERE session_id IS NOT NULL;
+-- What the cache did: how it recognised the question, or why it wasn't asked. And what it saved.
+ALTER TABLE traces ADD COLUMN IF NOT EXISTS cache_info JSONB;
+ALTER TABLE traces ADD COLUMN IF NOT EXISTS saved_inr  NUMERIC(14, 6) NOT NULL DEFAULT 0;
+
+-- The semantic cache: answers that may be used again.
+CREATE TABLE IF NOT EXISTS cache_entries (
+    team_id    UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    context    TEXT NOT NULL,             -- fingerprint of everything around the question
+    words      TEXT NOT NULL,             -- fingerprint of the question's words
+    question   TEXT NOT NULL,             -- never contains personal details: such requests aren't saved
+    embedding  vector(768),               -- NULL: found by the same words only
+    answer     JSONB NOT NULL,
+    cost_inr   NUMERIC(14, 6) NOT NULL,   -- what the answer cost, so we know what a hit saves
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (team_id, context, words)
+);
+CREATE INDEX IF NOT EXISTS cache_entries_newest_idx ON cache_entries (team_id, context, created_at DESC);
+-- Keep the vectors inside the row. By default Postgres moves values over 2 kB to another place,
+-- and fetching thousands of them from there is slow.
+ALTER TABLE cache_entries ALTER COLUMN embedding SET STORAGE PLAIN;

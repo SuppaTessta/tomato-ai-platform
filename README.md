@@ -18,7 +18,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M1 | Gateway: chat completions, SSE streaming, tool calls, ≥2 providers, per-team keys | ✅ Done (Gemini, Anthropic, OpenRouter adapters; tested with mocks and the official OpenAI SDK) |
 | M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | ✅ Done (cheapest / fastest / best-quality, named routes, Redis-backed breaker) |
 | M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ✅ Done (sliding window, monthly budgets, provider-accurate accounting, admin API) |
-| M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ⬜ Planned |
+| M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ✅ Done (Gemini embeddings + pgvector; five locks against wrong answers, among them a small model as judge) |
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ✅ Done (phone, email, Aadhaar, PAN, cards; also Hindi and Bengali digits; logs cleaned too) |
 | M6 | Prompt registry and evals | ⬜ Planned |
 | M7 | Async traces and dashboard | ✅ Done (one trace per request through a queue; p50/p95, error rate, spend by team; every request in full) |
@@ -39,14 +39,16 @@ POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supporte
                                X-Tomato-Route: <name>   (optional named route)
                                X-Tomato-Chaos: fail-provider=<name>   (test hook)
                                X-Tomato-Session: <id>   (groups calls in the traces)
+                               X-Tomato-Cache: off      (a fresh answer, please)
                                response_format json_schema / json_object: checked, with one
                                automatic repair; 502 invalid_json_output if that fails too
                                Response headers: X-Tomato-Provider, -Model, -Route,
-                               -Fallback (true/false), -Attempts, -Trace-Id, -Hidden
+                               -Fallback (true/false), -Attempts, -Trace-Id, -Hidden,
+                               -Cache (hit/miss/off), -Cache-Similarity
                                Banned topic: 400 with code blocked_topic
                                Over a limit: 429 with code rate_limit_exceeded
                                (+ Retry-After) or budget_exceeded
-GET  /v1/usage                 this team's tokens and ₹ this month, and its limits
+GET  /v1/usage                 this team's tokens, ₹ and cache hit rate this month, and its limits
 GET  /v1/models
 GET  /v1/providers/health      circuit state and median latency per provider
 POST /api/eval/team            {"rpm"?, "budget_inr"?, "blocked_topics"?} -> {"api_key"}
@@ -57,7 +59,8 @@ The `/api/eval/*` hooks only exist when `EVAL_HOOKS_ENABLED=true`.
 **Admin API** (`Authorization: Bearer <ADMIN_TOKEN>`; disabled until a real token is set):
 ```
 GET|POST /api/admin/teams                  list / create (returns the API key once)
-GET|PATCH /api/admin/teams/{id}            view / change budgets, policy, blocked topics
+GET|PATCH /api/admin/teams/{id}            view / change budgets, policy, blocked topics, cache settings
+DELETE /api/admin/teams/{id}/cache         forget the team's saved answers
 POST /api/admin/teams/{id}/keys            add a key          PATCH|DELETE /api/admin/keys/{id}
 PUT|DELETE /api/admin/teams/{id}/routes/{name}   named routes
 GET /api/admin/metrics?hours=1|24|168|720&team=  the dashboard's numbers
@@ -72,6 +75,7 @@ GET /api/admin/traces?team=&outcome=&session=    the newest requests    GET .../
 cp .env.example .env        # then add at least two provider keys, a DB password and an ADMIN_TOKEN
 docker compose up -d --build
 curl localhost/healthz
+docker compose run --rm gateway python -m tomato.tools.check    # do all keys and models work?
 ```
 
 **Without Docker (how the tests run):** needs Python 3.13, Postgres 16 with
@@ -110,11 +114,13 @@ tomato/
   db.py, security.py     database pool; API-key creation and hashing
   teams.py               create team + key
   budgets.py             monthly spend per team (shared by gateway and control plane)
+  embeddings.py          a text's place on the "map of meanings" (Gemini)
   logs.py                keeps personal details out of every log line
   guardrails/            pii.py (black marker), topics.py (banned topics), structured.py (JSON check)
   providers/             one adapter per LLM company, all speaking OpenAI format
   gateway/               data plane (hot path): /v1/chat/completions
     chat.py              one request, step by step: start reading here
+    cache.py             semantic cache and its five locks
     trace.py             the life story of a request, sent to a queue
     routing.py           provider order per policy
     executor.py          retries, backoff, fallback, chaos
@@ -126,6 +132,7 @@ tomato/
     observability.py     the dashboard's numbers, read from the traces
     static/              the control room (web page): plain JavaScript, no build step
   workers/traces.py      files the traces: queue -> Postgres
+  tools/check.py         self-check with the real keys
 db/schema.sql            database tables
 deploy/Caddyfile         HTTPS front door and path routing
 tests/                   pytest suite

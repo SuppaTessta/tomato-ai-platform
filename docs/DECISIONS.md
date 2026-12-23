@@ -425,3 +425,58 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - **Measured with 1 million traces** on a small 2-core machine: last hour 0.08 s, 24 hours
   0.9 s, 7 days 2.6 s, 30 days 13 s. So at ten times the traffic, the long reports are the
   first thing to get too slow, not the gateway. The cure is a small table of hourly sums.
+
+## M4: semantic cache (23 Dec 2026)
+
+### D60. Five locks against wrong answers
+- The brief asks for "embedding similarity with a threshold". That alone is dangerous: "with
+  raita" and "without raita" are closer to each other than two honest ways of asking the same.
+  No single number separates them. So a saved answer must pass five locks:
+  1. **Team:** part of every query.
+  2. **Context:** instructions, earlier conversation, model, route, settings and JSON format must
+     be exactly the same (one fingerprint of all of it).
+  3. **Subject:** never with tools, personal details, pictures, long texts or a chaos test.
+  4. **Meaning:** similarity above the team's threshold, the same numbers in both questions, and
+     both or neither say "not".
+  5. **Judge:** the cheapest model reads both questions. Only a clear "yes" within 3 seconds counts.
+- **Why "personal details" matters most:** after the black marker, "Is 98765 43210 registered?"
+  and "Is 91234 56789 registered?" are the same text, "Is [PHONE_1] registered?". The second
+  customer would get the first customer's answer.
+- **Rejected: a very high threshold without a judge.** Fewer wrong hits, but also hardly any
+  right ones, and "order 123" and "order 456" are still nearly identical.
+- **Price of the judge:** about half a second and a tiny fraction of a normal answer's cost, and
+  only for questions that are not word-for-word the same.
+
+### D61. The quick way first
+- Same words: one database lookup, no embedding, no judge.
+- Nothing saved with this context: no embedding either. So an app whose requests never repeat
+  doesn't get slower.
+- The embedding for saving a new answer is made after the customer has been served.
+- **Rejected: asking the model and the cache at the same time.** A little faster on a miss, but
+  then every hit still costs a full answer.
+
+### D62. pgvector in the Postgres we already have, without a vector index
+- **Rejected: a separate vector database.** One more server for a few thousand entries.
+- **Rejected: an approximate index (HNSW).** Made for millions of entries. With our filters
+  (team and context) it may overlook the best match. We compare with the newest 2,000 questions
+  one by one, which takes 3 to 4 ms.
+- **Found by measuring:** the first version needed 160 ms for only 1,000 entries, because
+  Postgres turned our text into a vector again for every row. Now it happens once.
+
+### D63. Answers keep their age and don't travel
+- When a new wording is accepted, we save it too, so that next time it is found at once. But it
+  keeps the age of the original answer, or a popular answer would never get old.
+- It also gets no place on the map of meanings. Otherwise A resembles B, B resembles C, and in
+  the end C gets the answer of A.
+
+### D64. A cached answer says so
+- `X-Tomato-Cache: hit`, zero tokens in `usage`, `X-Tomato-Provider: cache`. It counts as a
+  request (speed limit, statistics), but costs the team nothing except embedding and judge.
+- `X-Tomato-Cache: off` on a request asks for a fresh answer. A team can switch the cache off,
+  set threshold and time limit, and an admin can make it forget everything.
+
+### D65. Known gaps
+- Ten people asking the same new question in the same second cause ten answers, not one.
+- An answer can be out of date for as long as the time limit (one hour by default). Teams with
+  quickly changing facts should lower it.
+- Without a Gemini key there are no embeddings. Then only the same words are recognised.

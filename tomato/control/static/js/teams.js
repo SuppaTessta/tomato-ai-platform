@@ -1,5 +1,5 @@
 // Teams: their budgets, their rules, and their keys. Admins can change things, viewers can only look.
-import { api, count, h, repeat, rupees, session } from "./dom.js";
+import { api, count, h, percent, repeat, rupees, session } from "./dom.js";
 import { card, closePanel, field, input, menu, note, openPanel, problem, table, tag, topBar } from "./ui.js";
 
 const POLICIES = [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]];
@@ -46,7 +46,7 @@ export function teams(page) {
       await api(`/teams/${t.id}`, "PATCH", settingsFrom(f));
       await changed(t.id);
     });
-    return [settings, keys(t), routes(t)];
+    return [settings, cache(t), keys(t), routes(t)];
   }
 
   function newTeam() {
@@ -70,6 +70,28 @@ export function teams(page) {
     token_budget: numberOrNull(f.token_budget),
     blocked_topics: list(f.blocked_topics),
   });
+
+  // ---------- its cache ----------
+
+  function cache(t) {
+    const used = t.usage?.cache_lookups
+      ? `${count(t.usage.cache_hits)} of ${count(t.usage.cache_lookups)} questions this month were answered from the cache (${percent(t.usage.cache_hits / t.usage.cache_lookups)}).`
+      : "No question was looked up this month.";
+    const settings = form(admin && "Save cache settings", {
+      cache_enabled: ["Use saved answers", menu("", [["on", "Yes"], ["off", "No"]], null, t.cache_enabled ? "on" : "off")],
+      cache_threshold: ["Similarity needed", input("", t.cache_threshold, { type: "number", min: 0.5, max: 1, step: 0.01, required: true }), "0.5 to 1. Higher is stricter"],
+      cache_ttl_s: ["Keep answers for, in minutes", input("", t.cache_ttl_s / 60, { type: "number", min: 1, max: 10080, step: "any", required: true })],
+    }, async f => {
+      await api(`/teams/${t.id}`, "PATCH", {
+        cache_enabled: f.cache_enabled === "on",
+        cache_threshold: Number(f.cache_threshold),
+        cache_ttl_s: Math.round(Number(f.cache_ttl_s) * 60),
+      });
+      await changed(t.id);
+    });
+    const clear = admin && sureButton("Forget all saved answers", "Sure?", () => api(`/teams/${t.id}/cache`, "DELETE").then(() => changed(t.id)));
+    return card("Cache", h("p", { class: "soft" }, used), settings, clear && h("div", { class: "after" }, clear));
+  }
 
   // ---------- its keys ----------
 

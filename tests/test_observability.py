@@ -25,7 +25,8 @@ async def shop(control):
              "route": "default", "policy": "cheapest", "requested_model": "auto", "stream": False,
              "provider": "mock-a", "model": "m1", "status": 200, "error_code": None, "prompt_tokens": 10,
              "completion_tokens": 5, "cost_inr": 1.0, "latency_ms": 100, "first_words_ms": None, "overhead_ms": 2,
-             "cache": "off", "fallback": False, "attempts": [], "guardrails": {}, "request": None, "response": None, **facts}
+             "cache": "off", "cache_info": None, "saved_inr": 0, "fallback": False, "attempts": [], "guardrails": {},
+             "request": None, "response": None, **facts}
         await pool.execute(_INSERT, *_row({"trace": json.dumps(t)}))
         return t["id"]
 

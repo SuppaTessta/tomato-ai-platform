@@ -41,6 +41,14 @@ class TeamPatch(BaseModel):
     budget_inr: float | None = Field(default=None, ge=0)
     token_budget: int | None = Field(default=None, ge=0)
     blocked_topics: list[str] | None = None
+    cache_enabled: bool | None = None
+    cache_threshold: float | None = Field(default=None, ge=0.5, le=1)
+    cache_ttl_s: int | None = Field(default=None, ge=1, le=7 * 24 * 3600)
+
+
+# What an admin may change about a team, and which of these may be empty (= no limit).
+EDITABLE = tuple(TeamPatch.model_fields)
+MAY_BE_NULL = {"budget_inr", "token_budget"}
 
 
 class KeyIn(BaseModel):
@@ -77,13 +85,15 @@ async def _team_view(request: Request, t: asyncpg.Record) -> dict[str, Any]:
     try:
         u = await request.app.state.budgets.usage(str(team_id))
         used = {"period": u.period, "spent_inr": round(u.spent_inr, 6), "tokens": u.tokens,
-                "requests": u.requests}
+                "requests": u.requests, "cache_lookups": u.cache_lookups, "cache_hits": u.cache_hits}
     except Exception:  # noqa: BLE001
         used = None    # Redis is down: say "unknown", never "0"
     return {
         "id": str(team_id), "name": t["name"], "routing_policy": t["routing_policy"],
         "budget_inr": float(t["budget_inr"]) if t["budget_inr"] is not None else None,
         "token_budget": t["token_budget"], "blocked_topics": t["blocked_topics"],
+        "cache_enabled": t["cache_enabled"], "cache_threshold": round(t["cache_threshold"], 4),
+        "cache_ttl_s": t["cache_ttl_s"],
         "usage": used,
         "keys": [{"id": str(k["id"]), "name": k["name"], "prefix": k["key_prefix"],
                   "rpm": k["rpm"], "revoked": k["revoked_at"] is not None,
@@ -129,17 +139,23 @@ async def update_team(request: Request, team_id: UUID, body: TeamPatch):
     pool = request.app.state.pool
     t = await _team_or_404(pool, team_id)
     sent = body.model_dump(exclude_unset=True)
-    for field in ("routing_policy", "blocked_topics"):
-        if field in sent and sent[field] is None:
+    for field, value in sent.items():
+        if value is None and field not in MAY_BE_NULL:
             raise HTTPException(422, f"{field} can't be null.")
-    new = {**{k: t[k] for k in ("routing_policy", "budget_inr", "token_budget",
-                                "blocked_topics")}, **sent}
-    row = await pool.fetchrow(
-        """UPDATE teams SET routing_policy = $2, budget_inr = $3, token_budget = $4,
-                  blocked_topics = $5 WHERE id = $1 RETURNING *""",
-        team_id, new["routing_policy"], new["budget_inr"], new["token_budget"],
-        new["blocked_topics"])
+    new = [sent.get(field, t[field]) for field in EDITABLE]
+    # The column names come from our own list above, never from the request.
+    columns = ", ".join(f"{field} = ${i}" for i, field in enumerate(EDITABLE, 2))
+    row = await pool.fetchrow(f"UPDATE teams SET {columns} WHERE id = $1 RETURNING *", team_id, *new)
     return await _team_view(request, row)
+
+
+@router.delete("/teams/{team_id}/cache")
+async def clear_cache(request: Request, team_id: UUID):
+    """Forget all saved answers of a team, e.g. after a wrong one got in or a price changed."""
+    pool = request.app.state.pool
+    await _team_or_404(pool, team_id)
+    gone = await pool.execute("DELETE FROM cache_entries WHERE team_id = $1", team_id)
+    return {"removed": int(gone.split()[-1])}
 
 
 # ---------- keys ----------
