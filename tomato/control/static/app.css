@@ -110,14 +110,29 @@ aside .card > form, .after { margin-top: 14px; }
 .talk .role { font-size: 13px; font-weight: 600; color: var(--soft); }
 mark { background: light-dark(#ffe1db, #5a2018); color: inherit; border-radius: 4px; padding: 0 3px; }
 
+/* prompts and evals */
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13.5px/1.55 ui-monospace, Consolas, monospace; background: var(--page); border-radius: 8px; padding: 12px 14px; max-height: 340px; overflow: auto; }
+.version { display: grid; gap: 10px; } .version .card-head { margin: 0; }
+.tag.live { background: var(--good); border-color: var(--good); color: var(--card); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.small { width: 76px; }
+.code { font: 13px/1.5 ui-monospace, Consolas, monospace; }
+textarea.field { width: 100%; padding: 10px 12px; resize: vertical; }
+.labelled:has(textarea), .labelled:has(.ticks) { grid-column: 1 / -1; }
+.ticks { display: flex; flex-wrap: wrap; gap: 6px 18px; font-weight: 400; }
+.tick { display: inline-flex; align-items: center; gap: 7px; font-weight: 400; }
+.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; min-width: 180px; max-width: 460px; white-space: normal; }
+.wide { width: 170px; }
+a.link { text-decoration: underline; }
+
 /* teams */
 .budget { min-width: 170px; }
 .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 4px; }
 .meter i { display: block; height: 100%; background: var(--main); }
 .meter i.high { background: var(--bad); }
 form { display: grid; gap: 12px; }
-form label { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
-form label small { color: var(--soft); font-weight: 400; }
+.labelled { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
+.labelled small { color: var(--soft); font-weight: 400; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
 .secret { border: 2px dashed var(--brand); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
 .login { max-width: 420px; margin: 12vh auto 0; }

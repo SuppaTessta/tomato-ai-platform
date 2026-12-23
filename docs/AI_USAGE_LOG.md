@@ -74,3 +74,12 @@ server, where the keys are.
 | Embedding service | Looked up the request format in Google's API reference | A pretend service that answers as documented; the real one is tried on the server with `tomato.tools.check` |
 | A slow query in AI's own code | 160 ms for 1,000 entries; found by measuring before believing | Rewritten, 3 to 4 ms for up to 20,000 entries |
 | Are the tests any good? | Broke a copy of the code in fourteen ways | All fourteen were caught |
+
+## M6: prompt registry and evals (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Registry, A/B test, feedback, eval runner | Wrote them, with alternatives in DECISIONS.md (D66–D71) | 60 tests: promote and go back, five people saving at once, a crash in the middle of a run, a busy model, a changed dataset |
+| Bug in AI's own grading | `true` was accepted as the number 1 (a trap in Python) | Found by a test case, fixed |
+| Pages for prompts and comparisons | Wrote them | Clicked through by a script in a real browser, also with broken JSON and a refused promotion |
+| Are the tests any good? | Broke a copy of the code in twelve ways | Ten were caught at once, two gaps in the tests were closed |

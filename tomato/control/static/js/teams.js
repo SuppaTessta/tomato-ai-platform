@@ -1,6 +1,6 @@
 // Teams: their budgets, their rules, and their keys. Admins can change things, viewers can only look.
 import { api, count, h, percent, repeat, rupees, session } from "./dom.js";
-import { card, closePanel, field, input, menu, note, openPanel, problem, table, tag, topBar } from "./ui.js";
+import { card, closePanel, form, input, menu, note, openPanel, problem, sureButton, table, tag, topBar } from "./ui.js";
 
 const POLICIES = [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]];
 const policyName = id => POLICIES.find(([key]) => key === id)?.[1] ?? id;
@@ -157,36 +157,4 @@ function spent(t) {
   const share = t.budget_inr ? Math.min(1, t.usage.spent_inr / t.budget_inr) : 1;
   const bar = h("i", { class: share >= 0.9 ? "high" : "", style: { width: share * 100 + "%" } });
   return h("div", { class: "budget" }, `${rupees(t.usage.spent_inr)} of ${rupees(t.budget_inr)}`, h("div", { class: "meter" }, bar));
-}
-
-// form("Save", { name: ["Label", <input>, "hint"], ... }, async values => ...)
-// Without a button text the form is only for reading.
-function form(button, fields, send) {
-  const complaint = h("p", { class: "error", role: "alert" });
-  const parts = Object.entries(fields).map(([name, [label, control, hint]]) => {
-    control.name = name;
-    control.disabled = !button;
-    return field(label, control, hint);
-  });
-  const submit = button && h("button", { class: "go" }, button);
-  return h("form", { onsubmit: async e => {
-    e.preventDefault();
-    const values = Object.fromEntries(new FormData(e.target));
-    submit.disabled = true;
-    complaint.textContent = "";
-    await send(values).catch(error => { complaint.textContent = error.message; });
-    submit.disabled = false;
-  } }, h("div", { class: "pair" }, parts), complaint, submit && h("div", {}, submit));
-}
-
-// For things that can't be undone: the first click only asks.
-function sureButton(text, question, act) {
-  const button = h("button", { class: "danger", type: "button", onclick: () => {
-    if (button.textContent !== question) {
-      button.textContent = question;
-      return;
-    }
-    act().catch(error => { button.textContent = error.message; });
-  }, onblur: () => { button.textContent = text; } }, text);
-  return button;
 }

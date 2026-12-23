@@ -103,6 +103,7 @@ function story(t, showSession) {
       fact("Outcome", outcome(t)),
       fact("Team", t.team_name),
       fact("Asked for", `${t.requested_model} (${t.policy || "–"})`),
+      t.prompt && fact("Prompt", h("a", { href: `#prompts/${t.prompt}` }, `${t.prompt}, version ${t.prompt_version}`)),
       fact("Answered by", t.model || "nobody"),
       fact("Cost", rupees(t.cost_inr)),
       fact("Tokens in / out", `${count(t.prompt_tokens)} / ${count(t.completion_tokens)}`),

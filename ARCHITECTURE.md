@@ -16,7 +16,8 @@ flowchart LR
     gw --> redis[(Redis<br/>limits, budgets, breaker)]
     gw -. "trace, after the answer" .-> q[[Redis Stream]]
     q -.-> tw[Trace worker] -.-> pg
-    er["Eval runner (planned)"] -.-> caddy
+    er[Eval runner] -->|asks like any other app| gw
+    er --> pg
 ```
 
 ## Where the hot path ends
@@ -25,7 +26,7 @@ The hot path is everything that runs while somebody waits for an answer. It is o
 `tomato/gateway/chat.py`, read from top to bottom:
 
 ```
-check_card → check_limits → read_form → hide_personal_details → check_topic
+check_card → check_limits → read_form → fill_prompt → hide_personal_details → check_topic
            → choose_models → look_in_cache → call the provider → check the JSON → add up the cost
            → last piece sent
 ```
@@ -39,9 +40,9 @@ break a team's LLM call.
 | Service | Job | Status |
 |---|---|---|
 | Gateway | OpenAI-compatible API; auth, routing, fallback, circuit breaker, provider translation, streaming | Running |
-| Control plane | Teams, keys, budgets, policies, reports, test hooks, the control room (web page) | Running; prompt registry planned |
+| Control plane | Teams, keys, budgets, policies, reports, test hooks, prompt registry, the control room (web page) | Running |
 | Trace worker | Takes traces out of the queue, files them in Postgres | Running |
-| Eval runner | Background jobs comparing prompt versions and models | Planned |
+| Eval runner | Background jobs comparing prompt versions and models | Running |
 | Refund agent | Reference app; talks to LLMs only through the gateway | Planned |
 
 ## Data model (so far)
@@ -135,6 +136,31 @@ an admin's change applies to the very next call.
 Redis: topic:<fingerprint of list + message>    verdict, 10 min
 ```
 Known gaps: names, street addresses, and text inside pictures are not recognised.
+
+## Prompt registry and evals (M6)
+
+```mermaid
+flowchart LR
+    w[write version 2] --> c["compare with version 1<br/>on examples, 2 models"]
+    c --> t["A/B test:<br/>10% of conversations"] --> l["make it live<br/>(one pointer moves)"]
+    l -. "something wrong?" .-> b[go back: same step]
+```
+
+- **In a request:** `prompt.id` → live version (or the test version for some conversations) →
+  variables filled in → an ordinary system message. From there on it is a normal request, so the
+  black marker, the cache and the traces work as always. A new version changes the cache's
+  fingerprint, so old answers are never used for it.
+- **A comparison:** examples × versions × models, 4 questions at a time, each through the gateway.
+
+```
+prompts (name, description, live_version, test_version, test_percent)
+prompt_versions (prompt → prompts, version, template, note, created_at)      never changed
+prompt_history (prompt, version, live_at)
+feedback (trace_id, team_id, good)
+datasets (name, description, examples JSON)
+eval_runs (id, prompt, dataset, versions[], models[], examples JSON (copy), status, alive_at)
+eval_results (run_id → eval_runs, example, version, model, passed, why, answer, latency_ms, cost_inr, trace_id)
+```
 
 ## Semantic cache (M4)
 

@@ -1,0 +1,223 @@
+"""Evals: are right answers called right, and does a run survive everything that can happen to it?"""
+
+import asyncio
+import dataclasses
+import json
+import uuid
+
+import httpx
+import pytest
+
+from tomato.control.app import app as control_app
+from tomato.evals import grade, problems_in
+from tomato.gateway.app import app as gateway_app
+from tomato.workers.evals import Runner, own_key
+
+ADMIN = {"Authorization": "Bearer test-admin-token"}
+A, B = "mock-a/mock-a-model", "mock-b/mock-b-model"
+
+
+# ---------- grading ----------
+
+@pytest.mark.parametrize("check, expected, answer, passed", [
+    ("contains", "sorry", "We are SORRY about that", True),
+    ("contains", ["sorry", "refund"], "Sorry! No money back.", False),
+    ("equals", "Paneer Tikka", " paneer tikka. ", True),
+    ("equals", "yes", "yes, of course", False),
+    ("json", {"amount": 5}, '{"amount": 5.0, "more": true}', True),
+    ("json", {"amount": 5}, 'Here you go:\n```json\n{"amount": 5}\n```', True),
+    ("json", {"decision": "refund"}, '{"decision": "Refund"}', True),
+    ("json", {"amount": 5}, '{"amount": 50}', False),
+    ("json", {"amount": 1}, '{"amount": true}', False),
+    ("json", {"amount": 5}, '[5]', False),
+    ("json", {"amount": 5}, "five rupees", False),
+])
+def test_grading(check, expected, answer, passed):
+    verdict = grade({"input": "x", "check": check, "expected": expected}, {"content": answer})
+    assert verdict.passed is passed and bool(verdict.why) is not passed
+
+
+def call(name, arguments):
+    return {"content": None, "tool_calls": [{"id": "1", "type": "function", "function": {"name": name, "arguments": arguments}}]}
+
+
+@pytest.mark.parametrize("expected, message, passed", [
+    ({"name": "refund", "arguments": {"amount": 320}}, call("refund", '{"amount": 320, "reason": "cold"}'), True),
+    ({"name": "refund", "arguments": {"amount": 320}}, call("refund", '{"amount": 390}'), False),
+    ({"name": "refund"}, call("escalate", "{}"), False),
+    ({"name": "refund"}, {"content": "I have refunded it!"}, False),           # it only says so
+    ({"name": "none"}, {"content": "Sorry, taste is not a reason."}, True),
+    ({"name": "none"}, call("refund", '{"amount": 1}'), False),
+    ({"name": "refund"}, call("refund", "{broken"), False),
+])
+def test_grading_what_an_agent_does(expected, message, passed):
+    verdict = grade({"input": "x", "check": "tool", "expected": expected}, message)
+    assert verdict.passed is passed and bool(verdict.why) is not passed
+
+
+@pytest.mark.parametrize("examples, words", [
+    ([], "1 to 200"), ("x", "1 to 200"), ([{"input": "x", "expected": "y"}] * 201, "1 to 200"),
+    ([{"expected": "y"}], "'input'"), ([{"input": "x", "check": "magic", "expected": "y"}], "'check'"),
+    ([{"input": "x"}], "'expected'"), ([{"input": "x", "check": "json", "expected": "y"}], "object"),
+    ([{"input": "x", "check": "judge", "expected": ["y"]}], "text"), ([{"input": "x", "expected": [""]}], "text"),
+    ([{"input": "x", "expected": "y", "variables": []}], "'variables'"),
+    ([{"input": "x", "check": "tool", "expected": "refund"}], "'tool'"),
+    ([{"input": "x", "expected": "y", "messages": "hi"}], "'messages'"),
+])
+def test_unusable_examples_are_explained(examples, words):
+    assert words in problems_in(examples)[0]
+
+
+def test_usable_examples():
+    assert problems_in([{"input": "x", "expected": "y"}, {"input": "x", "check": "json", "expected": {"a": 1}, "variables": {"b": 2}}]) == []
+
+
+# ---------- whole runs ----------
+
+class Lab:
+    """A prompt, a dataset and a runner that talks to the real gateway (with pretend providers)."""
+
+    def __init__(self, control, runner):
+        self.control, self.runner, self.name = control, runner, f"lab-{uuid.uuid4().hex[:10]}"
+
+    async def admin(self, method, path, expect=(200, 201), **body):
+        r = await self.control.request(method, f"/api/admin{path}", headers=ADMIN, json=body or None)
+        assert r.status_code in expect, r.text
+        return r.json()
+
+    async def setup(self, templates, examples):
+        await self.admin("POST", "/prompts", name=self.name, template=templates[0])
+        for t in templates[1:]:
+            await self.admin("POST", f"/prompts/{self.name}/versions", template=t)
+        await self.admin("PUT", f"/datasets/{self.name}", examples=examples)
+
+    async def order(self, versions=(1,), models=(A,), **more):
+        return await self.admin("POST", "/evals", prompt=self.name, dataset=self.name, versions=list(versions), models=list(models), **more)
+
+    async def finish(self, run):
+        for _ in range(30):                                  # other tests may have left orders behind
+            if str(await self.runner.run_once()) == run["id"]:
+                break
+        return await self.admin("GET", f"/evals/{run['id']}")
+
+
+@pytest.fixture
+async def lab(control, gateway):
+    pool = control_app.state.pool
+    await pool.execute("DELETE FROM eval_runs")
+    key = await own_key(pool, 100)
+    transport = httpx.ASGITransport(app=gateway_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://gateway", headers={"Authorization": f"Bearer {key}"}) as client:
+        yield Lab(control, Runner(pool, client, pauses_s=(0, 0)))
+
+
+async def notes_of(run):
+    """The traces of a run, still in the queue."""
+    while gateway_app.state.background:
+        await asyncio.gather(*gateway_app.state.background)
+    notes = [json.loads(fields["trace"]) for _, fields in await gateway_app.state.redis.xrange("traces")]
+    return [t for t in notes if t["session_id"] == f"eval-{run['id']}"]
+
+
+GOOD, BAD = "Sorry! Your refund is on its way.", "No."
+
+
+async def test_two_versions_on_two_models(lab):
+    await lab.setup([f"Be brief. [mock-a:reply]{BAD}[/reply][mock-b:reply]{GOOD}[/reply]",
+                     f"Be kind. [mock-a:reply]{GOOD}[/reply][mock-b:reply]{GOOD}[/reply]"],
+                    [{"input": "My food is cold", "expected": ["sorry", "refund"]}, {"input": "Where is it?", "expected": "sorry"}])
+    run = await lab.order([1, 2], [A, B])
+    assert (run["status"], run["total"], run["done"]) == ("waiting", 8, 0)
+    run = await lab.finish(run)
+    assert run["status"] == "done" and run["done"] == 8 and run["finished_at"]
+    scores = {(s["version"], s["model"]): (s["passed"], s["answered"]) for s in run["scores"]}
+    assert scores == {(1, A): (0, 2), (1, B): (2, 2), (2, A): (2, 2), (2, B): (2, 2)}
+    assert all(s["p50_ms"] > 0 and s["cost_inr"] > 0 for s in run["scores"])
+    bad = next(r for r in run["results"] if r["version"] == 1 and r["model"] == A)
+    assert bad["answer"] == BAD and bad["why"].startswith("missing: sorry") and bad["trace_id"]
+
+
+async def test_a_run_continues_where_a_crash_stopped_it(lab):
+    await lab.setup([f"[mock-a:reply]{GOOD}[/reply]"], [{"input": f"q{i}", "expected": "sorry"} for i in range(4)])
+    run = await lab.order()
+    pool = control_app.state.pool
+    run_id = uuid.UUID(run["id"])
+    for i in (0, 2):                                         # a runner did two of four, then the power went out
+        await pool.execute("INSERT INTO eval_results (run_id, example, version, model, passed, answer) VALUES ($1, $2, 1, $3, true, 'from before')", run_id, i, A)
+    await pool.execute("UPDATE eval_runs SET status = 'running', alive_at = now() WHERE id = $1", run_id)
+    assert await lab.runner.run_once() is None               # it might still be alive: hands off
+    await pool.execute("UPDATE eval_runs SET alive_at = now() - interval '10 minutes' WHERE id = $1", run_id)
+    run = await lab.finish(run)
+    assert run["status"] == "done" and [r["answer"] == "from before" for r in run["results"]] == [True, False, True, False]
+    assert len(await notes_of(run)) == 2                     # only the missing two were asked (and paid)
+
+
+async def test_a_busy_model_is_not_called_wrong(lab):
+    """The gateway's fallback is a blessing for customers, but here it would grade the wrong model."""
+    await lab.setup(["Hello"], [{"input": f"x [mock-a:fail=429][mock-b:reply]{GOOD}[/reply]", "expected": "sorry"}])
+    run = await lab.finish(await lab.order())
+    assert run["results"][0]["passed"] is None and "mock-b" in run["results"][0]["why"]
+    assert (run["scores"][0]["asked"], run["scores"][0]["answered"]) == (1, 0)
+
+
+async def test_somebody_presses_stop(lab):
+    await lab.setup(["Hello"], [{"input": "x", "expected": "hello"}])
+    run = await lab.order()
+    stopped = await lab.admin("POST", f"/evals/{run['id']}/stop")
+    assert stopped["status"] == "stopped" and await lab.runner.run_once() is None
+    assert (await lab.admin("GET", f"/evals/{run['id']}"))["done"] == 0
+
+
+async def test_json_and_judge(lab):
+    await lab.setup(['[mock-a:reply]Sure:\n{"amount": 120}[/reply]'], [
+        {"input": "How much?", "check": "json", "expected": {"amount": 120}},
+        {"input": "How much?", "check": "json", "expected": {"amount": 500}},
+        {"input": "How much?", "check": "judge", "expected": "names an amount [mock-a:reply]YES[/reply]"},
+        {"input": "How much?", "check": "judge", "expected": "is polite [mock-a:reply]NO[/reply]"},
+        {"input": "How much?", "check": "judge", "expected": "is polite [mock-a:reply]maybe[/reply]"}])
+    run = await lab.finish(await lab.order())
+    assert [r["passed"] for r in run["results"]] == [True, False, True, False, None]
+    assert run["results"][1]["why"] == "amount is 120, expected 500"
+
+
+async def test_an_example_can_start_in_the_middle_of_a_conversation(lab):
+    tool = {"type": "function", "function": {"name": "refund", "parameters": {"type": "object", "properties": {}}}}
+    await lab.setup(["You refund."], [
+        {"input": "just asked", "check": "tool", "expected": {"name": "refund"}, "tools": [tool]},
+        {"input": "order looked up", "check": "tool", "expected": {"name": "none"}, "tools": [tool], "messages": [
+            {"role": "user", "content": "It was cold"}, call("refund", "{}") | {"role": "assistant"},
+            {"role": "tool", "tool_call_id": "1", "content": "{}"}]}])                 # the mock only asks for a tool once
+    run = await lab.finish(await lab.order())
+    assert [r["passed"] for r in run["results"]] == [True, True] and run["results"][0]["answer"].startswith("refund(")
+
+
+async def test_old_results_stay_true_when_the_dataset_changes(lab):
+    await lab.setup([f"[mock-a:reply]{GOOD}[/reply]"], [{"input": "old question", "expected": "sorry"}])
+    run = await lab.finish(await lab.order())
+    await lab.admin("PUT", f"/datasets/{lab.name}", examples=[{"input": "new question", "expected": "other"}])
+    again = await lab.admin("GET", f"/evals/{run['id']}")
+    assert again["examples"][0]["input"] == "old question" and again["results"][0]["passed"] is True
+
+
+async def test_impossible_orders_are_refused_at_once(lab):
+    await lab.setup(["Hello {{name}}"], [{"input": "x", "expected": "y"}])
+    assert "name" in (await lab.admin("POST", "/evals", expect=(422,), prompt=lab.name, dataset=lab.name, versions=[1], models=[A]))["detail"]
+    await lab.admin("PUT", f"/datasets/{lab.name}", examples=[{"input": "x", "expected": "y", "variables": {"name": "z"}}] * 200)
+    for wrong in ({"models": ["nobody/nothing"]}, {"versions": []}, {"models": [A, B, "mock-b/mock-b-pro"]}):
+        await lab.admin("POST", "/evals", expect=(422,), **{"prompt": lab.name, "dataset": lab.name, "versions": [1], "models": [A], **wrong})
+    await lab.admin("POST", "/evals", expect=(404,), prompt=lab.name, dataset=lab.name, versions=[9], models=[A])
+    await lab.admin("POST", "/evals", expect=(404,), prompt=lab.name, dataset="no-such-dataset", versions=[1], models=[A])
+    await lab.admin("PUT", f"/datasets/{lab.name}", expect=(422,), examples=[{"input": "x"}])
+
+
+async def test_test_runs_have_their_own_team_a_fresh_key_and_no_cache(lab):
+    gateway_app.state.settings = dataclasses.replace(gateway_app.state.settings, cache_enabled=True)
+    pool = control_app.state.pool
+    rows = await pool.fetch("SELECT k.name FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE t.name = 'Evals'")
+    assert [r["name"] for r in rows] == ["eval-runner"]      # the keys of earlier starts are gone
+    await lab.setup([f"[mock-a:reply]{GOOD}[/reply]"], [{"input": "x", "expected": "sorry"}])
+    for _ in range(2):
+        run = await lab.finish(await lab.order())
+        note, = await notes_of(run)
+        assert note["id"] == run["results"][0]["trace_id"] and note["team_name"] == "Evals" and note["prompt"] == lab.name
+        assert note["cache"] == "off"                        # a saved answer would say nothing about the model

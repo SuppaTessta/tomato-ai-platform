@@ -134,7 +134,8 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
     }
 
 
-_SUMMARY = ("id, created_at, team_id, team_name, session_id, route, policy, requested_model, stream, provider, model, "
+_SUMMARY = ("id, created_at, team_id, team_name, session_id, route, policy, requested_model, prompt, prompt_version, stream, "
+            "provider, model, "
             "status, error_code, prompt_tokens, completion_tokens, cost_inr, latency_ms, first_words_ms, overhead_ms, "
             "cache, saved_inr, fallback, guardrails")
 _OUTCOMES = {"ok": "status < 400", "refused": "status BETWEEN 400 AND 498", "failed": "status >= 500"}

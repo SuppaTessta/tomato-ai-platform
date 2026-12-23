@@ -480,3 +480,54 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - An answer can be out of date for as long as the time limit (one hour by default). Teams with
   quickly changing facts should lower it.
 - Without a Gemini key there are no embeddings. Then only the same words are recognised.
+
+## M6: prompt registry and evals (23 Dec 2026)
+
+### D66. Apps send a prompt's name, the platform knows its text
+- A request says `"prompt": {"id": "refund-agent", "variables": {...}}` (the shape OpenAI uses for
+  stored prompts). The gateway puts the live version in front of the messages. Every trace and
+  every answer says which version it was (`X-Tomato-Prompt: refund-agent@2`).
+- Versions are never changed. One pointer says which one is live. "Promote" and "go back" are the
+  same small update, and the history shows what was live when.
+- **Rejected: prompts in the apps' own code.** That is today's problem: nobody knows which
+  version is live, and every change needs a deploy.
+- **Rejected: keeping the live version in the gateway's memory.** Saves a millisecond, but after a
+  promotion two gateway processes would disagree for a while.
+
+### D67. Variables: 10 lines of our own instead of a template language
+- `{{city}}` is replaced by the value, once. A customer who calls himself `{{secret}}` keeps
+  exactly that name. **Rejected: Jinja.** Such languages can run code, and values come from
+  outside.
+- A missing variable is a clear 400. An extra one is ignored, or apps would break when a new
+  version no longer needs it.
+- A version that needs a NEW variable can't go live without an extra "yes, I know": apps that
+  don't send it yet would fail from that second on.
+
+### D68. A/B tests without remembering anybody
+- The conversation's id is hashed to a number from 0 to 99. Below the chosen share: new version.
+  The same conversation always gets the same version, nothing is stored, and raising the share
+  moves nobody back.
+- Compared on real traffic: errors, response time, cost and thumbs up (`POST /v1/feedback`).
+  Feedback only counts if it comes from the team that the answer belonged to.
+
+### D69. Evals ask through the gateway, like every customer
+- So they have a team, a budget, traces and a price, and they test what users really get.
+- The cache is off, or we would grade an old answer.
+- **The fallback must not help here.** If another model steps in, the answer is not counted. The
+  runner waits and asks again, and after three tries it says "no answer", which is not the same
+  as "wrong". Otherwise a busy model would look stupid, or a stupid one clever.
+
+### D70. Cheap checks first, a model as judge last
+- `contains`, `equals`, `json` and `tool` are quick, free and always give the same verdict.
+  `judge` costs a call and can be wrong, so it is only for answers that can be right in many words.
+- `tool` tests an agent: a prepared conversation, and then "what do you do next?". An agent that
+  says "I have refunded it" without doing so fails.
+- With a few examples, one more right answer is luck. The page says so instead of naming a winner.
+
+### D71. Orders for the eval runner wait in a Postgres table
+- **Rejected: the Redis Stream from M7.** There are a few orders a day, and people want to see
+  each one's status. A table does that for free.
+- The runner gives a sign of life. If it dies, the order is taken again after three minutes, and
+  only the missing questions are asked: every result has a key made of run, example, version and
+  model.
+- A run keeps a copy of its examples, so old results stay true when the dataset changes.

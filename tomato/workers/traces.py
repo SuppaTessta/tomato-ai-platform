@@ -40,7 +40,7 @@ BATCH = 200                      # filing 200 notes in one go is far quicker tha
 TAKE_OVER_AFTER_MS = 30_000
 
 COLUMNS = ("id", "created_at", "team_id", "team_name", "key_id", "session_id", "route", "policy",
-           "requested_model", "stream", "provider", "model", "status", "error_code", "prompt_tokens",
+           "requested_model", "prompt", "prompt_version", "stream", "provider", "model", "status", "error_code", "prompt_tokens",
            "completion_tokens", "cost_inr", "latency_ms", "first_words_ms", "overhead_ms", "cache", "cache_info",
            "saved_inr", "fallback", "attempts", "guardrails", "request", "response")
 _JSON = {"attempts", "cache_info", "guardrails", "request", "response"}

@@ -20,7 +20,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ✅ Done (sliding window, monthly budgets, provider-accurate accounting, admin API) |
 | M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ✅ Done (Gemini embeddings + pgvector; five locks against wrong answers, among them a small model as judge) |
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ✅ Done (phone, email, Aadhaar, PAN, cards; also Hindi and Bengali digits; logs cleaned too) |
-| M6 | Prompt registry and evals | ⬜ Planned |
+| M6 | Prompt registry and evals | ✅ Done (versions with variables, promote and go back with one click, datasets, comparison of versions × models in the background, A/B test) |
 | M7 | Async traces and dashboard | ✅ Done (one trace per request through a queue; p50/p95, error rate, spend by team; every request in full) |
 | M8 | Refund agent through the gateway | ⬜ Planned |
 | G1 | Admin UI | ✅ Done (teams, keys, budgets, policies, named routes) |
@@ -40,14 +40,17 @@ POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supporte
                                X-Tomato-Chaos: fail-provider=<name>   (test hook)
                                X-Tomato-Session: <id>   (groups calls in the traces)
                                X-Tomato-Cache: off      (a fresh answer, please)
+                               "prompt": {"id": "name", "variables": {...}, "version"?: 2}
+                               in the body = instructions from the prompt registry
                                response_format json_schema / json_object: checked, with one
                                automatic repair; 502 invalid_json_output if that fails too
                                Response headers: X-Tomato-Provider, -Model, -Route,
                                -Fallback (true/false), -Attempts, -Trace-Id, -Hidden,
-                               -Cache (hit/miss/off), -Cache-Similarity
+                               -Cache (hit/miss/off), -Cache-Similarity, -Prompt (name@version)
                                Banned topic: 400 with code blocked_topic
                                Over a limit: 429 with code rate_limit_exceeded
                                (+ Retry-After) or budget_exceeded
+POST /v1/feedback              {"trace_id", "good": true|false}: thumbs up or down for an answer
 GET  /v1/usage                 this team's tokens, ₹ and cache hit rate this month, and its limits
 GET  /v1/models
 GET  /v1/providers/health      circuit state and median latency per provider
@@ -63,6 +66,13 @@ GET|PATCH /api/admin/teams/{id}            view / change budgets, policy, blocke
 DELETE /api/admin/teams/{id}/cache         forget the team's saved answers
 POST /api/admin/teams/{id}/keys            add a key          PATCH|DELETE /api/admin/keys/{id}
 PUT|DELETE /api/admin/teams/{id}/routes/{name}   named routes
+GET|POST /api/admin/prompts                list / create        GET .../prompts/{name}
+POST /api/admin/prompts/{name}/versions    a new version (not live yet)
+POST /api/admin/prompts/{name}/live        {"version": 2}: promote, or go back
+POST /api/admin/prompts/{name}/test        {"version": 2, "percent": 10}: A/B test, 0 ends it
+GET /api/admin/prompts/{name}/results      each version with real users
+GET /api/admin/datasets    GET|PUT .../datasets/{name}      example questions with right answers
+GET|POST /api/admin/evals  GET .../evals/{id}  POST .../evals/{id}/stop    comparisons
 GET /api/admin/metrics?hours=1|24|168|720&team=  the dashboard's numbers
 GET /api/admin/traces?team=&outcome=&session=    the newest requests    GET .../traces/{id}
 ```
@@ -88,6 +98,7 @@ export MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true ADMIN_TOKEN=my-local-k
 uvicorn tomato.gateway.app:app --port 8000
 uvicorn tomato.control.app:app --port 8001      # the control room: http://localhost:8001
 python -m tomato.workers.traces                 # files the traces
+python -m tomato.workers.evals                  # compares prompt versions
 ```
 
 **Try it with the OpenAI SDK:**
@@ -114,6 +125,8 @@ tomato/
   db.py, security.py     database pool; API-key creation and hashing
   teams.py               create team + key
   budgets.py             monthly spend per team (shared by gateway and control plane)
+  prompts.py             named prompts: versions, variables, A/B test
+  evals.py               examples, and how answers are graded
   embeddings.py          a text's place on the "map of meanings" (Gemini)
   logs.py                keeps personal details out of every log line
   guardrails/            pii.py (black marker), topics.py (banned topics), structured.py (JSON check)
@@ -130,8 +143,10 @@ tomato/
   control/               control plane: test hooks, admin API
     access.py            who may look, who may change things
     observability.py     the dashboard's numbers, read from the traces
+    registry.py          prompts, datasets, comparisons
     static/              the control room (web page): plain JavaScript, no build step
   workers/traces.py      files the traces: queue -> Postgres
+  workers/evals.py       compares prompt versions in the background
   tools/check.py         self-check with the real keys
 db/schema.sql            database tables
 deploy/Caddyfile         HTTPS front door and path routing

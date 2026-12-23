@@ -63,6 +63,12 @@ class Settings:
     # Providers charge in dollars, Tomato budgets in rupees. Rate of 22 Dec 2026.
     usd_inr: float = _setting("USD_INR", "92.4", float)
 
+    # --- Evals (M6) ---
+    # Where the eval runner and the refund agent find the gateway.
+    gateway_url: str = _setting("GATEWAY_URL", "http://localhost:8000")
+    # Monthly budget of the team "Evals", so that a test run can't eat the whole bill.
+    evals_budget_inr: float = _setting("EVALS_BUDGET_INR", "100", float)
+
     # --- Semantic cache (M4) ---
     # The big switch for all teams. Each team has its own switch, threshold and time limit, too.
     cache_enabled: bool = field(default_factory=lambda: _bool("CACHE_ENABLED", True))

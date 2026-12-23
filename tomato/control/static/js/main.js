@@ -1,7 +1,9 @@
 // The frame around the pages: signing in, the menu, and which page to show.
 import { hideTip } from "./charts.js";
 import { h, session } from "./dom.js";
+import { evals } from "./evals.js";
 import { overview } from "./overview.js";
+import { prompts } from "./prompts.js";
 import { requests } from "./requests.js";
 import { teams } from "./teams.js";
 import { closePanel, field, input } from "./ui.js";
@@ -11,7 +13,9 @@ import { closePanel, field, input } from "./ui.js";
 const PAGES = {
   overview: ["Overview", overview],
   requests: ["Requests", requests],
+  prompts: ["Prompts", prompts],
   teams: ["Teams", teams],
+  evals: [null, evals], // no title: reached from a prompt, not from the menu
 };
 const app = document.getElementById("app");
 let leave = () => {};
@@ -23,7 +27,7 @@ function show() {
   closePanel();
   hideTip();
   for (const link of document.querySelectorAll("nav a")) {
-    if (link.hash === `#${name}`) link.setAttribute("aria-current", "page");
+    if (link.hash === `#${name === "evals" ? "prompts" : name}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   leave = PAGES[name][1](document.querySelector("main"), rest);
@@ -41,7 +45,7 @@ async function enter(key) {
   session.role = await roleOf(key);
   if (!session.role) throw new Error("This key is not known.");
   session.key = key;
-  const links = Object.entries(PAGES).map(([id, [title]]) => h("a", { href: `#${id}` }, title));
+  const links = Object.entries(PAGES).filter(([, [title]]) => title).map(([id, [title]]) => h("a", { href: `#${id}` }, title));
   const signOut = () => { session.key = null; location.reload(); };
   app.replaceChildren(
     h("header", {},

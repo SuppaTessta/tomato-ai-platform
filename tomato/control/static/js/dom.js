@@ -49,7 +49,7 @@ export async function api(path, method = "GET", body) {
   const why = Array.isArray(data.detail)
     ? data.detail.map(d => `${d.loc?.at(-1)}: ${d.msg}`).join("; ")
     : data.detail;
-  throw new Error(why || `The server answered ${reply.status}.`);
+  throw Object.assign(new Error(why || `The server answered ${reply.status}.`), { status: reply.status });
 }
 
 // Runs load() now and then every few seconds, but rests while the browser tab is hidden.

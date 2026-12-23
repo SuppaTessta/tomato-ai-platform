@@ -6,6 +6,7 @@ The steps, in order. Each of them may end the journey by raising a Refusal:
   check_card              who are you?                              401
   check_limits            too fast? out of money?                   429
   read_form               is the request well-formed?               400
+  fill_prompt             put the named prompt from the registry in front
   hide_personal_details   the black marker; from here on nobody sees phone numbers
   check_topic             is this team allowed to talk about this?  400
   choose_models           which models may answer, best first
@@ -29,6 +30,7 @@ from typing import Any, AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from tomato import prompts
 from tomato.catalog import cost_inr, embedding_cost_inr
 from tomato.gateway.auth import authenticate
 from tomato.gateway.cache import MAX_ANSWER, Found, Question, read_question
@@ -100,6 +102,7 @@ class ChatCall:
             await self.check_card()
             await self.check_limits()
             await self.read_form()
+            await self.fill_prompt()
             self.hide_personal_details()
             await self.check_topic()
             await self.choose_models()
@@ -161,6 +164,21 @@ class ChatCall:
         self.body = body
         self.trace.stream = bool(body.get("stream"))
         self.trace.requested_model = str(body.get("model", "auto"))[:200]
+
+    async def fill_prompt(self) -> None:
+        """Replaces {"prompt": {"id": ...}} by an ordinary system message. This comes before the
+        black marker, because a variable may well contain a phone number."""
+        wish = self.body.pop("prompt", None)
+        if wish is None:
+            return
+        try:
+            name, version, values = prompts.read_request(wish)
+            prompt = await prompts.find(self.state.pool, name, version, self.trace.session_id or str(self.trace.id))
+            text = prompt.fill(values)
+        except prompts.PromptError as e:
+            raise Refusal(400, str(e), code=e.code) from None
+        self.trace.prompt, self.trace.prompt_version = prompt.name, prompt.version
+        self.body["messages"] = [{"role": "system", "content": text}, *self.body["messages"]]
 
     def hide_personal_details(self) -> None:
         self.body, hidden = redact_request(self.body, self.redactor)
@@ -457,6 +475,8 @@ class ChatCall:
         out = {"X-Tomato-Trace-Id": str(self.trace.id)}
         if self.trace.route:
             out["X-Tomato-Route"] = self.trace.route
+        if self.trace.prompt:
+            out["X-Tomato-Prompt"] = f"{self.trace.prompt}@{self.trace.prompt_version}"
         if self.rate:                             # same names as OpenAI, so clients that read them work
             out |= {"X-RateLimit-Limit-Requests": str(self.rate.limit),
                     "X-RateLimit-Remaining-Requests": str(self.rate.remaining)}

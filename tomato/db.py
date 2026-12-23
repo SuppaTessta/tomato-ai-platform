@@ -9,20 +9,20 @@ from pathlib import Path
 
 import asyncpg
 
-SCHEMA_FILE = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
+SCHEMA_FILES = Path(__file__).resolve().parent.parent / "db"
 
 
 async def create_pool(database_url: str) -> asyncpg.Pool:
     return await asyncpg.create_pool(database_url, min_size=1, max_size=10)
 
 
-async def apply_schema(pool: asyncpg.Pool) -> None:
+async def apply_schema(pool: asyncpg.Pool, file: str = "schema.sql") -> None:
     """Create tables if they don't exist yet.
 
     An advisory lock makes sure that when two services start at the same time,
     only one of them runs the schema file, and the other waits.
     """
-    sql = SCHEMA_FILE.read_text()
+    sql = (SCHEMA_FILES / file).read_text()
     async with pool.acquire() as conn:
         await conn.execute("SELECT pg_advisory_lock(424242)")
         try:

@@ -4,7 +4,7 @@
 #                            \--else--> control  (control room, admin API, test hooks)
 #  gateway -> redis queue -> trace-worker -> postgres
 #
-# Later steps add: eval-runner and the refund agent.
+#  eval-runner -> gateway   (compares prompt versions in the background)
 
 # What all our own programs have in common. "&app" gives it a name, "<<: *app" copies it in.
 x-app: &app
@@ -14,6 +14,7 @@ x-app: &app
   environment:
     DATABASE_URL: postgresql://${POSTGRES_USER:-tomato}:${POSTGRES_PASSWORD}@postgres:5432/tomato
     REDIS_URL: redis://redis:6379/0
+    GATEWAY_URL: http://gateway:8000
   depends_on:
     postgres: {condition: service_healthy}
     redis: {condition: service_started}
@@ -52,6 +53,10 @@ services:
   trace-worker:
     <<: *app
     command: ["python", "-m", "tomato.workers.traces"]
+
+  eval-runner:
+    <<: *app
+    command: ["python", "-m", "tomato.workers.evals"]
 
   caddy:
     image: caddy:2

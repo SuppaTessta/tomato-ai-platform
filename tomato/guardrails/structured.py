@@ -47,7 +47,7 @@ def _refuse_constant(name: str) -> None:
     raise ValueError(f"{name} is not allowed in JSON")       # Python would accept NaN; JSON doesn't
 
 
-def _find_json(reply: str) -> tuple[str, Any]:
+def find_json(reply: str) -> tuple[str, Any]:
     """The JSON inside a reply. Models like to wrap it in ```json fences or to add "Here you
     go:" in front. Cutting that off is free, asking the model again is not.
     Raises ValueError if there is no JSON at all."""
@@ -129,7 +129,7 @@ class OutputFormat:
     def check(self, reply: str | None) -> tuple[str, list[str]]:
         """(the clean JSON text, the problems found). No problems means the answer fits."""
         try:
-            text, data = _find_json(reply or "")
+            text, data = find_json(reply or "")
         except ValueError as e:
             return reply or "", [f"This is not valid JSON: {e}"]
         try:

@@ -22,7 +22,7 @@ async def shop(control):
     async def file(team, name, minutes_ago=5, **facts):
         t = {"id": str(uuid.uuid4()), "team_id": str(team), "team_name": name, "key_id": None, "session_id": None,
              "created_at": (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat(),
-             "route": "default", "policy": "cheapest", "requested_model": "auto", "stream": False,
+             "route": "default", "policy": "cheapest", "requested_model": "auto", "prompt": None, "prompt_version": None, "stream": False,
              "provider": "mock-a", "model": "m1", "status": 200, "error_code": None, "prompt_tokens": 10,
              "completion_tokens": 5, "cost_inr": 1.0, "latency_ms": 100, "first_words_ms": None, "overhead_ms": 2,
              "cache": "off", "cache_info": None, "saved_inr": 0, "fallback": False, "attempts": [], "guardrails": {},

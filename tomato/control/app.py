@@ -8,6 +8,7 @@ Endpoints:
   /                          the control room: the web page in tomato/control/static
   /api/admin/...             teams, keys, budgets, routes     (needs ADMIN_TOKEN)
   /api/admin/metrics, traces the dashboard's numbers          (ADMIN_TOKEN or VIEWER_TOKEN)
+  /api/admin/prompts, datasets, evals                         (reading: VIEWER_TOKEN)
   GET  /api/guest            the read-only key, for visitors  (needs GUEST_LOGIN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
@@ -25,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
-from tomato.control import admin, observability
+from tomato.control import admin, observability, registry
 from tomato.db import apply_schema, create_pool
 from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import create_team_with_key, eval_team_name
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Tomato Control Plane", lifespan=lifespan)
 app.include_router(admin.router)
 app.include_router(observability.router)
+app.include_router(registry.router)
 
 
 @app.middleware("http")

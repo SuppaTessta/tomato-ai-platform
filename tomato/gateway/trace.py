@@ -39,6 +39,8 @@ class Trace:
         self.policy: str | None = None
         self.requested_model: str | None = None
         self.stream = False
+        self.prompt: str | None = None            # from the prompt registry, and which version it was
+        self.prompt_version: int | None = None
         # What happened
         self.provider: str | None = None
         self.model: str | None = None
@@ -70,6 +72,7 @@ class Trace:
             "team_id": str(team.get("team_id")), "team_name": team.get("team_name"),
             "key_id": str(team.get("key_id")), "session_id": self.session_id,
             "route": self.route, "policy": self.policy, "requested_model": self.requested_model,
+            "prompt": self.prompt, "prompt_version": self.prompt_version,
             "stream": self.stream, "provider": self.provider, "model": self.model,
             "status": self.status, "error_code": self.error_code,
             "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens,

@@ -110,3 +110,78 @@ CREATE INDEX IF NOT EXISTS cache_entries_newest_idx ON cache_entries (team_id, c
 -- Keep the vectors inside the row. By default Postgres moves values over 2 kB to another place,
 -- and fetching thousands of them from there is slow.
 ALTER TABLE cache_entries ALTER COLUMN embedding SET STORAGE PLAIN;
+
+-- Prompts: the instructions that apps give to a model. Every change is a new version, versions
+-- are never changed, and one pointer says which one is live. So "promote" and "go back" are one
+-- small update here, and no app has to be deployed.
+CREATE TABLE IF NOT EXISTS prompts (
+    name         TEXT PRIMARY KEY,
+    description  TEXT NOT NULL DEFAULT '',
+    live_version INTEGER NOT NULL,
+    -- A/B test: this version goes to this share of the conversations. NULL = no test.
+    test_version INTEGER,
+    test_percent INTEGER NOT NULL DEFAULT 0 CHECK (test_percent BETWEEN 0 AND 100),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS prompt_versions (
+    prompt     TEXT NOT NULL REFERENCES prompts(name) ON DELETE CASCADE,
+    version    INTEGER NOT NULL,
+    template   TEXT NOT NULL,                 -- with {{variables}}
+    note       TEXT NOT NULL DEFAULT '',      -- what is new, in the author's words
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (prompt, version)
+);
+-- "Which version was live on Tuesday?"
+CREATE TABLE IF NOT EXISTS prompt_history (
+    id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    prompt  TEXT NOT NULL REFERENCES prompts(name) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    live_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE traces ADD COLUMN IF NOT EXISTS prompt         TEXT;
+ALTER TABLE traces ADD COLUMN IF NOT EXISTS prompt_version INTEGER;
+CREATE INDEX IF NOT EXISTS traces_prompt_idx ON traces (prompt, created_at DESC) WHERE prompt IS NOT NULL;
+
+-- Thumbs up or down for one answer, sent by an app. Lets us compare versions on real users.
+CREATE TABLE IF NOT EXISTS feedback (
+    trace_id   UUID NOT NULL,
+    team_id    UUID NOT NULL,                 -- counted only if the trace belongs to this team
+    good       BOOLEAN NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (trace_id, team_id)
+);
+
+-- Datasets: example questions with the right answers.
+CREATE TABLE IF NOT EXISTS datasets (
+    name        TEXT PRIMARY KEY,
+    description TEXT NOT NULL DEFAULT '',
+    examples    JSONB NOT NULL,               -- see tomato/evals.py for the format
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Eval runs: every example, asked with every chosen version, on every chosen model.
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    prompt      TEXT NOT NULL,
+    dataset     TEXT NOT NULL,
+    versions    INTEGER[] NOT NULL,
+    models      TEXT[] NOT NULL,
+    examples    JSONB NOT NULL,               -- a copy, so that old results stay true when the dataset changes
+    status      TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'done', 'stopped')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at TIMESTAMPTZ,
+    alive_at    TIMESTAMPTZ                   -- the runner's sign of life; if it gets old, another one takes over
+);
+CREATE TABLE IF NOT EXISTS eval_results (
+    run_id     UUID NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
+    example    INTEGER NOT NULL,              -- position in eval_runs.examples
+    version    INTEGER NOT NULL,
+    model      TEXT NOT NULL,
+    passed     BOOLEAN,                       -- NULL: this model gave no answer at all
+    why        TEXT NOT NULL DEFAULT '',
+    answer     TEXT NOT NULL DEFAULT '',
+    latency_ms REAL,
+    cost_inr   NUMERIC(14, 6),
+    trace_id   UUID,
+    PRIMARY KEY (run_id, example, version, model)
+);

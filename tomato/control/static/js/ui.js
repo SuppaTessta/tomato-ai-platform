@@ -45,7 +45,8 @@ export function table({ words = [], numbers = [] }, rows, open) {
 }
 
 // A field of a form, with its name above and an optional hint below.
-export const field = (name, input, hint) => h("label", {}, name, input, hint && h("small", {}, hint));
+export const field = (name, control, hint) =>
+  h(control.tagName === "DIV" ? "div" : "label", { class: "labelled" }, name, control, hint && h("small", {}, hint));
 export const input = (name, value, attributes = {}) =>
   h("input", { class: "field", name, value: value ?? "", ...attributes });
 
@@ -69,4 +70,60 @@ export function openPanel(title, content, onclose = () => {}) {
   document.querySelector("main").append(panel);
   button.focus();
   return panel;
+}
+
+// ---------- forms ----------
+
+// form("Save", { name: ["Label", <input>, "hint"], ... }, async values => ...)
+// Without a button text the form is only for reading.
+export function form(button, fields, send) {
+  const complaint = h("p", { class: "error", role: "alert" });
+  const parts = Object.entries(fields).map(([name, [label, control, hint]]) => {
+    control.name = name;
+    control.disabled = !button;
+    return field(label, control, hint);
+  });
+  const submit = button && h("button", { class: "go" }, button);
+  return h("form", { onsubmit: async e => {
+    e.preventDefault();
+    const values = Object.fromEntries(new FormData(e.target));
+    submit.disabled = true;
+    complaint.textContent = "";
+    await send(values).catch(error => { complaint.textContent = error.message; });
+    submit.disabled = false;
+  } }, h("div", { class: "pair" }, parts), complaint, submit && h("div", {}, submit));
+}
+
+// A few boxes to tick. The form sends the ticked values as one text, separated by spaces.
+export function ticks(list, chosen) {
+  const hidden = h("input", { type: "hidden" });
+  const boxes = list.map(([value, text]) => {
+    const box = h("input", { type: "checkbox", value, checked: chosen.includes(value), onchange: () => collect() });
+    return [box, h("label", { class: "tick" }, box, text)];
+  });
+  const collect = () => { hidden.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(" "); };
+  collect();
+  // form() talks to it like to any other field, so we pass name and disabled on.
+  const holder = h("div", { class: "ticks" }, hidden, boxes.map(([, label]) => label));
+  Object.defineProperty(holder, "name", { set: name => { hidden.name = name; } });
+  Object.defineProperty(holder, "disabled", { set: off => { boxes.forEach(([box]) => { box.disabled = off; }); } });
+  return holder;
+}
+
+export const bigText = (value, rows, attributes = {}) => {
+  const box = h("textarea", { class: "field", rows, ...attributes });
+  box.value = value ?? "";
+  return box;
+};
+
+// For things with consequences: the first click only asks.
+export function sureButton(text, question, act, look = "danger") {
+  const button = h("button", { class: look, type: "button", onclick: () => {
+    if (button.textContent !== question) {
+      button.textContent = question;
+      return;
+    }
+    act().catch(error => { button.textContent = error.message; });
+  }, onblur: () => { button.textContent = text; } }, text);
+  return button;
 }

@@ -3,6 +3,7 @@
 Endpoints:
   POST /v1/chat/completions   OpenAI-compatible, with streaming and tool calls (see chat.py)
   GET  /v1/models             models a client can ask for
+  POST /v1/feedback           thumbs up or down for an earlier answer
   GET  /v1/usage              what the calling team has used this month
   GET  /v1/providers/health   circuit-breaker state of each provider
   GET  /healthz               "am I alive?" check for the load balancer
@@ -15,6 +16,7 @@ Request headers we understand (all optional):
 
 Response headers we add:
   X-Tomato-Trace-Id, X-Tomato-Route, X-Tomato-Provider, X-Tomato-Model,
+  X-Tomato-Prompt (name@version, if the request used a prompt from the registry),
   X-Tomato-Fallback (true/false), X-Tomato-Attempts (number of provider tries),
   X-Tomato-Hidden (personal details we replaced, e.g. PHONE=1),
   X-Tomato-Cache (hit, miss, off), X-Tomato-Cache-Similarity (on a hit),
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 import redis.asyncio as aioredis
 from fastapi import FastAPI, Request
@@ -112,6 +115,28 @@ async def usage(request: Request):
         "cache": {"lookups": used.cache_lookups, "hits": used.cache_hits,
                   "hit_rate": round(used.cache_hits / used.cache_lookups, 4) if used.cache_lookups else None},
     }
+
+
+@app.post("/v1/feedback", status_code=202)
+async def feedback(request: Request):
+    """{"trace_id": "...", "good": true}. The trace id is in the X-Tomato-Trace-Id header of every answer.
+    With it we can compare prompt versions on real users (see control/registry.py)."""
+    team = await authenticate(request)
+    if team is None:
+        return openai_error(401, "Missing or invalid API key.", "invalid_request_error", "invalid_api_key")
+    try:
+        body = await request.json()
+        trace_id, good = UUID(str(body["trace_id"])), body["good"]
+    except (ValueError, KeyError, TypeError):
+        trace_id, good = None, None
+    if trace_id is None or not isinstance(good, bool):
+        return openai_error(400, "Send {\"trace_id\": \"...\", \"good\": true or false}.", "invalid_request_error")
+    # The trace itself may still be on its way to the database. So we store the team, too, and
+    # reports only count feedback that comes from the team the trace belongs to.
+    await request.app.state.pool.execute(
+        """INSERT INTO feedback (trace_id, team_id, good) VALUES ($1, $2, $3)
+           ON CONFLICT (trace_id, team_id) DO UPDATE SET good = excluded.good""", trace_id, team["team_id"], good)
+    return {"status": "ok"}
 
 
 @app.get("/v1/models")
