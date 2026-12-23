@@ -19,6 +19,8 @@ flowchart LR
     q -.-> tw[Trace worker] -.-> pg
     caddy -->|/agent/*| ag["Refund agent<br/>(reference app)"] -->|like any other app| gw
     er[Eval runner] -->|like any other app| gw
+    ai["AI assistants<br/>(Claude, ...)"] -->|MCP, /mcp| caddy
+    ag -->|"MCP: ask the platform"| cp
     er --> pg
 ```
 
@@ -42,10 +44,10 @@ break a team's LLM call.
 | Service | Job | Status |
 |---|---|---|
 | Gateway | OpenAI-compatible API; auth, routing, fallback, circuit breaker, provider translation, streaming | Running |
-| Control plane | Teams, keys, budgets, policies, reports, test hooks, prompt registry, the control room (web page) | Running |
+| Control plane | Teams, keys, budgets, policies, reports, test hooks, prompt registry, the control room (web page), MCP server | Running |
 | Trace worker | Takes traces out of the queue, files them in Postgres | Running |
 | Eval runner | Background jobs comparing prompt versions and models | Running |
-| Refund agent | Reference app; talks to LLMs only through the gateway | Running |
+| Refund agent | Reference app; talks to LLMs only through the gateway. Also answers "ask the platform" with our MCP server | Running |
 
 ## Data model (so far)
 

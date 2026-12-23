@@ -9,6 +9,7 @@ Endpoints:
   /api/admin/...             teams, keys, budgets, routes     (needs ADMIN_TOKEN)
   /api/admin/metrics, traces the dashboard's numbers          (ADMIN_TOKEN or VIEWER_TOKEN)
   /api/admin/prompts, datasets, evals                         (reading: VIEWER_TOKEN)
+  /mcp                       the same numbers for AI assistants (ADMIN_TOKEN or VIEWER_TOKEN)
   GET  /api/guest            the read-only key, for visitors  (needs GUEST_LOGIN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
@@ -26,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
-from tomato.control import admin, observability, registry
+from tomato.control import admin, mcp_server, observability, registry
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.limits import RateLimiter
 from tomato.logs import hide_personal_details_in_logs
@@ -45,7 +46,8 @@ async def lifespan(app: FastAPI):
     app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
     app.state.limiter = RateLimiter(app.state.redis)
     app.state.reports = observability.SharedAnswers(settings.report_seconds)
-    yield
+    async with mcp_server.running(app.state):
+        yield
     await app.state.redis.aclose()
     await app.state.pool.close()
 
@@ -63,6 +65,8 @@ async def protect_the_page(request: Request, call_next):
     Traces show text that strangers typed. The page never treats it as HTML, and if we ever
     slipped up there, the browser itself would still refuse to run a script hidden in it.
     """
+    if request.url.path == "/mcp":
+        request.scope["path"] = "/mcp/"           # app.mount() below only knows the address with a slash
     response = await call_next(request)
     response.headers.setdefault("Content-Security-Policy", (
         "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))
@@ -129,6 +133,8 @@ async def eval_providers(request: Request):
         names = [p.name for p in request.app.state.settings.providers()]
     return {"providers": names}
 
+
+app.mount("/mcp", mcp_server.McpDoor())
 
 # Last, because "/" matches every path: whatever isn't an endpoint above is looked up as a file.
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="control room")

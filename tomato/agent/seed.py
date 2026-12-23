@@ -10,6 +10,7 @@ from typing import Any
 
 import asyncpg
 
+from tomato.agent import analyst
 from tomato.agent.loop import PROMPT
 from tomato.agent.tools import TOOLS
 
@@ -77,13 +78,20 @@ EXAMPLES = [
 ]
 
 
+async def _bring_prompt(conn: asyncpg.Connection, name: str, description: str, *versions: tuple[str, str]) -> None:
+    """Creates a prompt with these (text, note) versions, the last one live. Does nothing if the name exists."""
+    if await conn.fetchval("INSERT INTO prompts (name, description, live_version) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING name",
+                           name, description, len(versions)):
+        for number, (text, note) in enumerate(versions, 1):
+            await conn.execute("INSERT INTO prompt_versions (prompt, version, template, note) VALUES ($1, $2, $3, $4)", name, number, text, note)
+            await conn.execute("INSERT INTO prompt_history (prompt, version) VALUES ($1, $2)", name, number)
+
+
 async def seed(pool: asyncpg.Pool) -> None:
     async with pool.acquire() as conn, conn.transaction():
-        new = await conn.fetchval("INSERT INTO prompts (name, description, live_version) VALUES ($1, $2, 2) ON CONFLICT DO NOTHING RETURNING name",
-                                  PROMPT, "Decides about refunds with tools. Used by the refund agent")
-        if new:
-            for version, (text, note) in enumerate([(VERSION_1, "First try: no rules"), (VERSION_2, "With the refund rules")], 1):
-                await conn.execute("INSERT INTO prompt_versions (prompt, version, template, note) VALUES ($1, $2, $3, $4)", PROMPT, version, text, note)
-                await conn.execute("INSERT INTO prompt_history (prompt, version) VALUES ($1, $2)", PROMPT, version)
+        await _bring_prompt(conn, PROMPT, "Decides about refunds with tools. Used by the refund agent",
+                            (VERSION_1, "First try: no rules"), (VERSION_2, "With the refund rules"))
+        await _bring_prompt(conn, analyst.PROMPT, "Answers questions about the platform itself, with the tools of our MCP server",
+                            (analyst.FIRST_VERSION, "First version"))
         await conn.execute("INSERT INTO datasets (name, description, examples) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
                            DATASET, "The agent has just looked up the order. Does it do the right thing next?", json.dumps(EXAMPLES))

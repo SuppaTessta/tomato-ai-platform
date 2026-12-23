@@ -10,7 +10,7 @@ const IDEAS = {
   "Sana Khan": ["Mera gulab jamun nahi mila.", "The thali was cold and it is not what I ordered.", "I didn't like the taste. Refund, please."],
 };
 
-async function call(path, body) {
+export async function call(path, body) {
   const reply = await fetch(`/agent${path}`, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${session.key}`, ...(body && { "Content-Type": "application/json" }) },

@@ -1,5 +1,6 @@
 // The overview: is everything fine, how fast are we, and who spends what?
 import { api, compact, count, h, millis, percent, repeat, rupees, when } from "./dom.js";
+import { call } from "./agent.js";
 import { bars, chartCard, columns, hideTip, lines } from "./charts.js";
 import { card, choice, menu, note, options, problem, table, topBar } from "./ui.js";
 
@@ -19,7 +20,7 @@ export function overview(page) {
   const body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…"));
   const teams = menu("Team", [["", "All teams"]], id => { team = id; data.now(); });
   const period = choice("Period", PERIODS, hours, chosen => { hours = chosen; data.now(); });
-  page.replaceChildren(topBar("Overview", period, teams), body);
+  page.replaceChildren(topBar("Overview", period, teams), askBox(), body);
 
   const data = repeat(10, async (stillWanted, background) => {
     if (!background) body.classList.add("busy"); // the old picture stays until the new one is ready
@@ -46,6 +47,28 @@ export function overview(page) {
       h("div", { class: "stack" }, speedChart(m, hours), models(m)))].filter(Boolean);
   }
   return data.stop;
+}
+
+// A question in plain words. A small agent answers it with the tools of our own MCP server.
+function askBox() {
+  const box = h("input", { class: "field", name: "question", required: true, minlength: 3, maxlength: 500, autocomplete: "off",
+    placeholder: "Ask the platform: which team spent the most yesterday?", "aria-label": "Ask the platform" });
+  const send = h("button", {}, "Ask"), answer = h("div", { "aria-live": "polite" });
+  const ask = async e => {
+    e.preventDefault();
+    send.disabled = true;
+    answer.replaceChildren(h("p", { class: "soft" }, "Looking it up…"));
+    try {
+      const a = await call("/ask", { question: box.value }).then(reply => reply.json());
+      answer.replaceChildren(h("p", {}, a.answer), h("p", { class: "soft" },
+        a.used.length ? `Used: ${a.used.map(u => `${u.tool}(${u.arguments})`).join(", ")}. ` : "",
+        h("a", { class: "link", href: `#requests/session/${a.session}` }, "See the requests behind this")));
+    } catch (error) {
+      answer.replaceChildren(h("p", { class: "error" }, error.message));
+    }
+    send.disabled = false;
+  };
+  return h("section", { class: "card stack ask" }, h("form", { class: "say", onsubmit: ask }, box, send), answer);
 }
 
 function tiles(t, platform) {

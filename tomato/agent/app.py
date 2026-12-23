@@ -8,6 +8,7 @@ the gateway's address and the API key of its own team.
   GET  /agent/chats/{id}             the customer's orders, with what was refunded so far
   POST /agent/chats/{id}/messages    say something; the answer comes as a stream of events
   POST /agent/feedback               thumbs up or down for an answer
+  POST /agent/ask                    a question about the platform itself (see analyst.py)
 """
 
 from __future__ import annotations
@@ -19,11 +20,12 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 import httpx
+import httpx2
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from tomato.agent import loop, shop
+from tomato.agent import analyst, loop, shop
 from tomato.agent.seed import seed
 from tomato.config import get_settings
 from tomato.control.access import role_of
@@ -33,9 +35,6 @@ from tomato.teams import service_key
 
 log = logging.getLogger("tomato.agent")
 
-TEAM = "Refund agent"
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     hide_personal_details_in_logs()
@@ -44,13 +43,18 @@ async def lifespan(app: FastAPI):
     await apply_schema(pool)
     await apply_schema(pool, "agent.sql")
     await seed(pool)
-    key = await service_key(pool, TEAM, budget_inr=settings.agent_budget_inr, rpm=60, blocked_topics=["politics"])
-    app.state.gateway = httpx.AsyncClient(base_url=settings.gateway_url, timeout=90, headers={"Authorization": f"Bearer {key}"})
+
+    async def gateway_for(team: str, **limits) -> httpx.AsyncClient:
+        key = await service_key(pool, team, **limits)
+        return httpx.AsyncClient(base_url=settings.gateway_url, timeout=90, headers={"Authorization": f"Bearer {key}"})
+    app.state.gateway = await gateway_for("Refund agent", budget_inr=settings.agent_budget_inr, rpm=60, blocked_topics=["politics"])
+    app.state.analyst_gateway = await gateway_for("Platform analyst", budget_inr=settings.agent_budget_inr / 2, rpm=30)
     app.state.busy = set()                       # chats that are being answered right now
     app.state.tasks = set()
     yield
     await asyncio.gather(*app.state.tasks, return_exceptions=True)
     await app.state.gateway.aclose()
+    await app.state.analyst_gateway.aclose()
     await pool.close()
 
 
@@ -65,6 +69,10 @@ class ChatIn(BaseModel):
 
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=2_000)
+
+
+class QuestionIn(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
 
 
 class FeedbackIn(BaseModel):
@@ -135,6 +143,17 @@ async def say(request: Request, chat_id: UUID, body: MessageIn):
         while (event := await events.get()) is not None:
             yield f"data: {json.dumps(event)}\n\n"
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@app.post("/agent/ask", dependencies=guarded)
+async def ask(request: Request, body: QuestionIn):
+    headers = {"Authorization": request.headers["authorization"]}      # the visitor's own key opens the MCP door
+    try:
+        async with httpx2.AsyncClient(base_url=request.app.state.settings.control_url, headers=headers, timeout=30) as control:
+            return await analyst.ask(request.app.state.analyst_gateway, control, body.question)
+    except Exception as e:  # noqa: BLE001
+        log.warning("the analyst failed: %r", e)
+        raise HTTPException(503, "The analyst can't be reached right now.") from None
 
 
 @app.post("/agent/feedback", status_code=202, dependencies=guarded)

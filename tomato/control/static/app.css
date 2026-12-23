@@ -135,6 +135,7 @@ a.link { text-decoration: underline; }
 .under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; margin-top: 6px; }
 .thumbs button { min-height: 28px; padding: 0 8px; } .group.thumbs { margin-left: 8px; }
 .say { grid-template-columns: 1fr auto; }
+.ask { gap: 0; } .ask > div > p:first-child { margin-top: 12px; font-size: 16px; }
 .line { display: flex; justify-content: space-between; gap: 12px; } .line.total { font-weight: 700; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 
 /* teams */

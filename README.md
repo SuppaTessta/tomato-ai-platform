@@ -25,7 +25,10 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M8 | Refund agent through the gateway | ✅ Done (4 tools on a pretend shop, money rules in code, prompt from the registry, every step visible) |
 | G1 | Admin UI | ✅ Done (teams, keys, budgets, policies, named routes) |
 | G2 | Load test (50 streams, p95 overhead < 50 ms) | ✅ Done: p95 is 13 ms, see [Load test](#load-test) |
-| G3 | Shadow traffic | ⬜ Planned |
+| G3 | Shadow traffic | ⬜ Not built (see D82) |
+| Bonus | MCP server over the platform, "ask the platform" box | ✅ Done (`/mcp`, five read-only tools) |
+| Bonus | A/B test of prompt versions with online metrics | ✅ Done (share of conversations, errors, p50, cost, thumbs) |
+| Bonus | Personal details in Hindi text | ✅ Done (Hindi, Bengali and other Indian digits, numbers written as words) |
 | Test hooks | `POST /api/eval/team`, `GET /api/eval/providers` | ✅ Done |
 
 ## API contract
@@ -77,6 +80,12 @@ GET /api/admin/metrics?hours=1|24|168|720&team=  the dashboard's numbers
 GET /api/admin/traces?team=&outcome=&session=    the newest requests    GET .../traces/{id}
 ```
 `VIEWER_TOKEN` opens everything that only reads.
+
+**For AI assistants (MCP):** the same numbers at `/mcp`, with the admin or the viewer key. For example:
+```bash
+claude mcp add --transport http tomato https://<live link>/mcp --header "Authorization: Bearer <viewer key>"
+```
+Then ask: "Which team spent the most yesterday?"
 
 ## Run it locally
 
@@ -137,7 +146,7 @@ docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
 ## Test logins
 
 The control room is the live link itself. "Look around without a key" signs you in with the
-read-only key. The admin key is not published, because it can change budgets and create keys.
+read-only key (it is also at `GET /api/guest`). The admin key is not published, because it can change budgets and create keys.
 To send requests, make a test team with `POST /api/eval/team`.
 
 ## Project layout
@@ -168,12 +177,14 @@ tomato/
     access.py            who may look, who may change things
     observability.py     the dashboard's numbers, read from the traces
     registry.py          prompts, datasets, comparisons
+    mcp_server.py        the numbers as tools for AI assistants
     static/              the control room (web page): plain JavaScript, no build step
   agent/                 the refund agent, our reference app
     loop.py              ask, use a tool, show the result, ask again
     shop.py              pretend orders, and the rules for money
     tools.py, seed.py    what it can do; its first prompts and test cases
-    app.py               its web service: /agent/*
+    analyst.py           "ask the platform": a tiny agent that uses our MCP server
+    app.py               their web service: /agent/*
   workers/traces.py      files the traces: queue -> Postgres
   workers/evals.py       compares prompt versions in the background
   tools/check.py         self-check with the real keys

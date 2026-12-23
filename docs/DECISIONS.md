@@ -595,3 +595,27 @@ all" adapters would have failed on real traffic. These decisions fix that.
   the gateway. It is now a few lines on a bare connection. And the first numbers led to three
   improvements: a faster Redis reader (hiredis), two budget questions in one trip, and database
   connections that are open before the first customer comes.
+
+## Bonus: the platform as a tool box for AI assistants (23 Dec 2026)
+
+### D80. An MCP server at `/mcp`
+- MCP is a common plug for AI assistants. Whoever connects one can ask "which team spent the most
+  yesterday?" in plain words.
+- **Only reading, only numbers.** Five tools: spending, health, teams, recent requests, prompt
+  versions. The texts of customers are left out on purpose: an assistant that reads what
+  strangers wrote could be tricked by it.
+- **Days are days in India.** "Yesterday" ends at midnight in Kolkata, not in London.
+- The door asks for the same keys as the control room. Every request stands for itself, so a
+  restart breaks nothing.
+- **Built with the official library**, not by hand: the protocol has many small rules, and real
+  assistants must be able to connect.
+
+### D81. "Ask the platform" uses that same server
+- The box on the overview page is a second, tiny agent. It finds out at run time which tools the
+  MCP server has. A new tool needs no change in the agent.
+- It opens the door with the visitor's own key, so it can never see more than the visitor.
+
+### D82. Shadow traffic is not built
+- It is optional in the brief: send a copy of real requests to another model and compare. The
+  parts for it exist (a background task after the answer, a judge, a report by version), but we
+  chose to spend the time on running the mandatory parts live, and on understanding them.
