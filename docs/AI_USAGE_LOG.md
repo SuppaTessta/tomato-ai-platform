@@ -115,4 +115,6 @@ prompt versions runs on the server, where the keys are.
 | Test login for judges | Wrote it: may try everything, can't break the demo | Tests for 10 forbidden and 12 allowed actions; clicked through in a browser |
 | Script that sets up a server | Wrote it | Checked with shellcheck; its settings part was run here. The containers were imitated: clean installation, only the shipped files, a user without rights, an empty database |
 
+| Rehearsal of the server | Ran the real Compose file with stand-ins for the four boxes from Docker Hub and pretend AI companies | A tour through all 17 features, repeated after restarts; load test in containers: p95 20 ms |
+
 **Not yet checked:** the script on a real server, and all keys and models. That is the next step.

@@ -31,6 +31,9 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | Bonus | Personal details in Hindi text | ✅ Done (Hindi, Bengali and other Indian digits, numbers written as words) |
 | Test hooks | `POST /api/eval/team`, `GET /api/eval/providers` | ✅ Done |
 
+"Done" means: built, covered by tests, and tried in real containers with pretend AI companies (see
+[the tour](#does-everything-work-take-the-tour)).
+
 ## API contract
 
 ```
@@ -141,6 +144,7 @@ processes, Postgres, Redis, the pretend provider and the test itself. Run it you
 
 ```bash
 docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
+docker compose up -d --remove-orphans       # afterwards: sends the test's two helpers home
 ```
 
 ## Test logins
@@ -163,8 +167,20 @@ curl -fsSL https://raw.githubusercontent.com/SuppaTessta/tomato-ai-platform/main
 ```
 
 The script installs Docker, asks for the keys of the AI companies, makes all other secrets itself,
-starts everything with https, and asks every model one small question. Run it again to install a
-newer version.
+starts everything with https, asks every model one small question, and finally takes the tour below.
+Run it again to install a newer version.
+
+## Does everything work? Take the tour
+
+```bash
+python -m tomato.tools.tour https://<live link>                       # from anywhere
+docker compose run --rm gateway python -m tomato.tools.tour           # on the server
+```
+
+It behaves like a visitor who knows only the public address: gets a key from the test hook, uses
+every feature once (streaming, tool call, each provider shut by the chaos header, limits, banned
+topic, hidden phone number, JSON check, cache, prompt versions, comparison, refund agent, dashboard,
+MCP), and prints what it saw. It takes about a minute and costs about one rupee.
 
 ## Project layout
 
@@ -204,7 +220,8 @@ tomato/
     app.py               their web service: /agent/*
   workers/traces.py      files the traces: queue -> Postgres
   workers/evals.py       compares prompt versions in the background
-  tools/check.py         self-check with the real keys
+  tools/check.py         do all keys, models and cache locks work?
+  tools/tour.py          the judges' tour: every feature once, from outside
   tools/loadtest.py      load test with a pretend provider
 db/schema.sql            database tables (db/agent.sql: those of the agent)
 deploy/                  Caddyfile (https front door), setup.sh (one script for a server), loadtest.yml

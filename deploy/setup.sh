@@ -67,11 +67,13 @@ make_settings() {
   set_value VIEWER_TOKEN "look-$(openssl rand -hex 8)"
   set_value TESTER_TOKEN "try-$(openssl rand -hex 8)"
   set_value GUEST_LOGIN true
-  local ip
+  local ip name
   ip=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
-  # sslip.io is a free service: the name 1-2-3-4.sslip.io always leads to the address 1.2.3.4.
-  # With a real name, Caddy gets a free certificate, and the site has https.
-  set_value SITE_ADDRESS "${SITE_ADDRESS:-${ip//./-}.sslip.io}"
+  # Two free services lead the name 1-2-3-4.sslip.io (or .nip.io) to the address 1.2.3.4. With a real
+  # name, Caddy gets a free certificate, and the site has https. We take both names, because only so
+  # many certificates per week are given out for each service, and now and then one is used up.
+  name=${ip//./-}
+  set_value SITE_ADDRESS "${SITE_ADDRESS:-$name.sslip.io, $name.nip.io}"
   echo "Now the keys of the AI companies. What you paste stays invisible."
   ask_key ANTHROPIC_API_KEY "Anthropic key"
   ask_key GEMINI_API_KEY "Gemini key"
@@ -86,14 +88,15 @@ start() {
 
 wait_until_ready() {
   local site
-  site=$(grep '^SITE_ADDRESS=' .env | cut -d= -f2)
-  say "Waiting for https://$site"
+  say "Waiting for the site (it has to fetch its https certificate first)"
   for _ in $(seq 60); do
-    if curl -fsS -o /dev/null "https://$site/healthz" 2>/dev/null; then
-      say "It is online: https://$site"
-      echo "Your admin key (keep it private) is shown by:  grep ADMIN_TOKEN $FOLDER/.env"
-      return
-    fi
+    for site in $(grep '^SITE_ADDRESS=' .env | cut -d= -f2 | tr ',' ' '); do
+      if curl -fsS -m 10 -o /dev/null "https://$site/healthz" 2>/dev/null; then
+        say "It is online: https://$site"
+        echo "Your admin key (keep it private) is shown by:  grep ADMIN_TOKEN $FOLDER/.env"
+        return
+      fi
+    done
     sleep 5
   done
   say "The site does not answer yet. These lines may say why:"
@@ -112,6 +115,8 @@ main() {
   wait_until_ready
   say "Asking every model one small question"
   sudo docker compose run --rm -T gateway python -m tomato.tools.check
+  say "A tour through everything, seen from outside"
+  sudo docker compose run --rm -T gateway python -m tomato.tools.tour || true
 }
 
 # Everything is inside functions, so a half-downloaded file does nothing at all.

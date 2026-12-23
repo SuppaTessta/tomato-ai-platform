@@ -639,8 +639,24 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - `deploy/setup.sh` makes a fresh Ubuntu server ready, and updates it when run again. Database
   password and login keys are made on the server, by the server. The keys of the AI companies are
   typed there, not shown, and never leave it.
-- The address is `<ip>.sslip.io`, a free name that leads to our IP address. A real name is needed
-  for a free https certificate.
+- The address is `<ip>.sslip.io` and also `<ip>.nip.io`: free names that lead to our IP address. A
+  real name is needed for a free https certificate. **Why two:** certificates are limited per service
+  and week, and sslip.io had used up its share twice in February 2026. **Rejected: buying a domain**
+  for five weeks.
+- Docker comes from Ubuntu's own packages. **Rejected: Docker's install script from the internet**
+  (the usual advice): it gives up when a new server is busy with its own updates, which is normal in
+  its first minutes. Ours waits.
 - **What this gives up:** if the machine fails, everything is down until it is back. Programs and
   the machine restart by themselves, data is on a disk that survives that.
+
+### D85. A tour instead of a checklist
+- "0 points until it works live" means that we must know whether it works live, every time something
+  changes. `tomato/tools/tour.py` uses all 17 features from outside, like a judge, in one minute.
+- **Why not the test suite?** The 400 tests check our code against pretend parts. The tour checks
+  what they can't see: the server, https, the keys, the real models, and all programs together.
+- **Rehearsal (23 Dec):** the real `docker-compose.yml`, `Dockerfile` and `setup.sh` ran in our
+  workspace. The four boxes from Docker Hub were stand-ins, because Docker Hub can't be reached from
+  there, and the AI companies were pretend ones. The tour passed; also after the database and Redis
+  restarted, and after a restart of the whole machine. Found on the way: the load test started before
+  its gateway was ready.
 
