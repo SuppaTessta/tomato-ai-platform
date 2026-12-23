@@ -46,3 +46,13 @@ keys, and the final review of every file before submission.
 
 **Not yet checked:** real calls to Gemini, Anthropic and OpenRouter. That happens on the
 server, where the keys are.
+
+## M5: guardrails (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Finding personal details | Wrote the patterns and the tests | A test with random sentences found two leaks that the hand-written cases had missed. The design was changed (D42), then 300,000 random sentences without a leak |
+| Banned topics, JSON check with one repair | Wrote them, with alternatives in DECISIONS.md (D45–D47) | 27 tests through the whole gateway; the mock provider repeats what it was told, which shows what a provider would have seen |
+| Weakness in AI's earlier code | One request with half a character could switch off all providers for everybody | Reproduced with a script first, then fixed (D48) and covered by tests |
+| Outdated rule | Claude Sonnet 5.6 no longer accepts forced tool use; found in the official migration guide | Adapter changed (D50), new test |
+| Are the tests any good? | Broke a copy of the code in ten ways | All ten were caught |

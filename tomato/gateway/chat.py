@@ -1,0 +1,412 @@
+"""One chat request, from the door to the answer. This is the HOT PATH: somebody is waiting
+for every line in this file, so nothing slow belongs here.
+
+The steps, in order. Each of them may end the journey by raising a Refusal:
+
+  check_card              who are you?                              401
+  check_limits            too fast? out of money?                   429
+  read_form               is the request well-formed?               400
+  hide_personal_details   the black marker; from here on nobody sees phone numbers
+  check_topic             is this team allowed to talk about this?  400
+  choose_models           which models may answer, best first
+  answer...               call them, check the answer, add the cost to the team's total
+
+Cheap checks come first: saying no should cost almost nothing. The trace of the request is
+filled in along the way and sent off when everything is over.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any, AsyncIterator
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from tomato.catalog import cost_inr
+from tomato.gateway.auth import authenticate
+from tomato.gateway.executor import AllProvidersFailed, Attempt, ClientRequestError, Executor, parse_chaos
+from tomato.gateway.limits import RateDecision
+from tomato.gateway.replies import Refusal
+from tomato.gateway.routing import Target, candidates
+from tomato.gateway.trace import ReplyCollector, Trace
+from tomato.gateway.usage import count_tokens
+from tomato.guardrails.pii import Redactor, redact_request
+from tomato.guardrails.structured import BadFormat, OutputFormat
+from tomato.guardrails.topics import latest_user_text
+from tomato.providers import Provider
+
+log = logging.getLogger("tomato.gateway")
+
+MAX_BODY_BYTES = 10 * 1024 * 1024
+
+
+def all_models(providers: dict[str, Provider]) -> list[str]:
+    return [f"{n}/{m.name}" for n, p in providers.items() for m in p.config.models]
+
+
+def start_task(app: FastAPI, coro) -> asyncio.Task:
+    """Run something as its own task, so that it finishes even if the request it came from
+    is cancelled. Python may throw away a task that nobody holds on to, hence the set."""
+    task = asyncio.create_task(coro)
+    app.state.background.add(task)
+    task.add_done_callback(app.state.background.discard)
+    return task
+
+
+def _parse(raw: bytes) -> Any:
+    """JSON from the client, strictly.
+
+    Python's reader is more generous than the JSON standard: it accepts NaN and halves of
+    characters ("\\ud800"). Neither can be sent on to a provider. If we let them in, every
+    provider call would crash on OUR side, it would look like all providers were failing, and
+    the circuit breakers would cut them off for all 40 teams.
+    """
+    def refuse(name: str) -> None:
+        raise ValueError(f"{name} is not allowed in JSON")
+    data = json.loads(raw, parse_constant=refuse)
+    if b"\\ud" in raw.lower():
+        json.dumps(data, ensure_ascii=False).encode("utf-8")      # raises if a half character is in there
+    return data
+
+
+class ChatCall:
+    def __init__(self, request: Request):
+        self.request = request
+        self.state = request.app.state
+        self.trace = Trace()
+        self.redactor = Redactor()
+        self.executor = Executor(self.state.settings, self.state.breaker, self.state.latency)
+        self.chaos = parse_chaos(request.headers.get("x-tomato-chaos"))
+        self.rate: RateDecision | None = None
+        self.team: dict[str, Any] = {}
+        self.body: dict[str, Any] = {}            # what we send to providers
+        self.format: OutputFormat | None = None
+        self.targets: list[Target] = []
+        self.answered_by: Target | None = None
+
+    async def run(self) -> Response:
+        try:
+            await self.check_card()
+            await self.check_limits()
+            await self.read_form()
+            self.hide_personal_details()
+            await self.check_topic()
+            await self.choose_models()
+            if self.trace.stream:
+                return await self.answer_in_pieces()
+            return await self.answer_at_once()
+        except Refusal as no:
+            if self.team:                         # strangers don't get a trace
+                self.finish(no.status, no.code or no.err_type)
+            return no.response(self.headers())
+        except Exception:
+            if self.team:
+                self.finish(500, "internal_error")
+            raise
+
+    # ---------- the steps ----------
+
+    async def check_card(self) -> None:
+        team = await authenticate(self.request)
+        if team is None:
+            raise Refusal(401, "Missing or invalid API key.", code="invalid_api_key")
+        self.team = self.trace.team = team
+        self.trace.session_id = (self.request.headers.get("x-tomato-session") or "")[:100] or None
+
+    async def check_limits(self) -> None:
+        if self.team["rpm"] is not None:
+            self.rate = await self.state.limiter.hit(str(self.team["key_id"]), self.team["rpm"])
+            if not self.rate.allowed:
+                raise Refusal(429, f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
+                                   f"Try again in {self.rate.retry_after_s} s.",
+                              "rate_limit_error", "rate_limit_exceeded",
+                              {"Retry-After": str(self.rate.retry_after_s)})
+        over = await self.state.budgets.over_budget(self.team)
+        if over:
+            raise Refusal(429, over, "insufficient_quota", "budget_exceeded")
+
+    async def read_form(self) -> None:
+        raw = await self.request.body()
+        if len(raw) > MAX_BODY_BYTES:
+            raise Refusal(413, "The request is larger than 10 MB.", code="request_too_large")
+        try:
+            body = _parse(raw)
+        except (ValueError, RecursionError):      # UnicodeEncodeError is a ValueError, too
+            raise Refusal(400, "Request body must be valid JSON.") from None
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list) or not body["messages"]:
+            raise Refusal(400, "'messages' must be a non-empty list.")
+        for name in ("max_tokens", "max_completion_tokens"):
+            limit = body.get(name)
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise Refusal(400, f"'{name}' must be a whole number, 1 or more.")
+        try:
+            self.format = OutputFormat.from_request(body)
+        except BadFormat as e:
+            raise Refusal(400, str(e), code="invalid_response_format") from None
+        if self.format and body.get("n") not in (None, 1):
+            raise Refusal(400, "'n' must be 1 together with 'response_format'.")
+        self.body = body
+        self.trace.stream = bool(body.get("stream"))
+        self.trace.requested_model = str(body.get("model", "auto"))[:200]
+
+    def hide_personal_details(self) -> None:
+        self.body, hidden = redact_request(self.body, self.redactor)
+        if hidden:
+            self.trace.guardrails["hidden"] = dict(hidden)
+        self.trace.request = {"messages": self.body["messages"]}
+        if self.body.get("tools"):
+            self.trace.request["tools"] = [(t.get("function") or {}).get("name")
+                                           for t in self.body["tools"] if isinstance(t, dict)]
+
+    async def check_topic(self) -> None:
+        topics = self.team["blocked_topics"]
+        if not topics:
+            return
+        verdict = await self.state.topics.check(latest_user_text(self.body["messages"]), topics,
+                                                self._ask_small_model)
+        self.trace.guardrails["topic"] = {"checked_by": verdict.how, "blocked": verdict.topic}
+        if verdict.topic:
+            raise Refusal(400, f"This team's policy does not allow the topic '{verdict.topic}'.",
+                          "guardrail_error", "blocked_topic")
+
+    async def choose_models(self) -> None:
+        if not self.state.providers:
+            raise Refusal(503, "No LLM providers are configured.", "server_error")
+        name = (self.request.headers.get("x-tomato-route") or "default").strip()
+        self.trace.route = name[:100]
+        route: dict[str, Any] = {"policy": self.team["routing_policy"], "providers": None}
+        if name != "default":
+            row = await self.state.pool.fetchrow(
+                "SELECT policy, providers FROM routes WHERE team_id = $1 AND name = $2",
+                self.team["team_id"], name)
+            if row is None:
+                raise Refusal(400, "Unknown route in X-Tomato-Route.", code="unknown_route")
+            route = dict(row)
+        self.trace.policy = route["policy"]
+        # Latency numbers only matter for the "fastest" policy; skip the Redis round trip otherwise.
+        latency_ms = (await self.state.latency.medians(all_models(self.state.providers))
+                      if route["policy"] == "fastest" else None)
+        self.targets = candidates(self.body.get("model", "auto"), route["policy"], self.state.providers,
+                                  latency_ms, route["providers"])
+        if not self.targets:
+            raise Refusal(503, "No provider is allowed for this route.", "server_error")
+
+    # ---------- asking models ----------
+
+    async def _ask(self, messages: list[Any]) -> dict[str, Any]:
+        """One complete answer from the first model that can give one, and its cost."""
+        body = {**{k: v for k, v in self.body.items() if k not in ("stream", "stream_options", "response_format")},
+                "messages": messages}
+        try:
+            target, result, attempts = await self.executor.chat(self.targets, self.chaos, body)
+        except (ClientRequestError, AllProvidersFailed) as e:
+            raise self._nobody_answered(e) from e
+        self._answered(target, attempts)
+        message = (result.get("choices") or [{}])[0].get("message") or {}
+        await self._bill(target, *count_tokens(result.get("usage"), messages, message))
+        return result
+
+    async def _ask_small_model(self, body: dict[str, Any]) -> str:
+        """For the topic check: the cheapest model that is available. The team pays for it, but
+        it doesn't count as one of its requests."""
+        targets = candidates("auto", "cheapest", self.state.providers, None, None)
+        target, result, _ = await self.executor.chat(targets, self.chaos, body)
+        message = result["choices"][0]["message"]
+        prompt, completion = count_tokens(result.get("usage"), body["messages"], message)
+        inr = self._price(target, prompt, completion)
+        self.trace.cost_inr += inr
+        await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion, requests=0)
+        return message.get("content") or ""
+
+    def _nobody_answered(self, e: ClientRequestError | AllProvidersFailed) -> Refusal:
+        self.trace.attempts += [a.as_dict() for a in e.attempts]
+        if isinstance(e, ClientRequestError):
+            return Refusal(e.error.status or 400, str(e.error), code="provider_rejected_request")
+        return Refusal(503, "All providers failed for this request.", "provider_error", "all_providers_failed",
+                       extra={"attempts": self.trace.attempts})
+
+    def _answered(self, target: Target, attempts: list[Attempt]) -> None:
+        self.answered_by = target
+        self.trace.provider, self.trace.model = target.provider.name, target.model
+        self.trace.attempts += [a.as_dict() for a in attempts]
+
+    def _price(self, target: Target, prompt: int, completion: int) -> float:
+        return cost_inr(target.provider.name, target.model, prompt, completion, self.state.settings.usd_inr)
+
+    async def _bill(self, target: Target, prompt: int, completion: int) -> None:
+        """Add an answer to the team's monthly total (one quick Redis call).
+
+        We do this BEFORE finishing the reply, so the team's very next request is checked
+        against an up-to-date total.
+        """
+        inr = self._price(target, prompt, completion)
+        first = not (self.trace.prompt_tokens or self.trace.completion_tokens)
+        self.trace.prompt_tokens += prompt
+        self.trace.completion_tokens += completion
+        self.trace.cost_inr += inr
+        await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion,
+                                        requests=1 if first else 0)
+
+    async def _checked_answer(self) -> dict[str, Any]:
+        """An answer that is guaranteed to fit the client's JSON format, or a Refusal."""
+        assert self.format is not None
+        messages = self.format.add_to(self.body["messages"])
+        try:
+            result = await self._ask(messages)
+            message = result["choices"][0]["message"]
+            if message.get("tool_calls"):
+                return result                     # it wants to use a tool first; the format is for the end
+            message["content"], problems = self.format.check(message.get("content"))
+            self.trace.guardrails["json"] = "ok"
+            if problems:
+                first_usage = result.get("usage")
+                self.trace.guardrails.update(json="repaired", json_problems=problems)
+                result = await self._ask(self.format.ask_again(messages, message["content"], problems))
+                message = result["choices"][0]["message"]
+                message["content"], problems = self.format.check(message.get("content"))
+                _add_usage(result, first_usage)
+            if problems:
+                self.trace.guardrails["json"] = "failed"
+                self.trace.response = self.redactor.message(message)
+                raise Refusal(502, "The model's answer did not fit the requested JSON format, even after one "
+                                   "correction.", "provider_error", "invalid_json_output",
+                              extra={"problems": problems})
+        except BadFormat as e:                    # the schema turned out to be unusable
+            raise Refusal(400, str(e), code="invalid_response_format") from None
+        return result
+
+    # ---------- answering ----------
+
+    async def answer_at_once(self) -> Response:
+        result = await (self._checked_answer() if self.format else self._ask(self.body["messages"]))
+        self.trace.response = self.redactor.message((result.get("choices") or [{}])[0].get("message"))
+        self._note_overhead()
+        response = JSONResponse(result, headers={**self.headers(),
+                                                 "X-Tomato-Cost-Inr": f"{self.trace.cost_inr:.6f}"})
+        self.finish(200)
+        return response
+
+    async def answer_in_pieces(self) -> Response:
+        """Server-Sent Events. A stream's cost is unknown until it ends, so there is no cost header."""
+        wants_usage = bool((self.body.get("stream_options") or {}).get("include_usage"))
+        if self.format:
+            # You can't check an answer that is already half eaten. So a checked answer is
+            # finished first and then sent as a stream in one piece.
+            result = await self._checked_answer()
+            self.trace.response = self.redactor.message(result["choices"][0]["message"])
+            stream = self._replay(result, wants_usage)
+        else:
+            # The executor returns once a provider has produced its first words. Changing the
+            # provider is only possible up to that moment.
+            body = {k: v for k, v in self.body.items() if k != "stream_options"}
+            try:
+                target, (early, rest), attempts = await self.executor.open_stream(self.targets, self.chaos, body)
+            except (ClientRequestError, AllProvidersFailed) as e:
+                raise self._nobody_answered(e) from e
+            self._answered(target, attempts)
+            stream = self._live(target, early, rest, wants_usage)
+        self._note_overhead()
+        return StreamingResponse(stream, media_type="text/event-stream", headers=self.headers())
+
+    async def _live(self, target: Target, early: list[dict], rest: AsyncIterator[dict],
+                    wants_usage: bool) -> AsyncIterator[bytes]:
+        reply = ReplyCollector()
+        outcome, code = 499, "client_left"        # true unless we get to the end
+
+        async def chunks() -> AsyncIterator[dict[str, Any]]:
+            for chunk in early:
+                yield chunk
+            async for chunk in rest:
+                yield chunk
+
+        async def close_the_books() -> None:
+            message = reply.message()
+            await self._bill(target, *count_tokens(reply.usage, self.body["messages"], message))
+            self.trace.response = self.redactor.message(message)
+            self.finish(outcome, code)
+
+        self.trace.first_words_ms = self.trace.elapsed_ms()
+        try:
+            async for chunk in chunks():
+                reply.add(chunk)
+                # OpenAI only sends the usage-only chunk if the client asked for it.
+                if chunk.get("choices") or wants_usage:
+                    yield _sse(chunk)
+            outcome, code = 200, None
+        except Exception as e:  # noqa: BLE001
+            # The provider broke mid-stream. Too late to switch provider or change the status
+            # code, so we send an error event (OpenAI does the same) and tell the breaker that
+            # this provider just failed.
+            log.warning("stream from %s broke: %r", target.label, e)
+            outcome, code = 502, "stream_broken"
+            await self.state.breaker.record_failure(target.provider.name)
+            yield _sse({"error": {"message": f"{target.provider.name} failed mid-stream.",
+                                  "type": "provider_error"}})
+        finally:
+            # `finally` also runs when the client hangs up half-way, so a team can't dodge its
+            # budget by disconnecting early. In that case this function is being cancelled, so
+            # the bookkeeping runs as its own task.
+            closing = start_task(self.request.app, close_the_books())
+            await rest.aclose()
+        await closing                             # normal ending: be sure it's counted before "done"
+        yield b"data: [DONE]\n\n"
+
+    async def _replay(self, result: dict[str, Any], wants_usage: bool) -> AsyncIterator[bytes]:
+        """A finished answer, sent as a stream."""
+        head = {"id": result.get("id"), "object": "chat.completion.chunk", "created": result.get("created"),
+                "model": result.get("model")}
+        choice = result["choices"][0]
+        delta = {k: v for k, v in choice["message"].items() if v is not None}
+        if delta.get("tool_calls"):
+            delta["tool_calls"] = [{"index": i, **c} for i, c in enumerate(delta["tool_calls"])]
+        self.trace.first_words_ms = self.trace.elapsed_ms()
+        yield _sse({**head, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
+        yield _sse({**head, "choices": [{"index": 0, "delta": {}, "finish_reason": choice.get("finish_reason")}]})
+        if wants_usage:
+            yield _sse({**head, "choices": [], "usage": result.get("usage")})
+        self.finish(200)
+        yield b"data: [DONE]\n\n"
+
+    # ---------- the paperwork ----------
+
+    def headers(self) -> dict[str, str]:
+        out = {"X-Tomato-Trace-Id": str(self.trace.id)}
+        if self.trace.route:
+            out["X-Tomato-Route"] = self.trace.route
+        if self.rate:                             # same names as OpenAI, so clients that read them work
+            out |= {"X-RateLimit-Limit-Requests": str(self.rate.limit),
+                    "X-RateLimit-Remaining-Requests": str(self.rate.remaining)}
+        if hidden := self.trace.guardrails.get("hidden"):
+            out["X-Tomato-Hidden"] = ", ".join(f"{kind}={n}" for kind, n in hidden.items())
+        if self.answered_by:
+            # Real provider calls are the attempts without a `reason`; the others are markers
+            # ("chaos", "circuit_open", "last_resort") where no call was made.
+            out |= {"X-Tomato-Provider": self.answered_by.provider.name,
+                    "X-Tomato-Model": self.answered_by.model,
+                    "X-Tomato-Fallback": "true" if any(not a["ok"] for a in self.trace.attempts) else "false",
+                    "X-Tomato-Attempts": str(sum(1 for a in self.trace.attempts if "reason" not in a))}
+        return out
+
+    def _note_overhead(self) -> None:
+        """Our own share of the time so far: everything except waiting for providers."""
+        self.trace.overhead_ms = max(0.0, self.trace.elapsed_ms() - self.executor.outside_s * 1000)
+
+    def finish(self, status: int, error_code: str | None = None) -> None:
+        self.trace.status, self.trace.error_code = status, error_code
+        self.trace.latency_ms = self.trace.elapsed_ms()
+        start_task(self.request.app, self.state.traces.send(self.trace))
+
+
+def _sse(data: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(data)}\n\n".encode()
+
+
+def _add_usage(result: dict[str, Any], earlier: dict[str, Any] | None) -> None:
+    """A repaired answer took two calls. Report what both used, because both are billed."""
+    usage = result.get("usage")
+    if usage and earlier:
+        for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            usage[field] = (usage.get(field) or 0) + (earlier.get(field) or 0)

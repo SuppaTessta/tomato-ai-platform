@@ -54,6 +54,7 @@ class Model:
     efforts: tuple[str, ...] = ()        # thinking levels it accepts; () = we don't know
     default_effort: str | None = None    # what we ask for when the client doesn't say
     thinking_room: int = 0               # extra output tokens reserved for hidden notes
+    can_force_tools: bool = True         # accepts "you MUST use a tool" (tool_choice "required")
 
     def price_on(self, day: date) -> Price:
         """The newest price that has already started."""
@@ -93,7 +94,7 @@ CATALOG: dict[str, tuple[Model, ...]] = {
         # Always thinks; it can't be switched off.
         Model("claude-sonnet-5-6", quality=5, prices=(Price(_2026, 2.00, 10.00),),
               efforts=("low", "medium", "high", "xhigh"), default_effort="medium",
-              thinking_room=8_000),
+              thinking_room=8_000, can_force_tools=False),
     ),
     "gemini": (
         Model("gemini-3.5-flash-lite", quality=2, prices=(Price(_2026, 0.30, 2.50),),

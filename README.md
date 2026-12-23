@@ -19,7 +19,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | ✅ Done (cheapest / fastest / best-quality, named routes, Redis-backed breaker) |
 | M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ✅ Done (sliding window, monthly budgets, provider-accurate accounting, admin API) |
 | M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ⬜ Planned |
-| M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ⬜ Planned |
+| M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ✅ Done (phone, email, Aadhaar, PAN, cards; also Hindi and Bengali digits; logs cleaned too) |
 | M6 | Prompt registry and evals | ⬜ Planned |
 | M7 | Async traces and dashboard | ⬜ Planned |
 | M8 | Refund agent through the gateway | ⬜ Planned |
@@ -38,8 +38,12 @@ POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supporte
                                reasoning_effort = how much it may think (default: least)
                                X-Tomato-Route: <name>   (optional named route)
                                X-Tomato-Chaos: fail-provider=<name>   (test hook)
+                               X-Tomato-Session: <id>   (groups calls in the traces)
+                               response_format json_schema / json_object: checked, with one
+                               automatic repair; 502 invalid_json_output if that fails too
                                Response headers: X-Tomato-Provider, -Model, -Route,
-                               -Fallback (true/false), -Attempts
+                               -Fallback (true/false), -Attempts, -Trace-Id, -Hidden
+                               Banned topic: 400 with code blocked_topic
                                Over a limit: 429 with code rate_limit_exceeded
                                (+ Retry-After) or budget_exceeded
 GET  /v1/usage                 this team's tokens and ₹ this month, and its limits
@@ -100,8 +104,12 @@ tomato/
   db.py, security.py     database pool; API-key creation and hashing
   teams.py               create team + key
   budgets.py             monthly spend per team (shared by gateway and control plane)
+  logs.py                keeps personal details out of every log line
+  guardrails/            pii.py (black marker), topics.py (banned topics), structured.py (JSON check)
   providers/             one adapter per LLM company, all speaking OpenAI format
   gateway/               data plane (hot path): /v1/chat/completions
+    chat.py              one request, step by step: start reading here
+    trace.py             the life story of a request, sent to a queue
     routing.py           provider order per policy
     executor.py          retries, backoff, fallback, chaos
     breaker.py           circuit breaker (state in Redis)

@@ -89,3 +89,16 @@ def test_stream_translation_text_and_tool_and_usage():
     assert chunks[-2]["choices"][0]["finish_reason"] == "tool_calls"
     assert chunks[-1]["usage"] == {"prompt_tokens": 377, "completion_tokens": 65,
                                    "total_tokens": 442}
+
+
+def test_a_model_that_cant_be_forced_to_use_a_tool_is_asked_in_words():
+    body = {"messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Refund me"}],
+            "tools": [{"type": "function", "function": {"name": "refund"}}],
+            "tool_choice": {"type": "function", "function": {"name": "refund"}}}
+    haiku = to_anthropic_request({**body, "model": "claude-haiku-5-5"})
+    assert haiku["tool_choice"] == {"type": "tool", "name": "refund"} and haiku["system"] == "Be brief."
+    sonnet = to_anthropic_request({**body, "model": "claude-sonnet-5-6"})
+    assert sonnet["tool_choice"] == {"type": "auto"}
+    assert sonnet["system"] == "Be brief.\n\nYour next answer must be a call of the tool 'refund'."
+    anyone = to_anthropic_request({**body, "model": "claude-sonnet-5-6", "tool_choice": "required"})
+    assert "one of the tools" in anyone["system"]

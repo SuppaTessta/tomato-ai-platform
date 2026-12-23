@@ -51,6 +51,7 @@ class Attempt:
     status: int | None = None
     error: str | None = None
     reason: str | None = None   # "chaos", "circuit_open", "last_resort"
+    then_waited_ms: int | None = None     # the pause before trying the same provider again
 
     def as_dict(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items() if v is not None}
@@ -112,6 +113,9 @@ class Executor:
         self.settings = settings
         self.breaker = breaker
         self.latency = latency
+        # Seconds this request has spent waiting for others (providers, and pauses before a
+        # retry). The rest of its time is our own overhead. One Executor serves one request.
+        self.outside_s = 0.0
 
     async def _run(self, targets: list[Target], chaos: set[str],
                    call: Callable[[Target], Awaitable[T]]) -> tuple[Target, T, list[Attempt]]:
@@ -166,6 +170,7 @@ class Executor:
             except Exception as e:  # noqa: BLE001
                 # Anything that isn't a ProviderError (e.g. the provider sent broken JSON)
                 # is that provider failing, not a crash of the whole request.
+                self.outside_s += time.perf_counter() - started
                 err = e if isinstance(e, ProviderError) else ProviderError(
                     name, f"unexpected error: {e!r}", retry_same=False)
                 attempts.append(Attempt(name, target.model, ok=False, status=err.status,
@@ -179,9 +184,14 @@ class Executor:
                 last_try = attempt_no + 1 >= self.settings.max_attempts_per_provider
                 if not err.retry_same or err.is_client_error or now_open or last_try:
                     raise err from (None if err is e else e)
-                await asyncio.sleep(backoff_seconds(attempt_no, self.settings, err.retry_after_s))
+                pause = backoff_seconds(attempt_no, self.settings, err.retry_after_s)
+                attempts[-1].then_waited_ms = int(pause * 1000)
+                self.outside_s += pause
+                await asyncio.sleep(pause)
             else:
-                ms = int((time.perf_counter() - started) * 1000)
+                took = time.perf_counter() - started
+                self.outside_s += took
+                ms = int(took * 1000)
                 attempts.append(Attempt(name, target.model, ok=True, latency_ms=ms))
                 await self.breaker.record_success(name)
                 await self.latency.record(target.label, ms)

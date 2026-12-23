@@ -129,8 +129,6 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
         req["thinking"] = {"type": "disabled"}
     elif effort:
         req["output_config"] = {"effort": effort}
-    if any(system_parts):
-        req["system"] = "\n\n".join(p for p in system_parts if p)
     # Deliberately NOT copied: temperature and top_p. Current Claude models refuse any
     # request that sets them, and many apps send temperature=0 out of habit. Answering
     # without the setting is more useful than failing.
@@ -140,8 +138,16 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
     if body.get("tools"):
         req["tools"] = _convert_tools(body["tools"])
         choice = _convert_tool_choice(body.get("tool_choice"))
+        if choice and choice["type"] in ("any", "tool") and not spec.can_force_tools:
+            # Claude Sonnet 5.6 refuses requests that force a tool. Asking for it in words is
+            # the replacement its documentation recommends.
+            system_parts.append("Your next answer must be a call of " + (
+                f"the tool '{choice['name']}'." if choice["type"] == "tool" else "one of the tools."))
+            choice = {"type": "auto"}
         if choice:
             req["tool_choice"] = choice
+    if any(system_parts):
+        req["system"] = "\n\n".join(p for p in system_parts if p)
     return req
 
 

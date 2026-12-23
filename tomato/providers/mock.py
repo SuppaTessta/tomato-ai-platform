@@ -16,12 +16,13 @@ from typing import Any, AsyncIterator
 from tomato.providers.base import Provider, ProviderError, error_from_status
 
 
+def _text_of(message: dict[str, Any]) -> str:
+    c = message.get("content")
+    return c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or [])
+
+
 def _last_user_text(body: dict[str, Any]) -> str:
-    for m in reversed(body.get("messages", [])):
-        if m.get("role") == "user":
-            c = m.get("content")
-            return c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or [])
-    return ""
+    return next((_text_of(m) for m in reversed(body.get("messages", [])) if m.get("role") == "user"), "")
 
 
 def _count_tokens(text: str) -> int:
@@ -36,6 +37,8 @@ class MockProvider(Provider):
         [mock-a:timeout]    mock-a raises a timeout
         [mock-a:slow=300]   mock-a waits 300 ms before answering
         [mock-a:drip=50]    mock-a waits 50 ms between streamed words
+        [mock-a:reply]...[/reply]   mock-a answers exactly this. With several of them, the
+                            second one is used for the second answer in a conversation.
     Each switch only affects the provider it names.
     """
 
@@ -58,6 +61,11 @@ class MockProvider(Provider):
             fn = tools[0]["function"]["name"]
             return None, {"id": "call_" + uuid.uuid4().hex[:12], "type": "function",
                           "function": {"name": fn, "arguments": json.dumps({"query": "mock"})}}
+        everything = "\n".join(_text_of(m) for m in body.get("messages", []))
+        scripted = re.findall(rf"\[{re.escape(self.name)}:reply\](.*?)\[/reply\]", everything, re.DOTALL)
+        if scripted:
+            turn = sum(m.get("role") == "assistant" for m in body["messages"])
+            return scripted[min(turn, len(scripted) - 1)], None
         return f"[{self.name}] You said: {_last_user_text(body)}", None
 
     def _usage(self, body: dict[str, Any], text: str | None) -> dict[str, int]:

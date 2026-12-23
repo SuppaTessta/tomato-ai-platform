@@ -21,10 +21,17 @@ flowchart LR
 
 ## Where the hot path ends
 
-A request's hot path is: Caddy → gateway → who are you (key) → are you within your
-limits → pick provider → provider call → stream back → add the cost to the team's total. Nothing else should sit on it. Writing traces,
-updating dashboards and running evals happen *after* the reply or in other
-services, so they can never slow down or break a team's LLM call.
+The hot path is everything that runs while somebody waits for an answer. It is one file,
+`tomato/gateway/chat.py`, read from top to bottom:
+
+```
+check_card → check_limits → read_form → hide_personal_details → check_topic
+           → choose_models → call the provider → check the JSON → add up the cost → last piece sent
+```
+
+It ends when the last piece of the answer has been sent. Writing traces, updating dashboards
+and running evals happen after that, in other programs, so they can never slow down or
+break a team's LLM call.
 
 ## Services
 
@@ -114,6 +121,19 @@ Redis: rl:key:<key_id>            times of this key's requests in the last 60 s
 
 Months follow Indian time. Limits live in Postgres and are read on every request, so
 an admin's change applies to the very next call.
+
+## Guardrails (M5)
+
+| Guard | Where | If it fails itself |
+|---|---|---|
+| Personal details → `[PHONE_1]`, `[EMAIL_1]`, … | before the topic check, the providers, the trace and every log line | can't fail separately: it is plain code in the request |
+| Banned topics | word match, then the cheapest model picks a topic from the team's list | the message passes, the trace says "unchecked" |
+| JSON that fits the client's schema | after the answer; one repair with the list of mistakes | 502 with the list, never broken data |
+
+```
+Redis: topic:<fingerprint of list + message>    verdict, 10 min
+```
+Known gaps: names, street addresses, and text inside pictures are not recognised.
 
 ## Trade-offs (so far)
 

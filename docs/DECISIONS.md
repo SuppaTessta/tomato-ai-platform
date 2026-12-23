@@ -267,3 +267,90 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - Limits: 60 s for a full answer, 15 s for a stream's first words, four times that when
   the client asks for deep thinking. After waiting that long, asking the same provider
   again would double the wait; the next provider is the better bet.
+
+## M5: guardrails (23 Dec 2026)
+
+### D40. Personal details become labels, at one place, before anything else happens
+- `98765 43210` becomes `[PHONE_1]` right after the request is read. Everything behind that
+  point (topic check, providers, traces, logs) only ever sees the label.
+- A label beats deleting: the model still knows a phone number was given. The same number
+  gets the same label everywhere in a request, so "they called from this number again" works.
+- We recognise details by their shape (patterns). **Rejected: a language model or a
+  name-finding model (NER).** Asking an LLM would send the details to a provider, which is
+  what we want to prevent. A local NER model also finds names and addresses, but adds
+  hundreds of MB and tens of milliseconds to every request. Names and addresses are
+  therefore a known gap.
+- Bonus: digits in Hindi, Bengali and other Indian scripts, and numbers spelled out as words
+  in English, Hindi and Bengali.
+
+### D41. When in doubt, hide
+- An order number can look exactly like a phone number. The words right before it decide:
+  "order number 9876501234" stays, "call me on 9876501234" goes. No hint? Then hide it.
+- **Dropped: testing Aadhaar's control digit** (the first plan). A number with one typo is
+  still private, and so is a made-up one that a test uses.
+- **Trade-off:** now and then a harmless number is hidden. That is annoying; a leaked phone
+  number can't be taken back.
+
+### D42. Collect all guesses, then hide as much as possible
+- First version: rules claimed text one after another. A test with thousands of random
+  sentences found leaks: a wrong early guess (half Aadhaar, half phone) blocked the right one.
+- Now overlapping guesses are collected first, and we choose the combination that hides the
+  most characters ("weighted interval scheduling"). 300,000 random sentences: no leak.
+- Every pattern has a longest possible match, so a text written to slow us down can't
+  (200,000 characters of nonsense take well under a second; a normal message 0.03 ms).
+
+### D43. Labels stay in the answer
+- **Rejected for now: putting the real number back into the reply.** Convenient, but the app
+  already knows the number, a stream can cut a label in half between two pieces, and a
+  tricked model could place the number somewhere it doesn't belong.
+
+### D44. Log lines are cleaned where they are created
+- One hook in Python's logging cleans every line and every error text. **Rejected: asking
+  every programmer to remember it.** Somebody always forgets.
+
+### D45. Banned topics: words first, then a small model
+- "Tell me about politics" is caught by the word. "Who should I vote for?" needs somebody who
+  understands it, so the cheapest model picks a topic from the team's list, or none.
+- Only teams with banned topics pay for this (one short call). The verdict is remembered for
+  ten minutes under a fingerprint; the text itself is not stored.
+- **Rejected: only a word list** (easy to talk around); **a sentence in the prompt "don't talk
+  about X"** (the model can be talked out of it, and the app gets no clear signal);
+  **comparing embeddings** (fast, but "refund policy" is too close to "politics").
+- If the check itself fails, the message passes and the trace says "unchecked". This is a
+  house rule for conversations, not a lock on a door.
+- Only the newest user message is judged. Otherwise one slip would lock a conversation
+  forever, because clients send the whole history every time.
+- The answer is a 400 with code `blocked_topic`: sending it again unchanged can't work.
+
+### D46. Checked JSON works the same for every model
+- Each AI company has its own strict JSON mode, and each accepts a different part of JSON
+  Schema and refuses the rest with an error. So we explain the schema in words, check the
+  answer ourselves, and send it back once with a list of the mistakes.
+- Cheap repairs come first: cutting off ```` ```json ```` fences or "Here you go:" is free.
+- Still wrong after one repair: 502 `invalid_json_output` with the list of problems. A clear
+  error beats broken data. Both calls are billed and reported in `usage`.
+- With `stream: true` the answer is finished and checked first, then sent in one piece. You
+  can't check an answer that is already half eaten.
+- **Trade-off:** native strict modes would need fewer repairs. A possible later optimisation.
+
+### D47. The schema checker never downloads anything
+- The library we use would, by default, fetch schemas from addresses that a client writes
+  into `$ref`. On a cloud server that opens a door to internal addresses (an SSRF attack).
+  We switch it off and refuse any `$ref` that points outside the schema.
+
+### D48. Read requests strictly
+- Found while building this: one request containing half a character (`"\ud800"`) made every
+  provider call crash on our side. It looked as if all providers were failing, and after five
+  such requests the breakers cut off Anthropic and Gemini **for all 40 teams**.
+- Such requests, and `NaN`, now get a 400 at the door. Requests over 10 MB get a 413.
+
+### D49. A request walks through named steps (`gateway/chat.py`)
+- `check_card → check_limits → read_form → hide_personal_details → check_topic →
+  choose_models → answer`. Every step may refuse. The whole hot path can be read from top to
+  bottom in one file.
+- **Rejected: middleware or framework hooks for each step.** Popular, but then the order,
+  which matters here, is hidden in configuration.
+
+### D50. Models that can't be forced to use a tool are asked in words
+- Claude Sonnet 5.6 refuses `tool_choice: required`. The adapter then sends "auto" and adds
+  the instruction to the system message, as Anthropic's migration guide recommends.

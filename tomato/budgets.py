@@ -71,14 +71,16 @@ class BudgetTracker:
                          int(completion or 0), int(reqs or 0))
 
     async def record(self, team_id: str, inr: float, prompt_tokens: int,
-                     completion_tokens: int) -> None:
+                     completion_tokens: int, requests: int = 1) -> None:
+        """`requests=0` adds the cost of a helper call (topic check, repair) without counting it
+        as one more request."""
         key = self._key(team_id, current_period())
         try:
             pipe = self.redis.pipeline()
             pipe.hincrby(key, "micro_inr", round(inr * MICRO))
             pipe.hincrby(key, "prompt_tokens", prompt_tokens)
             pipe.hincrby(key, "completion_tokens", completion_tokens)
-            pipe.hincrby(key, "requests", 1)
+            pipe.hincrby(key, "requests", requests)
             pipe.expire(key, 60 * 60 * 24 * 62)   # keep about two months, then clean up
             await pipe.execute()
         except Exception as e:  # noqa: BLE001
