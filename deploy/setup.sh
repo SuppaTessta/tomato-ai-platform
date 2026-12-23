@@ -5,7 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/SuppaTessta/tomato-ai-platform/main/deploy/setup.sh -o setup.sh && bash setup.sh
 #
 # It asks for the keys of the AI companies. What you paste is not shown, and it is stored in one
-# file on this server (.env) that only you can read. Never put keys into the chat or on GitHub.
+# file on this server (.env) that only you can read. Never put keys into a chat or on GitHub.
+# Pasted a wrong key, or have a new one?   bash setup.sh keys   asks again and keeps the rest.
 
 set -euo pipefail                # stop at the first problem instead of stumbling on
 REPO=https://github.com/SuppaTessta/tomato-ai-platform
@@ -46,9 +47,20 @@ fetch_code() {
 ask_key() {                      # ask_key NAME "Question"   -> writes NAME=... into .env
   local value
   read -rsp "$2 (or just press Enter): " value </dev/tty
-  echo
   value=$(printf '%s' "$value" | tr -d '[:space:]')
-  set_value "$1" "$value"
+  if [ -n "$value" ]; then
+    set_value "$1" "$value"
+    echo "got it, ${#value} characters"
+  else
+    echo "left as it was"
+  fi
+}
+
+ask_keys() {
+  say "The keys of the AI companies. What you paste stays invisible."
+  ask_key ANTHROPIC_API_KEY "Anthropic key"
+  ask_key GEMINI_API_KEY "Gemini key"
+  ask_key OPENROUTER_API_KEY "OpenRouter key"
 }
 
 set_value() {                    # replaces the line NAME=... in .env, or adds it
@@ -74,10 +86,7 @@ make_settings() {
   # many certificates per week are given out for each service, and now and then one is used up.
   name=${ip//./-}
   set_value SITE_ADDRESS "${SITE_ADDRESS:-$name.sslip.io, $name.nip.io}"
-  echo "Now the keys of the AI companies. What you paste stays invisible."
-  ask_key ANTHROPIC_API_KEY "Anthropic key"
-  ask_key GEMINI_API_KEY "Gemini key"
-  ask_key OPENROUTER_API_KEY "OpenRouter key"
+  ask_keys
 }
 
 start() {
@@ -99,7 +108,8 @@ wait_until_ready() {
     done
     sleep 5
   done
-  say "The site does not answer yet. These lines may say why:"
+  say "The site does not answer. Are ports 80 and 443 open in the server's firewall (on AWS: the security group)?"
+  echo "If they are, these lines may say more:"
   sudo docker compose ps
   sudo docker compose logs --tail 15 caddy control
   exit 1
@@ -110,7 +120,7 @@ main() {
   install_docker
   fetch_code
   cd "$FOLDER"
-  make_settings
+  if [ -f .env ] && [ "${1:-}" = keys ]; then ask_keys; else make_settings; fi
   start
   wait_until_ready
   say "Asking every model one small question"

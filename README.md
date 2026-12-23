@@ -168,7 +168,7 @@ curl -fsSL https://raw.githubusercontent.com/SuppaTessta/tomato-ai-platform/main
 
 The script installs Docker, asks for the keys of the AI companies, makes all other secrets itself,
 starts everything with https, asks every model one small question, and finally takes the tour below.
-Run it again to install a newer version.
+Run it again to install a newer version, or `bash setup.sh keys` to enter other keys.
 
 ## Does everything work? Take the tour
 
