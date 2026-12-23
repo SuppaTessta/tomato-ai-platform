@@ -29,6 +29,14 @@ def _same(given: str, expected: str) -> bool:
 def check_access(request: Request) -> Role:
     """Used in front of the whole admin API. Changing something needs the admin key, and that
     is decided here, once, by the kind of request. A new endpoint can't forget to check."""
+    role = role_of(request)
+    if role != "admin" and request.method not in ("GET", "HEAD"):
+        raise HTTPException(403, "This login may look, but not change anything.")
+    return role
+
+
+def role_of(request: Request) -> Role:
+    """Whose key is this? 401 if we don't know it."""
     settings = request.app.state.settings
     keys: dict[Role, str] = {}
     if settings.admin_token and settings.admin_token != "change-me":
@@ -41,6 +49,4 @@ def check_access(request: Request) -> Role:
     role = next((r for r, key in keys.items() if _same(given, key)), None)
     if role is None:
         raise HTTPException(401, "Invalid admin token.")
-    if role != "admin" and request.method not in ("GET", "HEAD"):
-        raise HTTPException(403, "This login may look, but not change anything.")
     return role

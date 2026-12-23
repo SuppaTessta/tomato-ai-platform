@@ -11,7 +11,8 @@ import pytest
 from tomato.control.app import app as control_app
 from tomato.evals import grade, problems_in
 from tomato.gateway.app import app as gateway_app
-from tomato.workers.evals import Runner, own_key
+from tomato.teams import service_key
+from tomato.workers.evals import Runner
 
 ADMIN = {"Authorization": "Bearer test-admin-token"}
 A, B = "mock-a/mock-a-model", "mock-b/mock-b-model"
@@ -105,7 +106,7 @@ class Lab:
 async def lab(control, gateway):
     pool = control_app.state.pool
     await pool.execute("DELETE FROM eval_runs")
-    key = await own_key(pool, 100)
+    key = await service_key(pool, "Evals", budget_inr=100)
     transport = httpx.ASGITransport(app=gateway_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://gateway", headers={"Authorization": f"Bearer {key}"}) as client:
         yield Lab(control, Runner(pool, client, pauses_s=(0, 0)))
@@ -214,7 +215,7 @@ async def test_test_runs_have_their_own_team_a_fresh_key_and_no_cache(lab):
     gateway_app.state.settings = dataclasses.replace(gateway_app.state.settings, cache_enabled=True)
     pool = control_app.state.pool
     rows = await pool.fetch("SELECT k.name FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE t.name = 'Evals'")
-    assert [r["name"] for r in rows] == ["eval-runner"]      # the keys of earlier starts are gone
+    assert [r["name"] for r in rows] == ["service"]      # the keys of earlier starts are gone
     await lab.setup([f"[mock-a:reply]{GOOD}[/reply]"], [{"input": "x", "expected": "sorry"}])
     for _ in range(2):
         run = await lab.finish(await lab.order())

@@ -1,4 +1,5 @@
 // The frame around the pages: signing in, the menu, and which page to show.
+import { agent } from "./agent.js";
 import { hideTip } from "./charts.js";
 import { h, session } from "./dom.js";
 import { evals } from "./evals.js";
@@ -15,6 +16,7 @@ const PAGES = {
   requests: ["Requests", requests],
   prompts: ["Prompts", prompts],
   teams: ["Teams", teams],
+  agent: ["Refund agent", agent],
   evals: [null, evals], // no title: reached from a prompt, not from the menu
 };
 const app = document.getElementById("app");

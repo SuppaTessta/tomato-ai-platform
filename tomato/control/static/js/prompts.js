@@ -151,11 +151,14 @@ function realUsers(p, rows) {
 }
 
 function compare(p, sets, models, runs) {
+  // Ticked at first: the newest two versions, and the first model of two different companies.
+  const company = m => m.split("/")[0];
+  const twoCompanies = models.filter((m, i) => models.findIndex(x => company(x) === company(m)) === i).slice(0, 2);
   const numbers = p.versions.map(v => [String(v.version), `Version ${v.version}`]);
   const start = admin() && sets.length > 0 && form("Start the comparison", {
     dataset: ["Examples", menu("", sets.map(d => [d.name, `${d.name} (${d.size})`]))],
     versions: ["Versions", ticks(numbers, numbers.slice(0, 2).map(([n]) => n))],
-    models: ["Models", ticks(models.map(m => [m, m]), models.slice(0, 2))],
+    models: ["Models", ticks(models.map(m => [m, m]), twoCompanies)],
   }, async f => {
     const run = await api("/evals", "POST", { prompt: p.name, dataset: f.dataset, versions: list(f.versions).map(Number), models: list(f.models) });
     go(`evals/${run.id}`);

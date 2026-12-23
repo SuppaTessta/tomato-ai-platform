@@ -31,7 +31,7 @@ from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.evals import grade, in_words, judge_request, request_for
 from tomato.logs import hide_personal_details_in_logs
-from tomato.security import hash_key, key_prefix, new_api_key
+from tomato.teams import service_key
 
 log = logging.getLogger("tomato.workers.evals")
 
@@ -45,19 +45,6 @@ _CLAIM = f"""UPDATE eval_runs SET status = 'running', alive_at = now() WHERE id 
                  SELECT id FROM eval_runs
                  WHERE status = 'waiting' OR (status = 'running' AND alive_at < now() - interval '{DEAD_AFTER_S} seconds')
                  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *"""
-
-
-async def own_key(pool: asyncpg.Pool, budget_inr: float) -> str:
-    """A fresh API key for the team "Evals" at every start. Only its fingerprint is stored, so
-    nobody has to keep it in a file, and the one from last time stops working."""
-    key = new_api_key()
-    async with pool.acquire() as conn, conn.transaction():
-        await conn.execute("INSERT INTO teams (name, budget_inr) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", TEAM, budget_inr)
-        team_id = await conn.fetchval("SELECT id FROM teams WHERE name = $1", TEAM)
-        await conn.execute("DELETE FROM api_keys WHERE team_id = $1 AND name = 'eval-runner'", team_id)
-        await conn.execute("INSERT INTO api_keys (team_id, key_hash, key_prefix, name) VALUES ($1, $2, $3, 'eval-runner')",
-                           team_id, hash_key(key), key_prefix(key))
-    return key
 
 
 class Runner:
@@ -145,7 +132,7 @@ async def main() -> None:
     settings = get_settings()
     pool = await create_pool(settings.database_url)
     await apply_schema(pool)
-    key = await own_key(pool, settings.evals_budget_inr)
+    key = await service_key(pool, TEAM, budget_inr=settings.evals_budget_inr)
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)

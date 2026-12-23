@@ -125,6 +125,18 @@ textarea.field { width: 100%; padding: 10px 12px; resize: vertical; }
 .wide { width: 170px; }
 a.link { text-decoration: underline; }
 
+/* refund agent */
+.chat { display: grid; gap: 10px; align-content: start; min-height: 300px; }
+.bubble { width: fit-content; max-width: 88%; padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: var(--page); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble.me { justify-self: end; border-radius: 14px 14px 4px 14px; background: var(--ink); color: var(--page); }
+.did { display: grid; gap: 4px; font-size: 14px; }
+.did summary { cursor: pointer; color: var(--soft); } .did .no summary { color: var(--bad); }
+.did pre { margin: 6px 0; max-height: 220px; }
+.under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; margin-top: 6px; }
+.thumbs button { min-height: 28px; padding: 0 8px; } .group.thumbs { margin-left: 8px; }
+.say { grid-template-columns: 1fr auto; }
+.line { display: flex; justify-content: space-between; gap: 12px; } .line.total { font-weight: 700; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+
 /* teams */
 .budget { min-width: 170px; }
 .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 4px; }

@@ -68,6 +68,8 @@ class Settings:
     gateway_url: str = _setting("GATEWAY_URL", "http://localhost:8000")
     # Monthly budget of the team "Evals", so that a test run can't eat the whole bill.
     evals_budget_inr: float = _setting("EVALS_BUDGET_INR", "100", float)
+    # The same for the refund agent, which strangers may try on the live page.
+    agent_budget_inr: float = _setting("AGENT_BUDGET_INR", "200", float)
 
     # --- Semantic cache (M4) ---
     # The big switch for all teams. Each team has its own switch, threshold and time limit, too.

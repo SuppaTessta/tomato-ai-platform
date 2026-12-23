@@ -6,15 +6,16 @@ const PAGE = 50;
 const OUTCOMES = [["", "All outcomes"], ["ok", "Answered"], ["refused", "Refused"], ["failed", "Failed"]];
 const COLUMNS = { words: ["Time", "Team", "Outcome", "Model", ""], numbers: ["Took", "Tokens", "Cost"] };
 
-export function requests(page, [wanted]) {
-  const filter = { team: "", outcome: "", session: "" };
+// #requests/<trace id> opens one request, #requests/session/<id> shows all requests of a session.
+export function requests(page, [wanted, sessionId = ""]) {
+  const filter = { team: "", outcome: "", session: wanted === "session" ? sessionId : "" };
   let rows = [], reading = false; // reading: somebody opened older pages, so the list must stand still
   const list = h("div", {}, h("p", { class: "loading" }, "Loading…"));
   const older = h("button", { type: "button", hidden: true, onclick: showOlder }, "Show older ones");
 
   const change = name => value => { filter[name] = value; reading = false; data.now(); };
   const teams = menu("Team", [["", "All teams"]], change("team"));
-  const sessionField = input("session", "", { placeholder: "Session id", "aria-label": "Session id",
+  const sessionField = input("session", filter.session, { placeholder: "Session id", "aria-label": "Session id",
     onchange: e => change("session")(e.target.value.trim()) });
   page.replaceChildren(topBar("Requests", teams, menu("Outcome", OUTCOMES, change("outcome")), sessionField), list, h("div", {}, older));
   api("/teams").then(d => teams.append(...options(d.teams.map(t => [t.id, t.name]))), () => {});
@@ -66,7 +67,7 @@ export function requests(page, [wanted]) {
       if (location.hash === `#requests/${id}`) history.replaceState(null, "", "#requests");
     });
   }
-  if (wanted) open(wanted);
+  if (wanted && wanted !== "session") open(wanted);
   return data.stop;
 }
 

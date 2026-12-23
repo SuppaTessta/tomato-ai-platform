@@ -22,7 +22,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ✅ Done (phone, email, Aadhaar, PAN, cards; also Hindi and Bengali digits; logs cleaned too) |
 | M6 | Prompt registry and evals | ✅ Done (versions with variables, promote and go back with one click, datasets, comparison of versions × models in the background, A/B test) |
 | M7 | Async traces and dashboard | ✅ Done (one trace per request through a queue; p50/p95, error rate, spend by team; every request in full) |
-| M8 | Refund agent through the gateway | ⬜ Planned |
+| M8 | Refund agent through the gateway | ✅ Done (4 tools on a pretend shop, money rules in code, prompt from the registry, every step visible) |
 | G1 | Admin UI | ✅ Done (teams, keys, budgets, policies, named routes) |
 | G2 | Load test (50 streams, p95 overhead < 50 ms) | ⬜ Planned |
 | G3 | Shadow traffic | ⬜ Planned |
@@ -99,6 +99,7 @@ uvicorn tomato.gateway.app:app --port 8000
 uvicorn tomato.control.app:app --port 8001      # the control room: http://localhost:8001
 python -m tomato.workers.traces                 # files the traces
 python -m tomato.workers.evals                  # compares prompt versions
+uvicorn tomato.agent.app:app --port 8002        # the refund agent (its page needs the front door, see deploy/Caddyfile)
 ```
 
 **Try it with the OpenAI SDK:**
@@ -145,10 +146,15 @@ tomato/
     observability.py     the dashboard's numbers, read from the traces
     registry.py          prompts, datasets, comparisons
     static/              the control room (web page): plain JavaScript, no build step
+  agent/                 the refund agent, our reference app
+    loop.py              ask, use a tool, show the result, ask again
+    shop.py              pretend orders, and the rules for money
+    tools.py, seed.py    what it can do; its first prompts and test cases
+    app.py               its web service: /agent/*
   workers/traces.py      files the traces: queue -> Postgres
   workers/evals.py       compares prompt versions in the background
   tools/check.py         self-check with the real keys
-db/schema.sql            database tables
+db/schema.sql            database tables (db/agent.sql: those of the agent)
 deploy/Caddyfile         HTTPS front door and path routing
 tests/                   pytest suite
 ```

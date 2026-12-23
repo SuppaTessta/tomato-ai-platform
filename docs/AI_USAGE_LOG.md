@@ -83,3 +83,14 @@ server, where the keys are.
 | Bug in AI's own grading | `true` was accepted as the number 1 (a trap in Python) | Found by a test case, fixed |
 | Pages for prompts and comparisons | Wrote them | Clicked through by a script in a real browser, also with broken JSON and a refused promotion |
 | Are the tests any good? | Broke a copy of the code in twelve ways | Ten were caught at once, two gaps in the tests were closed |
+
+## M8: refund agent (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Loop, tools, pretend shop, money rules | Wrote them, with alternatives in DECISIONS.md (D72–D77) | 39 tests in which a script plays the model, also a tricked, a stupid and an endless one |
+| Page to talk to the agent | Wrote it | Used in a real browser, with a pretend AI company that speaks the real formats |
+| Are the tests any good? | Broke a copy of the code in twelve ways | Ten were caught at once. One gap was closed (five refunds at the same moment), one line turned out to be useless and was removed |
+
+**Not yet checked:** how well the real models follow the refund rules. The comparison of both
+prompt versions runs on the server, where the keys are.

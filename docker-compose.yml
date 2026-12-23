@@ -1,7 +1,8 @@
 # The whole platform on one machine:  docker compose up -d --build
 #
-#  internet -> caddy (HTTPS) --/v1/*--> gateway  (data plane, hot path)
-#                            \--else--> control  (control room, admin API, test hooks)
+#  internet -> caddy (HTTPS) --/v1/*----> gateway  (data plane, hot path)
+#                            |--/agent/*-> agent    (the refund agent, our reference app) -> gateway
+#                            \--else-----> control  (control room, admin API, test hooks)
 #  gateway -> redis queue -> trace-worker -> postgres
 #
 #  eval-runner -> gateway   (compares prompt versions in the background)
@@ -58,6 +59,11 @@ services:
     <<: *app
     command: ["python", "-m", "tomato.workers.evals"]
 
+  agent:
+    <<: *app
+    command: ["uvicorn", "tomato.agent.app:app", "--host", "0.0.0.0", "--port", "8002",
+              "--proxy-headers"]
+
   caddy:
     image: caddy:2
     ports: ["80:80", "443:443"]
@@ -66,7 +72,7 @@ services:
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
-    depends_on: [gateway, control]
+    depends_on: [gateway, control, agent]
     restart: unless-stopped
 
 volumes:

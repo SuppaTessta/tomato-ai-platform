@@ -7,7 +7,8 @@
 
 ```mermaid
 flowchart LR
-    client["Team apps / refund agent<br/>(OpenAI SDK)"] -->|HTTPS| caddy[Caddy]
+    client["Team apps<br/>(OpenAI SDK)"] -->|HTTPS| caddy[Caddy]
+    people["Admins, visitors"] -->|HTTPS| caddy
     caddy -->|/v1/*| gw["Gateway<br/>(data plane, hot path)"]
     caddy -->|everything else| cp["Control plane<br/>(control room, teams, keys,<br/>budgets, policies, reports)"]
     gw -->|translate + route| prov[("LLM providers<br/>Gemini · Anthropic · OpenRouter")]
@@ -16,7 +17,8 @@ flowchart LR
     gw --> redis[(Redis<br/>limits, budgets, breaker)]
     gw -. "trace, after the answer" .-> q[[Redis Stream]]
     q -.-> tw[Trace worker] -.-> pg
-    er[Eval runner] -->|asks like any other app| gw
+    caddy -->|/agent/*| ag["Refund agent<br/>(reference app)"] -->|like any other app| gw
+    er[Eval runner] -->|like any other app| gw
     er --> pg
 ```
 
@@ -43,7 +45,7 @@ break a team's LLM call.
 | Control plane | Teams, keys, budgets, policies, reports, test hooks, prompt registry, the control room (web page) | Running |
 | Trace worker | Takes traces out of the queue, files them in Postgres | Running |
 | Eval runner | Background jobs comparing prompt versions and models | Running |
-| Refund agent | Reference app; talks to LLMs only through the gateway | Planned |
+| Refund agent | Reference app; talks to LLMs only through the gateway | Running |
 
 ## Data model (so far)
 
@@ -136,6 +138,36 @@ an admin's change applies to the very next call.
 Redis: topic:<fingerprint of list + message>    verdict, 10 min
 ```
 Known gaps: names, street addresses, and text inside pictures are not recognised.
+
+## Refund agent (M8)
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant A as Agent
+    participant G as Gateway
+    participant S as Shop (code + rules)
+    C->>A: My biryani arrived cold
+    A->>G: prompt "refund-agent", message, 4 tools
+    G->>A: use get_order(TMT-1042)
+    A->>S: get_order, as this customer
+    S->>A: items, prices, 45 minutes late
+    A->>G: ... and here is the result
+    G->>A: use issue_refund(TMT-1042, 350)
+    A->>S: issue_refund
+    Note over S: own order? delivered? under 48 h?<br/>enough left? under ₹500? Only then: pay.
+    S->>A: ok
+    A->>G: ... and here is the result
+    G->>A: "Sorry! ₹350 are on their way."
+    A->>C: answer
+```
+
+```
+agent_chats (id, customer, messages JSON, created_at)
+agent_orders (chat_id → agent_chats, id, customer, restaurant, items JSON, delivery_inr, status, promised_at, delivered_at)
+agent_refunds (chat_id, call_id, order_id, amount_inr, reason)      PRIMARY KEY (chat_id, call_id)
+agent_tickets (id, chat_id, summary)
+```
 
 ## Prompt registry and evals (M6)
 
