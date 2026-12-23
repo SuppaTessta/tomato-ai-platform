@@ -22,11 +22,20 @@ make_room() {                    # 2 GB of memory are just enough; swap is a saf
   fi
 }
 
+apt_get() {                      # a new server is often busy with its own updates, so wait for our turn
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=600 "$@" >/dev/null
+}
+
 install_docker() {
-  if ! command -v docker >/dev/null; then
-    say "Installing Docker (about two minutes)"
-    curl -fsSL https://get.docker.com | sudo sh >/dev/null
-  fi
+  if docker compose version >/dev/null 2>&1; then return; fi
+  say "Installing Docker (about a minute)"
+  local try
+  for try in $(seq 30); do
+    if apt_get update; then break; fi
+    echo "The server is still busy with its own updates. Attempt $try of 30, please wait."
+    sleep 10
+  done
+  apt_get install -y docker.io docker-compose-v2 docker-buildx git curl openssl
 }
 
 fetch_code() {
