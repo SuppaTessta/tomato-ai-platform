@@ -83,7 +83,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - Caddy flushes `text/event-stream` responses immediately, so streaming works
   through it unchanged.
 
-### D13. Hosting: one AWS VM with Docker Compose (details on deploy day)
+### D13. Hosting: one AWS VM with Docker Compose (the provider changed later, see D86)
 - **Rejected:** Render free tier (sleeps after 15 min idle, free Postgres
   expires after 30 days); Oracle Always Free (capacity errors, idle reclaim);
   splitting across several free services (more to break, and Upstash's
@@ -660,3 +660,14 @@ all" adapters would have failed on real traffic. These decisions fix that.
   restarted, and after a restart of the whole machine. Found on the way: the load test started before
   its gateway was ready.
 
+### D86. Google Cloud instead of AWS (changes D13)
+- The AWS account could no longer be used. Nothing in the project depends on AWS: any Ubuntu server
+  will do. So only the provider changes, not the code. That was the point of D84.
+- **Google Cloud's free trial** covers a server with 4 GB of memory in Mumbai until well after
+  31 January, and it doesn't charge the card when it ends.
+- **Rejected: Render's free plan** (sleeps after 15 minutes, its free database ends after 30 days),
+  **Vercel** (made for short functions; we need programs that keep running), **our own laptop** (must
+  stay on for five weeks), **DigitalOcean's trial** (fine as plan B, but charges the card afterwards).
+- Two things that Google does differently, found in its documentation before the first try:
+  smaller network packets than Docker expects (`fit_packets` in `deploy/setup.sh`), and no promise
+  that a server can call its own public address (the script now asks from the inside).

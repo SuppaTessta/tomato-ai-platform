@@ -1,7 +1,7 @@
 """All settings come from environment variables.
 
 Why environment variables? The same code runs on a laptop, in tests and on the
-AWS server. Only the settings change (database address, API keys, flags), so we
+live server. Only the settings change (database address, API keys, flags), so we
 keep them outside the code. Secrets never get committed to Git this way.
 
 (Models and prices are NOT secrets and should be reviewed like code, so they

@@ -159,8 +159,8 @@ room, or with `POST /api/eval/team`.
 
 ## Deploy on one server
 
-A small Ubuntu server is enough (2 GB of memory; on AWS a t3.small with 20 GB of disk, ports 80
-and 443 open):
+A small Ubuntu 24.04 server is enough (2 GB of memory, better 4; 20 GB of disk; HTTP and HTTPS
+allowed in its firewall):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SuppaTessta/tomato-ai-platform/main/deploy/setup.sh -o setup.sh && bash setup.sh
@@ -173,8 +173,7 @@ Run it again to install a newer version, or `bash setup.sh keys` to enter other 
 ## Does everything work? Take the tour
 
 ```bash
-python -m tomato.tools.tour https://<live link>                       # from anywhere
-docker compose run --rm gateway python -m tomato.tools.tour           # on the server
+python -m tomato.tools.tour https://<live link>
 ```
 
 It behaves like a visitor who knows only the public address: gets a key from the test hook, uses

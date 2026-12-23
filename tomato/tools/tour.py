@@ -1,7 +1,6 @@
 """The judges' tour: does everything that the task asks for work on the live site, seen from outside?
 
-    docker compose run --rm gateway python -m tomato.tools.tour              (on the server)
-    python -m tomato.tools.tour https://<live link>                          (from anywhere)
+    python -m tomato.tools.tour https://<live link>
 
 It knows nothing but the public address. It gets its keys like any visitor, uses every feature
 once, and prints what it saw. With real models it takes about a minute and costs about a rupee.
@@ -12,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sys
 import time
 from typing import Any, Awaitable, Callable
@@ -277,19 +275,7 @@ class Tour:
         return self.failed
 
 
-def address() -> str:
-    """The address given on the command line, or the first of this server's names that answers."""
-    if len(sys.argv) > 1:
-        return sys.argv[1].rstrip("/")
-    names = [name.strip() for name in os.getenv("SITE_ADDRESS", "localhost").split(",")]
-    for name in names:
-        try:
-            httpx.get(f"https://{name}/healthz", timeout=10).raise_for_status()
-            return f"https://{name}"
-        except httpx.HTTPError:
-            continue
-    return f"https://{names[0]}"
-
-
 if __name__ == "__main__":
-    sys.exit(1 if asyncio.run(Tour(address()).run()) else 0)
+    if len(sys.argv) != 2:
+        sys.exit("Which site? For example: python -m tomato.tools.tour https://<live link>")
+    sys.exit(1 if asyncio.run(Tour(sys.argv[1].rstrip("/")).run()) else 0)

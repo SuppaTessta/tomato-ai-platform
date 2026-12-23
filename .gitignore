@@ -21,3 +21,6 @@ appendonlydir/
 .vscode/
 .idea/
 .DS_Store
+
+# Update files for uploading (git bundle)
+*.bundle

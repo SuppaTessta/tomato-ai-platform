@@ -39,6 +39,19 @@ install_docker() {
   apt_get install -y docker.io docker-compose-v2 docker-buildx git curl openssl
 }
 
+fit_packets() {
+  # Google's network carries slightly smaller packets (1460 bytes) than Docker expects (1500). Then
+  # calls from inside the containers can hang. So Docker gets the size that this server really uses.
+  local card size
+  card=$(ip route show default | awk '{print $5; exit}')
+  size=$(cat "/sys/class/net/$card/mtu")
+  if [ "$size" -ge 1500 ] || [ -e /etc/docker/daemon.json ]; then return; fi
+  sudo mkdir -p /etc/docker
+  printf '{"mtu": %s, "default-network-opts": {"bridge": {"com.docker.network.driver.mtu": "%s"}}}\n' "$size" "$size" |
+    sudo tee /etc/docker/daemon.json >/dev/null
+  sudo systemctl restart docker
+}
+
 fetch_code() {
   say "Fetching the newest code"
   if [ -d "$FOLDER/.git" ]; then git -C "$FOLDER" pull --ff-only; else git clone --quiet "$REPO" "$FOLDER"; fi
@@ -95,12 +108,15 @@ start() {
   sudo docker image prune -f >/dev/null
 }
 
+# We ask on the server itself, because not every cloud lets a server call its own public address.
+# That is enough: the certificate is only given out after somebody has reached us from outside.
 wait_until_ready() {
   local site
   say "Waiting for the site (it has to fetch its https certificate first)"
   for _ in $(seq 60); do
     for site in $(grep '^SITE_ADDRESS=' .env | cut -d= -f2 | tr ',' ' '); do
-      if curl -fsS -m 10 -o /dev/null "https://$site/healthz" 2>/dev/null; then
+      if curl -fsS -m 10 --resolve "$site:443:127.0.0.1" -o /dev/null "https://$site/healthz" 2>/dev/null; then
+        SITE=$site
         say "It is online: https://$site"
         echo "Your admin key (keep it private) is shown by:  grep ADMIN_TOKEN $FOLDER/.env"
         return
@@ -108,7 +124,7 @@ wait_until_ready() {
     done
     sleep 5
   done
-  say "The site does not answer. Are ports 80 and 443 open in the server's firewall (on AWS: the security group)?"
+  say "The site does not answer. Does the server's firewall allow HTTP and HTTPS (ports 80 and 443)?"
   echo "If they are, these lines may say more:"
   sudo docker compose ps
   sudo docker compose logs --tail 15 caddy control
@@ -118,6 +134,7 @@ wait_until_ready() {
 main() {
   make_room
   install_docker
+  fit_packets
   fetch_code
   cd "$FOLDER"
   if [ -f .env ] && [ "${1:-}" = keys ]; then ask_keys; else make_settings; fi
@@ -125,8 +142,9 @@ main() {
   wait_until_ready
   say "Asking every model one small question"
   sudo docker compose run --rm -T gateway python -m tomato.tools.check
-  say "A tour through everything, seen from outside"
-  sudo docker compose run --rm -T gateway python -m tomato.tools.tour || true
+  say "A tour through everything, through the front door"
+  sudo docker run --rm --network host --add-host "$SITE:127.0.0.1" tomato-ai-platform \
+    python -m tomato.tools.tour "https://$SITE" || true
 }
 
 # Everything is inside functions, so a half-downloaded file does nothing at all.
