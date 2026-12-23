@@ -102,6 +102,15 @@ make_settings() {
   ask_keys
 }
 
+# Somebody deleted our folder, and with it the settings, but the database is still there? Then it
+# only knows the old password. We tell it the new one, and all data stays.
+adopt_old_database() {
+  say "There is a database from an earlier installation. Keeping it."
+  sudo docker compose up -d --wait postgres
+  printf "ALTER USER tomato PASSWORD '%s';" "$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2)" |
+    sudo docker compose exec -T postgres psql -q -U tomato
+}
+
 start() {
   say "Building and starting everything (three to five minutes the first time)"
   sudo docker compose up -d --build --remove-orphans
@@ -137,7 +146,12 @@ main() {
   fit_packets
   fetch_code
   cd "$FOLDER"
-  if [ -f .env ] && [ "${1:-}" = keys ]; then ask_keys; else make_settings; fi
+  if [ ! -f .env ]; then
+    make_settings
+    if sudo docker volume inspect tomato-ai-platform_pgdata >/dev/null 2>&1; then adopt_old_database; fi
+  elif [ "${1:-}" = keys ]; then
+    ask_keys
+  fi
   start
   wait_until_ready
   say "Asking every model one small question"
