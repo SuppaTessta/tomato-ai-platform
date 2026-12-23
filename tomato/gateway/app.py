@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
     hide_personal_details_in_logs()
     settings = get_settings()
     app.state.settings = settings
-    app.state.pool = await create_pool(settings.database_url)
+    app.state.pool = await create_pool(settings.database_url, ready=5)
     await apply_schema(app.state.pool)
     # Redis normally answers in under a millisecond. If it takes longer than
     # half a second something is wrong, so give up and "fail open" (see
@@ -68,7 +68,7 @@ async def lifespan(app: FastAPI):
                                        settings.cb_window_s, settings.cb_cooldown_ms)
     app.state.latency = LatencyTracker(app.state.redis)
     app.state.limiter = RateLimiter(app.state.redis)
-    app.state.budgets = BudgetTracker(app.state.redis)
+    app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
     app.state.topics = TopicGuard(app.state.redis)
     app.state.traces = TraceSink(app.state.redis)
     app.state.embedder = build_embedder(settings)

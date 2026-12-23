@@ -94,3 +94,10 @@ server, where the keys are.
 
 **Not yet checked:** how well the real models follow the refund rules. The comparison of both
 prompt versions runs on the server, where the keys are.
+
+## Protecting the bill, load test (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Looking for ways to waste our money | Found that a public test key could order any model by name and answers of any length | Four fences (D78), 13 tests |
+| Load test | Wrote a pretend provider and a test client | The first numbers looked bad because the client itself was slow. Rewritten, measured again, and three real improvements in the gateway |

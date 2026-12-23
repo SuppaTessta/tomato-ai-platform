@@ -13,6 +13,16 @@ def _prompt_length(messages: list[Any]) -> int:
                for m in messages if isinstance(m, dict))
 
 
+def text_length(messages: list[Any]) -> int:
+    """Characters of plain text, without pictures (those are counted differently)."""
+    total = 0
+    for m in messages:
+        content = m.get("content") if isinstance(m, dict) else None
+        parts = content if isinstance(content, list) else [{"text": content}]
+        total += sum(len(p["text"]) for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return total
+
+
 def _message_length(message: dict[str, Any]) -> int:
     """Characters the model wrote: text plus tool-call arguments."""
     return len(message.get("content") or "") + sum(

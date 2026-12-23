@@ -1,0 +1,28 @@
+# The load test on the server:
+#   docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
+#
+# It gets its own gateway, set up like the live one but with a pretend AI company behind it and
+# its own Redis area. So it costs nothing and doesn't mix with real numbers.
+
+services:
+  pretend-provider:
+    image: tomato-ai-platform
+    command: ["python", "-m", "tomato.tools.loadtest", "provider"]
+
+  gateway-under-test:
+    extends: {file: docker-compose.yml, service: gateway}
+    environment:
+      REDIS_URL: redis://redis:6379/9
+      ANTHROPIC_API_KEY: ""
+      GEMINI_API_KEY: ""
+      OPENROUTER_API_KEY: pretend
+      OPENROUTER_BASE_URL: http://pretend-provider:9000
+    depends_on: [pretend-provider]
+
+  loadtest:
+    extends: {file: docker-compose.yml, service: gateway}
+    command: ["python", "-m", "tomato.tools.loadtest", "run"]
+    environment:
+      GATEWAY_URL: http://gateway-under-test:8000
+    restart: "no"
+    depends_on: [gateway-under-test]

@@ -41,25 +41,28 @@ export function overview(page) {
     }
     const waiting = m.traces_waiting > 500 && problem(new Error(
       `${count(m.traces_waiting)} records are waiting to be filed. Is the trace worker running?`));
-    return [waiting, tiles(m.totals), h("div", { class: "two" },
+    return [waiting, tiles(m.totals, m.platform), h("div", { class: "two" },
       h("div", { class: "stack" }, requestsChart(m, hours), spendByTeam(m), failedCalls(m)),
       h("div", { class: "stack" }, speedChart(m, hours), models(m)))].filter(Boolean);
   }
   return data.stop;
 }
 
-function tiles(t) {
+function tiles(t, platform) {
   const tile = (name, value, more) => h("div", { class: "card tile" },
     h("div", { class: "name" }, name), h("div", { class: "value" }, value), h("div", { class: "more" }, more));
   const lookups = t.cache_lookups
     ? `${count(t.cache_hits)} of ${count(t.cache_lookups)} lookups, saved ${rupees(t.cache_saved_inr)}`
     : "no lookups yet";
+  const month = platform.budget_inr && platform.spent_inr !== null
+    ? `this month, all teams: ${rupees(platform.spent_inr)} of ${rupees(platform.budget_inr)}`
+    : `${compact(t.tokens)} tokens`;
   return h("div", { class: "tiles" },
     tile("Requests", count(t.requests), `${count(t.refused)} refused by a rule`),
     tile("Error rate", percent(t.error_rate), `${count(t.errors)} failed`),
     tile("Response time, p50", millis(t.p50_ms), "half were faster than this"),
     tile("Response time, p95", millis(t.p95_ms), "95 of 100 were faster than this"),
-    tile("Spent", rupees(t.cost_inr), `${compact(t.tokens)} tokens`),
+    tile("Spent", rupees(t.cost_inr), month),
     tile("Saved by a fallback", count(t.saved_by_fallback), "another provider took over"),
     tile("Cache hit rate", percent(t.cache_hit_rate), lookups),
     tile("Gateway overhead, p95", millis(t.overhead_p95_ms), "our own share of the time"));

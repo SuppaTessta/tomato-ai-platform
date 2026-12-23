@@ -570,3 +570,28 @@ all" adapters would have failed on real traffic. These decisions fix that.
   refunds. The conversation is kept on the server, so nobody can invent tool results.
 - If a visitor closes the page in the middle, the agent finishes its work. Half a refund would be
   worse than one that nobody watched.
+
+## Before going public (23 Dec 2026)
+
+### D78. Four fences around the bill
+- The site is public, the test hook creates teams for anybody, and real money stands behind it.
+  1. **One request** can't be expensive: answers up to 4,096 tokens, texts up to 200,000
+     characters. Budgets are checked before a call, but its price is only known afterwards.
+  2. **Only models with a known price** can be ordered by name. Before this, a test key could
+     have asked for the most expensive model of a company, and we wouldn't have known the price.
+  3. **A team** from the test hook gets ₹25 a month, unless it asks for another budget. At most 60
+     new test teams per minute.
+  4. **The whole platform** has a monthly budget (₹2,000). The last fence is not in our code at
+     all: prepaid credit without automatic top-up at the AI companies.
+- **Rejected for now: reserving the highest possible price before each call** and giving back the
+  rest. That would make budgets exact, but a crash in between would leave money reserved. With
+  fence 1, a team can overshoot by a few rupees at most.
+
+### D79. The load test uses a pretend provider with a clock
+- A real provider takes a second or two, and never the same. The few milliseconds that we add
+  would drown in that. The pretend one writes into its answer when the question arrived and when
+  each word was sent, so exactly our own share can be measured.
+- **Found by measuring:** the first test client was itself so slow that we measured its queue, not
+  the gateway. It is now a few lines on a bare connection. And the first numbers led to three
+  improvements: a faster Redis reader (hiredis), two budget questions in one trip, and database
+  connections that are open before the first customer comes.

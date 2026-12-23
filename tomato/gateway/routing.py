@@ -57,14 +57,14 @@ def candidates(requested_model: str, policy: str, providers: dict[str, Provider]
     wanted = (requested_model or "auto").strip()
 
     pinned: Target | None = None
+    # Only models from our menu (catalog.py) can be pinned. For any other we don't know the price,
+    # so we couldn't bill it, and a public test key could order the most expensive one there is.
+    # Any unknown name is routed by the policy.
     company, _, name = wanted.partition("/")
-    if name and company in pool:
-        pinned = Target(pool[company], name, pinned=True)
-    else:
-        for p in pool.values():
-            if any(m.name == wanted for m in p.config.models):
-                pinned = Target(p, wanted, pinned=True)
-                break
+    for p in pool.values():
+        for m in p.config.models:
+            if pinned is None and (wanted == m.name or (company, name) == (p.name, m.name)):
+                pinned = Target(p, m.name, pinned=True)
 
     menu = [(p, m) for p in pool.values() for m in p.config.models]
     menu.sort(key=lambda pm: _rank(policy, *pm, latency_ms or {}))

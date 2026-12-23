@@ -122,8 +122,9 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
                     GROUP BY 1, 2 ORDER BY n DESC""", window, team)
     try:
         waiting = await state.redis.xlen(STREAM)
+        month = (await state.budgets.usage("all")).spent_inr
     except Exception:  # noqa: BLE001
-        waiting = None
+        waiting = month = None
     return {
         "hours": hours, "step_seconds": int(step.total_seconds()), "totals": _numbers(totals),
         "teams": [{**_numbers(r), "team_id": str(r["team_id"])} for r in teams],
@@ -131,6 +132,7 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
         "timeline": [{**_numbers(r), "t": r["t"].isoformat()} for r in timeline],
         "provider_troubles": [dict(r) for r in troubles],
         "traces_waiting": waiting,               # notes in the paper tray that nobody has filed yet
+        "platform": {"spent_inr": month, "budget_inr": state.settings.platform_budget_inr or None},    # this month
     }
 
 

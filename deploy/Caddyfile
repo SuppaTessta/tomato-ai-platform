@@ -3,6 +3,10 @@
 # Streaming replies (text/event-stream) are passed through without buffering.
 
 {$SITE_ADDRESS} {
+	# Larger requests are refused at the door, before they fill up our memory.
+	request_body {
+		max_size 11MB
+	}
 	handle /v1/* {
 		reverse_proxy gateway:8000
 	}

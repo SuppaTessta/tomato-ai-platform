@@ -28,6 +28,7 @@ from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
 from tomato.control import admin, observability, registry
 from tomato.db import apply_schema, create_pool
+from tomato.gateway.limits import RateLimiter
 from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import create_team_with_key, eval_team_name
 
@@ -41,7 +42,8 @@ async def lifespan(app: FastAPI):
     await apply_schema(app.state.pool)
     app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
                                         socket_timeout=0.5, socket_connect_timeout=0.5)
-    app.state.budgets = BudgetTracker(app.state.redis)
+    app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
+    app.state.limiter = RateLimiter(app.state.redis)
     app.state.reports = observability.SharedAnswers(settings.report_seconds)
     yield
     await app.state.redis.aclose()
@@ -108,10 +110,13 @@ async def eval_create_team(request: Request, payload: dict | None = Body(default
     if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
         raise HTTPException(400, "blocked_topics must be a list of strings")
 
-    created = await create_team_with_key(
-        request.app.state.pool, eval_team_name(), rpm=rpm,
-        budget_inr=float(budget) if budget is not None else None, blocked_topics=topics,
-    )
+    # Anybody on the internet may call this. So there is a speed limit, and a team that asks for
+    # no budget gets a small one: enough for thousands of test questions, not enough to hurt.
+    if not (await request.app.state.limiter.hit("eval-teams", 60)).allowed:
+        raise HTTPException(429, "Too many new test teams. Try again in a minute.")
+    budget = float(budget) if budget is not None else request.app.state.settings.eval_team_budget_inr
+    created = await create_team_with_key(request.app.state.pool, eval_team_name(), rpm=rpm,
+                                         budget_inr=budget, blocked_topics=topics)
     return {"api_key": created["api_key"]}
 
 

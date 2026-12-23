@@ -39,7 +39,7 @@ from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal
 from tomato.gateway.routing import Target, candidates
 from tomato.gateway.trace import ReplyCollector, Trace
-from tomato.gateway.usage import count_tokens
+from tomato.gateway.usage import count_tokens, text_length
 from tomato.guardrails.pii import Redactor, redact_request
 from tomato.guardrails.structured import BadFormat, OutputFormat
 from tomato.guardrails.topics import latest_user_text
@@ -155,6 +155,13 @@ class ChatCall:
             limit = body.get(name)
             if limit is not None and (type(limit) is not int or limit < 1):
                 raise Refusal(400, f"'{name}' must be a whole number, 1 or more.")
+        # One request must not be able to eat a month's budget: budgets are checked before a call,
+        # but its price is only known afterwards. So both of its ends get a limit.
+        settings = self.state.settings
+        if text_length(body["messages"]) > settings.max_input_chars:
+            raise Refusal(413, f"The messages have more than {settings.max_input_chars} characters.", code="request_too_large")
+        field = "max_completion_tokens" if body.get("max_completion_tokens") else "max_tokens"
+        body[field] = min(body.get(field) or settings.max_output_tokens, settings.max_output_tokens)
         try:
             self.format = OutputFormat.from_request(body)
         except BadFormat as e:

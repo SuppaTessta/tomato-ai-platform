@@ -12,8 +12,9 @@ import asyncpg
 SCHEMA_FILES = Path(__file__).resolve().parent.parent / "db"
 
 
-async def create_pool(database_url: str) -> asyncpg.Pool:
-    return await asyncpg.create_pool(database_url, min_size=1, max_size=10)
+async def create_pool(database_url: str, ready: int = 1) -> asyncpg.Pool:
+    """`ready` connections are opened at once. The rest (up to 10) follow when they are needed."""
+    return await asyncpg.create_pool(database_url, min_size=ready, max_size=10)
 
 
 async def apply_schema(pool: asyncpg.Pool, file: str = "schema.sql") -> None:

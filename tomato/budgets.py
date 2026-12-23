@@ -55,8 +55,9 @@ class BudgetTracker:
     drift.
     """
 
-    def __init__(self, redis: aioredis.Redis):
+    def __init__(self, redis: aioredis.Redis, platform_budget_inr: float = 0):
         self.redis = redis
+        self.platform_budget_inr = platform_budget_inr      # for all teams together, 0 = no limit
 
     @staticmethod
     def _key(team_id: str, period: str) -> str:
@@ -65,19 +66,26 @@ class BudgetTracker:
     async def usage(self, team_id: str, period: str | None = None) -> TeamUsage:
         """Raises if Redis is unreachable: "we don't know" must never be
         reported as "zero spent"."""
-        period = period or current_period()
-        micro, *counts = await self.redis.hmget(
-            self._key(team_id, period), "micro_inr", "prompt_tokens",
-            "completion_tokens", "requests", "cache_lookups", "cache_hits")
-        return TeamUsage(period, int(micro or 0) / MICRO, *(int(n or 0) for n in counts))
+        return (await self._usages(period or current_period(), team_id))[0]
+
+    async def _usages(self, period: str, *team_ids: str) -> list[TeamUsage]:
+        """Several teams in one round trip: on the hot path every trip counts."""
+        pipe = self.redis.pipeline(transaction=False)
+        for team_id in team_ids:
+            pipe.hmget(self._key(team_id, period), "micro_inr", "prompt_tokens",
+                       "completion_tokens", "requests", "cache_lookups", "cache_hits")
+        return [TeamUsage(period, int(micro or 0) / MICRO, *(int(n or 0) for n in counts))
+                for micro, *counts in await pipe.execute()]
 
     async def record(self, team_id: str, inr: float, prompt_tokens: int,
                      completion_tokens: int, requests: int = 1, cache: str | None = None) -> None:
         """`requests=0` adds the cost of a helper call (topic check, repair) without counting it
         as one more request. `cache` says whether the cache was asked: "hit", "miss" or "off"."""
-        key = self._key(team_id, current_period())
+        key, everybody = self._key(team_id, current_period()), self._key("all", current_period())
         try:
             pipe = self.redis.pipeline()
+            pipe.hincrby(everybody, "micro_inr", round(inr * MICRO))
+            pipe.expire(everybody, 60 * 60 * 24 * 62)
             pipe.hincrby(key, "micro_inr", round(inr * MICRO))
             pipe.hincrby(key, "prompt_tokens", prompt_tokens)
             pipe.hincrby(key, "completion_tokens", completion_tokens)
@@ -91,21 +99,24 @@ class BudgetTracker:
             log.error("budget record failed for team %s: %r", team_id, e)
 
     async def over_budget(self, team: dict) -> str | None:
-        """Return a message if the team has used up a budget, else None.
+        """Return a message if the team, or the whole platform, has used up its budget, else None.
 
         This check happens BEFORE the call, but the cost is only known AFTER
         it. So requests already in flight when the limit is reached can push
         the total slightly over. See DECISIONS.md D27 for why we accept that.
         """
-        if team.get("budget_inr") is None and team.get("token_budget") is None:
-            return None
         if team.get("budget_inr") is not None and float(team["budget_inr"]) <= 0:
             return "Team monthly budget is ₹0, so no requests are allowed."
+        has_own_limit = team.get("budget_inr") is not None or team.get("token_budget") is not None
+        if not has_own_limit and not self.platform_budget_inr:
+            return None
         try:
-            used = await self.usage(str(team["team_id"]))
+            everybody, used = await self._usages(current_period(), "all", str(team["team_id"]))
         except Exception as e:  # noqa: BLE001
             log.warning("budget check failed open: %r", e)
             return None
+        if self.platform_budget_inr and everybody.spent_inr >= self.platform_budget_inr:
+            return "The platform's budget for all teams is used up this month. Please contact the platform team."
         if team.get("budget_inr") is not None and used.spent_inr >= float(team["budget_inr"]):
             return (f"Team monthly budget of {rupees(float(team['budget_inr']))} is used up "
                     f"(spent {rupees(used.spent_inr)} in {used.period}).")

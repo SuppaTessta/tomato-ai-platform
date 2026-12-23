@@ -24,7 +24,7 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M7 | Async traces and dashboard | ✅ Done (one trace per request through a queue; p50/p95, error rate, spend by team; every request in full) |
 | M8 | Refund agent through the gateway | ✅ Done (4 tools on a pretend shop, money rules in code, prompt from the registry, every step visible) |
 | G1 | Admin UI | ✅ Done (teams, keys, budgets, policies, named routes) |
-| G2 | Load test (50 streams, p95 overhead < 50 ms) | ⬜ Planned |
+| G2 | Load test (50 streams, p95 overhead < 50 ms) | ✅ Done: p95 is 13 ms, see [Load test](#load-test) |
 | G3 | Shadow traffic | ⬜ Planned |
 | Test hooks | `POST /api/eval/team`, `GET /api/eval/providers` | ✅ Done |
 
@@ -111,6 +111,29 @@ print(client.chat.completions.create(model="auto",
       messages=[{"role": "user", "content": "hi"}]).choices[0].message.content)
 ```
 
+## Load test
+
+How much time does the gateway itself add when 50 answers are streamed at once? The provider's
+time is left out: a pretend provider writes into its answer when the question arrived and when
+each word was sent (details in `tomato/tools/loadtest.py`).
+
+1,000 streams, 50 at the same time, each question different, with login, limits, budget, hidden
+phone number, cache lookup, routing and trace. 0 errors.
+
+| Added by the gateway | p50 | p95 | p99 | worst |
+|---|---|---|---|---|
+| until the first word | 6.5 ms | **12.9 ms** | 17.6 ms | 24.5 ms |
+| to each later word | 0.5 ms | 0.6 ms | 0.7 ms | 0.7 ms |
+
+Worst case, all 50 starting in the very same instant: p50 60 ms, p95 85 ms until the first word.
+
+Measured on 23 Dec 2026 on a 2-core cloud machine on which everything ran at once: two gateway
+processes, Postgres, Redis, the pretend provider and the test itself. Run it yourself:
+
+```bash
+docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
+```
+
 ## Test logins
 
 The control room is the live link itself. "Look around without a key" signs you in with the
@@ -154,6 +177,7 @@ tomato/
   workers/traces.py      files the traces: queue -> Postgres
   workers/evals.py       compares prompt versions in the background
   tools/check.py         self-check with the real keys
+  tools/loadtest.py      load test with a pretend provider
 db/schema.sql            database tables (db/agent.sql: those of the agent)
 deploy/Caddyfile         HTTPS front door and path routing
 tests/                   pytest suite

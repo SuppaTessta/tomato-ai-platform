@@ -63,6 +63,15 @@ class Settings:
     # Providers charge in dollars, Tomato budgets in rupees. Rate of 22 Dec 2026.
     usd_inr: float = _setting("USD_INR", "92.4", float)
 
+    # --- Protecting the bill ---
+    # Rupees per month for everything together. A last safety net above the teams' budgets. 0 = none.
+    platform_budget_inr: float = _setting("PLATFORM_BUDGET_INR", "2000", float)
+    # Monthly budget of a test team that asks for none. Anybody can create test teams.
+    eval_team_budget_inr: float = _setting("EVAL_TEAM_BUDGET_INR", "25", float)
+    # One single request can't become expensive: longest answer, and longest text we accept.
+    max_output_tokens: int = _setting("MAX_OUTPUT_TOKENS", "4096", int)
+    max_input_chars: int = _setting("MAX_INPUT_CHARS", "200000", int)
+
     # --- Evals (M6) ---
     # Where the eval runner and the refund agent find the gateway.
     gateway_url: str = _setting("GATEWAY_URL", "http://localhost:8000")
