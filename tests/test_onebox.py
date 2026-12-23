@@ -12,6 +12,8 @@ import httpx
 import pytest
 
 from tomato import onebox
+from tomato.config import own_address
+from tomato.tools import selftest
 
 VIEWER = {"Authorization": "Bearer test-viewer-token"}
 ADMIN = {"Authorization": "Bearer test-admin-token"}
@@ -120,7 +122,7 @@ def test_it_finds_out_its_own_address(monkeypatch, env, address):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    assert onebox.own_address() == address
+    assert own_address() == address
 
 
 async def test_a_clerk_who_stumbles_gets_up_again():
@@ -138,3 +140,10 @@ async def test_a_clerk_who_stumbles_gets_up_again():
             await asyncio.sleep(0.01)
     stop.set()
     await asyncio.wait_for(task, 1)
+
+
+async def test_the_self_test_waits_for_the_front_door(box):
+    assert await selftest.answers(box, tries=1)
+    started = time.perf_counter()
+    assert not await selftest.answers(f"http://127.0.0.1:{free_port()}", tries=3, pause_s=0.01)
+    assert time.perf_counter() - started < 2

@@ -173,6 +173,9 @@ one Python program ([tomato/onebox.py](tomato/onebox.py)), and beside it a small
 3. Right-click on the canvas, **Volume**, connect it to the service, mount path `/data`.
 4. Service, **Settings**, **Networking**, **Generate Domain** (port 8080). Then **Deploy**.
 
+To test it, add the variable `SELF_TEST=yes` once. After the start, every model gets one small question
+and the tour below runs; the result is in the deploy log. Then remove the variable again.
+
 The same container runs on any host that builds a `Dockerfile`. With `DATABASE_URL` and `REDIS_URL` it
 uses a database and a Redis from elsewhere and needs no disk.
 
@@ -241,6 +244,7 @@ tomato/
   workers/evals.py       compares prompt versions in the background
   tools/check.py         do all keys, models and cache locks work?
   tools/tour.py          the judges' tour: every feature once, from outside
+  tools/selftest.py      check and tour after a start, for hosts without a command line
   tools/loadtest.py      load test with a pretend provider
 db/schema.sql            database tables (db/agent.sql: those of the agent)
 deploy/                  Caddyfile (https front door), setup.sh (one script for a server), loadtest.yml,

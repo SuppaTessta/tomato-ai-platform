@@ -687,6 +687,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
   what we need, and we can explain each of them.
 - **It heals itself.** If a part falls over, everything starts again inside the container. The host would
   do that, too, but free servers on Railway get only 10 restarts.
+- **A self-test in the log.** This host offers no command line. With `SELF_TEST=yes` the container asks
+  every model one question and takes the tour (D85) after the start, and writes the result into its log.
 - **Tried (24 Dec) with one core and 512 MB:** the tour, friendly stop, power cut, killing each part,
   an update on the same disk, 50 streams at once. Also the tour with a tenth of a core. Three mistakes
   of ours were found that way: "please stop" didn't reach the programs, the program without rights

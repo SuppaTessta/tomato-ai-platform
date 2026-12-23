@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 from typing import Awaitable, Callable
 
@@ -26,6 +25,7 @@ import httpx
 from starlette.routing import Router
 
 from tomato.agent.app import app as agent
+from tomato.config import own_address
 from tomato.control.app import app as control
 from tomato.gateway.app import app as gateway
 from tomato.workers import evals, traces
@@ -51,13 +51,6 @@ async def keep_working(name: str, clerk: Callable[[asyncio.Event], Awaitable[Non
         except Exception:
             log.exception("the %s stumbled, starting again", name)
             await asyncio.sleep(pause_s)
-
-
-def own_address() -> str | None:
-    """Our public address. Railway and Render tell it to every program they run."""
-    domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
-    address = os.getenv("PUBLIC_URL") or (f"https://{domain}" if domain else "") or os.getenv("RENDER_EXTERNAL_URL", "")
-    return address.rstrip("/") or None
 
 
 async def stay_awake(address: str, http: httpx.AsyncClient, every_s: float = AWAKE_EVERY_S) -> None:

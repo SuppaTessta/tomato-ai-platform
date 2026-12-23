@@ -6,11 +6,12 @@
 #
 # It needs a disk ("volume"), at /data. Whatever is not on the disk is gone after a restart.
 # If DATABASE_URL or REDIS_URL is set, that one is used, and we don't start our own.
+# With SELF_TEST=yes it checks itself after the start and writes the result into the log.
 set -euo pipefail
 
 DISK=${RAILWAY_VOLUME_MOUNT_PATH:-/data}
 export PORT=${PORT:-8080}
-stores=() app=''                            # the process numbers of Postgres and Redis, and of our program
+stores=() app='' test=''                    # the process numbers of Postgres and Redis, our program, the self-test
 
 say() { echo "onebox: $*"; }
 home_of() { getent passwd "$1" | cut -d: -f6; }
@@ -74,11 +75,12 @@ visitors_keys() {
 }
 
 stop() {                                    # our program first: it finishes the answers it is giving
+  [ -z "$test" ] || kill -TERM "$test" 2> /dev/null || true
   [ -z "$app" ] || { kill -TERM "$app" 2> /dev/null || true; wait "$app" || true; }
   # For Postgres INT means: send everybody home, write everything down, stop. Redis does the same.
   [ ${#stores[@]} -eq 0 ] || kill -INT "${stores[@]}" 2> /dev/null || true
   wait || true
-  app='' stores=()
+  app='' test='' stores=()
 }
 
 start() {
@@ -86,6 +88,11 @@ start() {
   [ -z "$own_postgres" ] || start_postgres || return 1
   become appuser uvicorn tomato.onebox:app --host 0.0.0.0 --port "$PORT" --timeout-graceful-shutdown 10 &
   app=$!
+  if [ -n "${SELF_TEST:-}" ]; then
+    become appuser python -m tomato.tools.selftest &
+    test=$!
+    unset SELF_TEST                         # only once, not again after a part fell over
+  fi
 }
 
 main() {
@@ -106,7 +113,7 @@ main() {
   local failures=0 since
   while [ $failures -lt 5 ]; do
     since=$SECONDS
-    start && wait -n || true                # until one of them ends, which should never happen
+    start && wait -n "$app" "${stores[@]}" || true      # until one of them ends, which should never happen
     say "one of the programs ended. Starting everything again."
     stop
     if [ $((SECONDS - since)) -gt 60 ]; then failures=0; else failures=$((failures + 1)); fi
