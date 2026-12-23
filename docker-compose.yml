@@ -9,7 +9,7 @@
 
 # What all our own programs have in common. "&app" gives it a name, "<<: *app" copies it in.
 x-app: &app
-  build: .
+  build: {context: ., target: app}
   image: tomato-ai-platform        # built once, used by every service below
   env_file: .env
   environment:

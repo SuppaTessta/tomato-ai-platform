@@ -125,17 +125,12 @@ class Runner:
         return word == "YES", "" if word == "YES" else f"the judge says no: {example['expected']}"
 
 
-async def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    hide_personal_details_in_logs()
+async def work(stop: asyncio.Event) -> None:
+    """Does the orders until somebody sets `stop`."""
     settings = get_settings()
     pool = await create_pool(settings.database_url)
     await apply_schema(pool)
     key = await service_key(pool, TEAM, budget_inr=settings.evals_budget_inr)
-    stop = asyncio.Event()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with httpx.AsyncClient(base_url=settings.gateway_url, headers={"Authorization": f"Bearer {key}"}, timeout=120) as gateway:
         runner = Runner(pool, gateway)
         log.info("ready")
@@ -152,6 +147,16 @@ async def main() -> None:
                     pass
     await pool.close()
     log.info("stopped")
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    hide_personal_details_in_logs()
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    await work(stop)
 
 
 if __name__ == "__main__":

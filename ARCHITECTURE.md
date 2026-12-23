@@ -49,6 +49,22 @@ break a team's LLM call.
 | Eval runner | Background jobs comparing prompt versions and models | Running |
 | Refund agent | Reference app; talks to LLMs only through the gateway. Also answers "ask the platform" with our MCP server | Running |
 
+## Two ways to run the same code
+
+| | Many containers | One container |
+|---|---|---|
+| Started by | `docker-compose.yml` | `deploy/onebox.sh` |
+| Who sends requests to the right part | Caddy | `doorman()` in `tomato/onebox.py`, same rules |
+| Gateway, control plane, agent, both workers | a program each | one program |
+| Postgres, Redis | a container each | beside it, in the same container |
+| If one part crashes | only that part restarts | everything restarts (6 to 12 seconds) |
+| Memory | about 450 MB | about 180 MB |
+| Made for | real traffic: each part can grow by itself | a small free server |
+
+The path of a request is the same in both, and so is the place where the hot path ends: traces still
+go through the queue. What the one container doesn't have are walls. A part that kept the processor
+busy would slow down the gateway, too.
+
 ## Data model (so far)
 
 ```

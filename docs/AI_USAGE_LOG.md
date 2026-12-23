@@ -118,3 +118,13 @@ prompt versions runs on the server, where the keys are.
 | Rehearsal of the server | Ran the real Compose file with stand-ins for the four boxes from Docker Hub and pretend AI companies | A tour through all 17 features, repeated after restarts; load test in containers: p95 20 ms |
 
 **Not yet checked:** the script on a real server, and all keys and models. That is the next step.
+
+## A free server, and everything in one container (24 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Finding a host without a card | Read the live pages of about 15 providers | I named the services to check and questioned the first answers. AI had wrongly written off Railway the day before ("sleeps"), and corrected itself from Railway's documentation |
+| One program for all parts, start script | Wrote them, with alternatives in D87 | 9 new tests (422 total). Container with one core and 512 MB: tour, power cut, each part killed, update, load test |
+| Bugs in AI's own start script | Three, see D87 | All found by the ugly cases, not by reading the code |
+
+**Not yet checked:** the real host, real models, and how well the cache's threshold fits.

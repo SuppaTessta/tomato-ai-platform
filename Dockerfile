@@ -1,6 +1,6 @@
 # One image for all Python services. docker-compose.yml picks which program
 # each container runs, so the shared code (providers, db, config) is built once.
-FROM python:3.13-slim
+FROM python:3.13-slim AS app
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
@@ -17,3 +17,20 @@ COPY db ./db
 # would only get a powerless user.
 RUN useradd --create-home appuser
 USER appuser
+
+
+# ---------- Everything in one container, for one small server (see deploy/onebox.sh) ----------
+# The same image plus Postgres and Redis. It stands last on purpose: a host like Railway builds the
+# last part of this file if nobody tells it otherwise. docker-compose.yml asks for the part "app".
+FROM app AS onebox
+USER root
+ARG POSTGRES=17
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends "postgresql-$POSTGRES-pgvector" redis-server \
+    && rm -rf /var/lib/apt/lists/* /var/lib/postgresql/*
+COPY deploy/onebox.sh ./
+# What visitors and the hackathon's tests need. Secrets (AI keys, ADMIN_TOKEN) come from the host's settings.
+ENV EVAL_HOOKS_ENABLED=true GUEST_LOGIN=true
+EXPOSE 8080
+# Starts as root, because only root can prepare the disk. The programs themselves run as powerless users.
+CMD ["bash", "onebox.sh"]

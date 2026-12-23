@@ -139,6 +139,9 @@ phone number, cache lookup, routing and trace. 0 errors.
 
 Worst case, all 50 starting in the very same instant: p50 60 ms, p95 85 ms until the first word.
 
+The same test with everything in one container that may use one core and 512 MB (24 Dec 2026, three
+rounds): **p95 11 to 13 ms**, 0 errors, 162 MB of memory. There, only the pretend provider ran outside.
+
 Measured on 23 Dec 2026 on a 2-core cloud machine on which everything ran at once: two gateway
 processes, Postgres, Redis, the pretend provider and the test itself. Run it yourself:
 
@@ -156,6 +159,22 @@ and it can't delete. (The key itself is at `GET /api/guest`, for example for the
 
 The admin key is not published. To send requests to the gateway, create a team in the control
 room, or with `POST /api/eval/team`.
+
+## Deploy for free, without a card (Railway)
+
+A free server has room for one small program, so there everything runs in one container: our code as
+one Python program ([tomato/onebox.py](tomato/onebox.py)), and beside it a small Postgres and Redis
+([deploy/onebox.sh](deploy/onebox.sh)). It needs about 180 MB of memory, and a disk.
+
+1. [railway.com](https://railway.com): sign in with GitHub, **New Project**, **GitHub repo**, this repository,
+   **Add variables**.
+2. Variables: `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `ADMIN_TOKEN` (a long password of your own), `PORT=8080`,
+   `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`.
+3. Right-click on the canvas, **Volume**, connect it to the service, mount path `/data`.
+4. Service, **Settings**, **Networking**, **Generate Domain** (port 8080). Then **Deploy**.
+
+The same container runs on any host that builds a `Dockerfile`. With `DATABASE_URL` and `REDIS_URL` it
+uses a database and a Redis from elsewhere and needs no disk.
 
 ## Deploy on one server
 
@@ -217,12 +236,14 @@ tomato/
     tools.py, seed.py    what it can do; its first prompts and test cases
     analyst.py           "ask the platform": a tiny agent that uses our MCP server
     app.py               their web service: /agent/*
+  onebox.py              all of the above in one program, for a small free server
   workers/traces.py      files the traces: queue -> Postgres
   workers/evals.py       compares prompt versions in the background
   tools/check.py         do all keys, models and cache locks work?
   tools/tour.py          the judges' tour: every feature once, from outside
   tools/loadtest.py      load test with a pretend provider
 db/schema.sql            database tables (db/agent.sql: those of the agent)
-deploy/                  Caddyfile (https front door), setup.sh (one script for a server), loadtest.yml
+deploy/                  Caddyfile (https front door), setup.sh (one script for a server), loadtest.yml,
+                         onebox.sh (starts everything in one container)
 tests/                   pytest suite
 ```

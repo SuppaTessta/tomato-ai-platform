@@ -131,19 +131,13 @@ def _flatten(entries: Any) -> list[Note]:
     return entries[0] if entries and isinstance(entries[0], list) else entries
 
 
-async def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    hide_personal_details_in_logs()
+async def work(stop: asyncio.Event) -> None:
+    """Files traces until somebody sets `stop`."""
     settings = get_settings()
     pool = await create_pool(settings.database_url)
     await apply_schema(pool)
     redis = aioredis.from_url(settings.redis_url, decode_responses=True, socket_timeout=30)
     filer = TraceFiler(redis, pool, f"{socket.gethostname()}-{os.getpid()}")
-
-    stop = asyncio.Event()                       # Docker says "please stop" with SIGTERM
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-
     log.info("ready")
     ready, tidied = False, float("-inf")
     while not stop.is_set():
@@ -163,6 +157,15 @@ async def main() -> None:
     await redis.aclose()
     await pool.close()
     log.info("stopped")
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    hide_personal_details_in_logs()
+    stop = asyncio.Event()                       # Docker says "please stop" with SIGTERM
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    await work(stop)
 
 
 if __name__ == "__main__":

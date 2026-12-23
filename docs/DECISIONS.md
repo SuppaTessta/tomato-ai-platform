@@ -660,7 +660,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
   restarted, and after a restart of the whole machine. Found on the way: the load test started before
   its gateway was ready.
 
-### D86. Google Cloud instead of AWS (changes D13)
+### D86. Google Cloud instead of AWS (changes D13; replaced by D88)
 - The AWS account could no longer be used. Nothing in the project depends on AWS: any Ubuntu server
   will do. So only the provider changes, not the code. That was the point of D84.
 - **Google Cloud's free trial** covers a server with 4 GB of memory in Mumbai until well after
@@ -671,3 +671,41 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - Two things that Google does differently, found in its documentation before the first try:
   smaller network packets than Docker expects (`fit_packets` in `deploy/setup.sh`), and no promise
   that a server can call its own public address (the script now asks from the inside).
+
+### D87. A second way to run it: everything in one container (24 Dec 2026)
+- **Why:** a free server is one small box: one core, 512 MB, one disk. Our eight containers need about
+  450 MB and a front door. As one program we need about 180 MB, with Postgres and Redis included.
+- `tomato/onebox.py` puts the finished parts under one roof and changes nothing inside them.
+  `docker-compose.yml` stays, and stays the plan for real traffic.
+- **Rejected: three boxes on the free host** (program, Postgres, Redis). Only one of them could have a
+  disk, and the host chooses the region of boxes without one. Our program asks Redis several times per
+  request. If Redis stood on another continent, every answer would start up to a second later.
+- **Rejected as first choice: a database and a Redis from other companies.** Two more accounts, two more
+  things that can fail, and the hot path would travel through the internet. But it works: with
+  `DATABASE_URL` and `REDIS_URL` set, the container starts none of its own. That is our plan B.
+- **Rejected: a ready-made program that watches over others** (supervisord, s6). Forty lines of shell do
+  what we need, and we can explain each of them.
+- **It heals itself.** If a part falls over, everything starts again inside the container. The host would
+  do that, too, but free servers on Railway get only 10 restarts.
+- **Tried (24 Dec) with one core and 512 MB:** the tour, friendly stop, power cut, killing each part,
+  an update on the same disk, 50 streams at once. Also the tour with a tenth of a core. Three mistakes
+  of ours were found that way: "please stop" didn't reach the programs, the program without rights
+  still had the administrator's home folder, and a crash used up one of the host's 10 restarts.
+
+### D88. Railway's free plan as host (replaces D86)
+- **The wish:** no card, free until 31 January, always awake. Read on the providers' own pages on
+  24 December, because such offers change every few weeks (in November, others still reported 1 dollar
+  per month here; now it is 5).
+- **Railway:** no card, 5 dollars of use per month. We need 1.30 to 1.90. New accounts start with a
+  30-day trial that never sleeps. Afterwards a server sleeps when it sends nothing for 5 to 10 minutes.
+  Ours calls its own front door every 4 minutes, which Railway's documentation describes as the way to
+  stay awake. **To do on day 30:** switch from trial to free plan by hand, or it stops.
+- **Plan B, tried with the same container: Render** plus a free Postgres from elsewhere. A tenth of a
+  core, no disk, sleeps after 15 minutes without visitors.
+- **Not possible:** SnapDeploy (100 hours a month; January has 744), Vercel, Cloudflare Workers and AWS
+  Lambda (for short tasks; our workers must keep running), GitHub Pages (only finished files), Google
+  Cloud, Cloud Run and Oracle (want a card).
+- **AWS without a card** exists since September 2026, but only for people who never had an account, and
+  with an ID check of unknown length. A chance, not a plan. With it, D84 would work unchanged.
+- **What this gives up:** the free offer can change or run dry. If the 5 dollars were used up, the site
+  would stop until the next month. We need less than half of them.
