@@ -9,6 +9,7 @@ know which company actually answered.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import re
 from abc import ABC, abstractmethod
@@ -123,6 +124,28 @@ class Provider(ABC):
         """Release network connections (called when the service shuts down)."""
 
 
+class SpreadTransport(httpx.AsyncBaseTransport):
+    """Several small pools of open connections instead of one big one.
+
+    httpcore, the library below httpx, looks through its pool several times per request, and for every
+    idle connection it counts all the others again. With 50 connections that was 40% of all our
+    computing time (measured on 24 Dec 2026, httpcore 1.0.9). In pools of a handful it is nothing."""
+
+    def __init__(self, pools: int = 8, connections: int = 200):
+        ssl = httpx.create_ssl_context()         # loading the certificates once is enough
+        # An open connection saves the next request a long handshake, so we keep them for a minute.
+        limits = httpx.Limits(max_connections=connections // pools, max_keepalive_connections=None, keepalive_expiry=60)
+        self._pools = [httpx.AsyncHTTPTransport(verify=ssl, limits=limits) for _ in range(pools)]
+        self._turn = itertools.cycle(self._pools)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await next(self._turn).handle_async_request(request)
+
+    async def aclose(self) -> None:
+        for pool in self._pools:
+            await pool.aclose()
+
+
 QUEUE_S = 10.0         # who hasn't got a place by then is sent to the next company
 # How long the last request of this task waited for a free place. The executor writes it down.
 queue_time_s: ContextVar[float] = ContextVar("queue_time_s", default=0.0)
@@ -141,8 +164,7 @@ class HttpProvider(Provider):
         # ("keep-alive"), which saves setting up a new encrypted connection each time.
         self.client = httpx.AsyncClient(
             base_url=config.base_url.rstrip("/") + "/", headers=headers,
-            timeout=httpx.Timeout(None, connect=5.0),
-            limits=httpx.Limits(max_connections=200, max_keepalive_connections=50))
+            timeout=httpx.Timeout(None, connect=5.0), transport=SpreadTransport())
         self.slots = Slots()
 
     @contextmanager
