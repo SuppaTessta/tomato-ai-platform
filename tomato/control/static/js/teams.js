@@ -1,4 +1,4 @@
-// Teams: their budgets, their rules, and their keys. Admins can change things, viewers can only look.
+// Teams: their budgets, their rules, and their keys.
 import { api, count, h, percent, repeat, rupees, session } from "./dom.js";
 import { card, closePanel, form, input, menu, note, openPanel, problem, sureButton, table, tag, topBar } from "./ui.js";
 
@@ -11,10 +11,10 @@ const numberOrNull = text => (text.trim() === "" ? null : Number(text));
 const list = text => text.split(",").map(word => word.trim()).filter(Boolean);
 
 export function teams(page) {
-  const admin = session.role === "admin";
+  let editable = session.mayEdit; // for the team in the panel; some belong to the platform itself
   const body = h("div", {}, h("p", { class: "loading" }, "Loading…"));
   page.replaceChildren(
-    topBar("Teams", admin && h("button", { class: "go", type: "button", onclick: () => openPanel("New team", newTeam()) }, "New team")),
+    topBar("Teams", session.mayEdit && h("button", { class: "go", type: "button", onclick: () => openPanel("New team", newTeam()) }, "New team")),
     body);
 
   const data = repeat(15, async stillWanted => {
@@ -37,7 +37,8 @@ export function teams(page) {
   // ---------- one team ----------
 
   function details(t) {
-    const settings = form(admin && "Save", {
+    editable = session.mayEdit && !t.locked;
+    const settings = form(editable && "Save", {
       routing_policy: ["Models are chosen by", policyMenu(t.routing_policy)],
       budget_inr: ["Budget per month, in ₹", money(t.budget_inr), "Empty means no limit"],
       token_budget: ["Tokens per month", whole(t.token_budget), "Empty means no limit"],
@@ -46,7 +47,11 @@ export function teams(page) {
       await api(`/teams/${t.id}`, "PATCH", settingsFrom(f));
       await changed(t.id);
     });
-    return [settings, cache(t), keys(t), routes(t)];
+    return [
+      t.locked && session.mayEdit && h("p", { class: "soft" }, "This team belongs to the platform itself, so the test login can't change it. Create a team of your own to try things."),
+      settings, cache(t), keys(t), routes(t),
+      session.role === "admin" && h("div", {}, sureButton("Delete this team", "Its apps stop working at once. Sure?", () => api(`/teams/${t.id}`, "DELETE").then(() => { closePanel(); data.now(); }))),
+    ];
   }
 
   function newTeam() {
@@ -77,7 +82,7 @@ export function teams(page) {
     const used = t.usage?.cache_lookups
       ? `${count(t.usage.cache_hits)} of ${count(t.usage.cache_lookups)} questions this month were answered from the cache (${percent(t.usage.cache_hits / t.usage.cache_lookups)}).`
       : "No question was looked up this month.";
-    const settings = form(admin && "Save cache settings", {
+    const settings = form(editable && "Save cache settings", {
       cache_enabled: ["Use saved answers", menu("", [["on", "Yes"], ["off", "No"]], null, t.cache_enabled ? "on" : "off")],
       cache_threshold: ["Similarity needed", input("", t.cache_threshold, { type: "number", min: 0.5, max: 1, step: 0.01, required: true }), "0.5 to 1. Higher is stricter"],
       cache_ttl_s: ["Keep answers for, in minutes", input("", t.cache_ttl_s / 60, { type: "number", min: 1, max: 10080, step: "any", required: true })],
@@ -89,7 +94,7 @@ export function teams(page) {
       });
       await changed(t.id);
     });
-    const clear = admin && sureButton("Forget all saved answers", "Sure?", () => api(`/teams/${t.id}/cache`, "DELETE").then(() => changed(t.id)));
+    const clear = editable && sureButton("Forget all saved answers", "Sure?", () => api(`/teams/${t.id}/cache`, "DELETE").then(() => changed(t.id)));
     return card("Cache", h("p", { class: "soft" }, used), settings, clear && h("div", { class: "after" }, clear));
   }
 
@@ -99,9 +104,9 @@ export function teams(page) {
     const rows = t.keys.map(k => [
       h("span", {}, h("code", {}, `${k.prefix}…`), " ", k.name),
       k.revoked ? h("span", { class: "chip bad" }, "revoked") : k.rpm === null ? "no speed limit" : `${k.rpm} requests per minute`,
-      admin && !k.revoked && sureButton("Revoke", "Apps with this key stop. Sure?", () => api(`/keys/${k.id}`, "DELETE").then(() => changed(t.id))),
+      editable && !k.revoked && sureButton("Revoke", "Apps with this key stop. Sure?", () => api(`/keys/${k.id}`, "DELETE").then(() => changed(t.id))),
     ]);
-    const add = admin && form("Add a key", {
+    const add = editable && form("Add a key", {
       name: ["Name", input("", "", { placeholder: "website", maxlength: 80 })],
       rpm: ["Requests per minute", whole(), "Empty means no limit"],
     }, async f => {
@@ -127,9 +132,9 @@ export function teams(page) {
   function routes(t) {
     const rows = t.routes.map(r => [
       h("code", {}, r.name), policyName(r.policy), r.providers?.join(", ") || "all providers",
-      admin && sureButton("Delete", "Sure?", () => api(`/teams/${t.id}/routes/${encodeURIComponent(r.name)}`, "DELETE").then(() => changed(t.id))),
+      editable && sureButton("Delete", "Sure?", () => api(`/teams/${t.id}/routes/${encodeURIComponent(r.name)}`, "DELETE").then(() => changed(t.id))),
     ]);
-    const add = admin && form("Save route", {
+    const add = editable && form("Save route", {
       name: ["Model name the team uses", input("", "", { required: true, placeholder: "support-chat", pattern: "[A-Za-z0-9._\\-]+" })],
       policy: ["Models are chosen by", policyMenu("cheapest")],
       providers: ["Only these providers", input("", "", { placeholder: "anthropic, gemini" }), "Empty means all"],

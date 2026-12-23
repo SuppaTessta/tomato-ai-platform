@@ -62,7 +62,7 @@ GET  /api/eval/providers       -> {"providers": [...]}
 ```
 The `/api/eval/*` hooks only exist when `EVAL_HOOKS_ENABLED=true`.
 
-**Admin API** (`Authorization: Bearer <ADMIN_TOKEN>`; disabled until a real token is set):
+**Admin API** (`Authorization: Bearer <key>`: admin, test or viewer key; disabled until a real ADMIN_TOKEN is set):
 ```
 GET|POST /api/admin/teams                  list / create (returns the API key once)
 GET|PATCH /api/admin/teams/{id}            view / change budgets, policy, blocked topics, cache settings
@@ -79,7 +79,7 @@ GET|POST /api/admin/evals  GET .../evals/{id}  POST .../evals/{id}/stop    compa
 GET /api/admin/metrics?hours=1|24|168|720&team=  the dashboard's numbers
 GET /api/admin/traces?team=&outcome=&session=    the newest requests    GET .../traces/{id}
 ```
-`VIEWER_TOKEN` opens everything that only reads.
+`VIEWER_TOKEN` opens everything that only reads. For `TESTER_TOKEN` see [Test logins](#test-logins).
 
 **For AI assistants (MCP):** the same numbers at `/mcp`, with the admin or the viewer key. For example:
 ```bash
@@ -145,9 +145,26 @@ docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
 
 ## Test logins
 
-The control room is the live link itself. "Look around without a key" signs you in with the
-read-only key (it is also at `GET /api/guest`). The admin key is not published, because it can change budgets and create keys.
-To send requests, make a test team with `POST /api/eval/team`.
+The control room is the live link itself. **"Try it without a key"** signs you in with the test
+login. With it you can create teams, keys, prompts and datasets, compare prompt versions, switch
+them live, and talk to the refund agent. It can't change what the platform's own programs need,
+and it can't delete. (The key itself is at `GET /api/guest`, for example for the API or MCP.)
+
+The admin key is not published. To send requests to the gateway, create a team in the control
+room, or with `POST /api/eval/team`.
+
+## Deploy on one server
+
+A small Ubuntu server is enough (2 GB of memory; on AWS a t3.small with 20 GB of disk, ports 80
+and 443 open):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SuppaTessta/tomato-ai-platform/main/deploy/setup.sh -o setup.sh && bash setup.sh
+```
+
+The script installs Docker, asks for the keys of the AI companies, makes all other secrets itself,
+starts everything with https, and asks every model one small question. Run it again to install a
+newer version.
 
 ## Project layout
 
@@ -174,7 +191,7 @@ tomato/
     latency.py           latency samples for the "fastest" policy
     limits.py            requests-per-minute limit (Redis + Lua)
   control/               control plane: test hooks, admin API
-    access.py            who may look, who may change things
+    access.py            who may look, who may try things, who may change everything
     observability.py     the dashboard's numbers, read from the traces
     registry.py          prompts, datasets, comparisons
     mcp_server.py        the numbers as tools for AI assistants
@@ -190,6 +207,6 @@ tomato/
   tools/check.py         self-check with the real keys
   tools/loadtest.py      load test with a pretend provider
 db/schema.sql            database tables (db/agent.sql: those of the agent)
-deploy/Caddyfile         HTTPS front door and path routing
+deploy/                  Caddyfile (https front door), setup.sh (one script for a server), loadtest.yml
 tests/                   pytest suite
 ```

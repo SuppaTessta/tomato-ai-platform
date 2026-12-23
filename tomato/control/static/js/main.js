@@ -35,7 +35,7 @@ function show() {
   leave = PAGES[name][1](document.querySelector("main"), rest);
 }
 
-// Asks the server who this key belongs to: "admin", "viewer", or null if it doesn't know the key.
+// Asks the server who this key belongs to: "admin", "tester", "viewer", or null if it doesn't know the key.
 async function roleOf(key) {
   const reply = await fetch("/api/admin/me", { headers: { Authorization: `Bearer ${key}` } });
   if (reply.status === 401) return null;
@@ -53,7 +53,7 @@ async function enter(key) {
     h("header", {},
       h("div", { class: "brand" }, h("img", { src: "icon.svg", alt: "" }), "Tomato AI Platform"),
       h("nav", {}, links),
-      session.role === "viewer" && h("span", { class: "tag" }, "read-only"),
+      session.role !== "admin" && h("span", { class: "tag" }, session.role === "viewer" ? "read-only" : "test login"),
       h("button", { type: "button", onclick: signOut }, "Sign out")),
     h("main", {}));
   show();
@@ -63,18 +63,18 @@ async function login(message = "") {
   const key = input("key", "", { type: "password", autocomplete: "current-password", required: true });
   const complaint = h("p", { class: "error", role: "alert" }, message);
   const tryKey = value => enter(value).catch(error => { complaint.textContent = error.message; });
-  const guest = h("button", { type: "button", hidden: true }, "Look around without a key");
+  const guest = h("button", { type: "button", hidden: true }, "Try it without a key");
   app.replaceChildren(h("form", { class: "card login", onsubmit: e => { e.preventDefault(); tryKey(key.value.trim()); } },
     h("h1", {}, "Tomato AI Platform"),
     h("p", { class: "soft" }, "The control room for every AI request that goes through the gateway."),
     field("Access key", key), complaint, h("button", { class: "go" }, "Sign in"), guest));
   key.focus();
 
-  // The server only answers this if guests are welcome (GUEST_LOGIN). They get the read-only key.
+  // The server only answers this if guests are welcome (GUEST_LOGIN). They get the test key.
   const reply = await fetch("/api/guest").catch(() => null);
   if (reply?.ok) {
-    const { key: viewerKey } = await reply.json();
-    guest.onclick = () => tryKey(viewerKey);
+    const { key: testKey } = await reply.json();
+    guest.onclick = () => tryKey(testKey);
     guest.hidden = false;
   }
 }

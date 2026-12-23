@@ -12,7 +12,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from tomato.control.access import check_access
+from tomato.control.access import OWN_TEAMS, check_access, hands_off, is_locked
 from tomato.security import hash_key, key_prefix, new_api_key
 from tomato.teams import create_team_with_key
 
@@ -68,11 +68,21 @@ class RouteIn(BaseModel):
     providers: list[str] | None = None
 
 
-async def _team_or_404(pool: asyncpg.Pool, team_id: UUID) -> asyncpg.Record:
-    row = await pool.fetchrow("SELECT * FROM teams WHERE id = $1", team_id)
+async def _team_or_404(request: Request, team_id: UUID, change: bool = True) -> asyncpg.Record:
+    row = await request.app.state.pool.fetchrow("SELECT * FROM teams WHERE id = $1", team_id)
     if row is None:
         raise HTTPException(404, "No such team.")
+    if change:
+        hands_off(request, row["name"], OWN_TEAMS)
     return row
+
+
+async def _guard_key(request: Request, key_id: UUID) -> None:
+    team = await request.app.state.pool.fetchval(
+        "SELECT t.name FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE k.id = $1", key_id)
+    if team is None:
+        raise HTTPException(404, "No such key.")
+    hands_off(request, team, OWN_TEAMS)
 
 
 async def _team_view(request: Request, t: asyncpg.Record) -> dict[str, Any]:
@@ -99,6 +109,7 @@ async def _team_view(request: Request, t: asyncpg.Record) -> dict[str, Any]:
                   "rpm": k["rpm"], "revoked": k["revoked_at"] is not None,
                   "created_at": k["created_at"].isoformat()} for k in keys],
         "routes": [dict(r) for r in routes],
+        "locked": is_locked(request, t["name"], OWN_TEAMS),
     }
 
 
@@ -122,14 +133,22 @@ async def create_team(request: Request, body: TeamIn):
         created = await create_team_with_key(pool, **body.model_dump())
     except asyncpg.UniqueViolationError:
         raise HTTPException(409, "A team with this name already exists.") from None
-    view = await _team_view(request, await _team_or_404(pool, UUID(created["team_id"])))
+    view = await _team_view(request, await _team_or_404(request, UUID(created["team_id"]), change=False))
     # The only moment the full key is ever visible. We store just its hash.
     return {"api_key": created["api_key"], "team": view}
 
 
 @router.get("/teams/{team_id}")
 async def get_team(request: Request, team_id: UUID):
-    return await _team_view(request, await _team_or_404(request.app.state.pool, team_id))
+    return await _team_view(request, await _team_or_404(request, team_id, change=False))
+
+
+@router.delete("/teams/{team_id}")
+async def delete_team(request: Request, team_id: UUID):
+    """With its keys, routes and saved answers. Its traces stay: history doesn't change."""
+    await _team_or_404(request, team_id)
+    await request.app.state.pool.execute("DELETE FROM teams WHERE id = $1", team_id)
+    return {"deleted": str(team_id)}
 
 
 @router.patch("/teams/{team_id}")
@@ -137,7 +156,7 @@ async def update_team(request: Request, team_id: UUID, body: TeamPatch):
     """Change only the fields that were sent. Sending null for a budget removes
     the limit; leaving the field out keeps it as it was."""
     pool = request.app.state.pool
-    t = await _team_or_404(pool, team_id)
+    t = await _team_or_404(request, team_id)
     sent = body.model_dump(exclude_unset=True)
     for field, value in sent.items():
         if value is None and field not in MAY_BE_NULL:
@@ -153,7 +172,7 @@ async def update_team(request: Request, team_id: UUID, body: TeamPatch):
 async def clear_cache(request: Request, team_id: UUID):
     """Forget all saved answers of a team, e.g. after a wrong one got in or a price changed."""
     pool = request.app.state.pool
-    await _team_or_404(pool, team_id)
+    await _team_or_404(request, team_id)
     gone = await pool.execute("DELETE FROM cache_entries WHERE team_id = $1", team_id)
     return {"removed": int(gone.split()[-1])}
 
@@ -163,7 +182,7 @@ async def clear_cache(request: Request, team_id: UUID):
 @router.post("/teams/{team_id}/keys", status_code=201)
 async def create_key(request: Request, team_id: UUID, body: KeyIn):
     pool = request.app.state.pool
-    await _team_or_404(pool, team_id)
+    await _team_or_404(request, team_id)
     key = new_api_key()
     key_id = await pool.fetchval(
         """INSERT INTO api_keys (team_id, key_hash, key_prefix, name, rpm)
@@ -176,21 +195,16 @@ async def create_key(request: Request, team_id: UUID, body: KeyIn):
 async def update_key(request: Request, key_id: UUID, body: KeyPatch):
     if "rpm" not in body.model_fields_set:
         raise HTTPException(422, "Nothing to change: send rpm.")
-    done = await request.app.state.pool.fetchval(
-        "UPDATE api_keys SET rpm = $2 WHERE id = $1 RETURNING id", key_id, body.rpm)
-    if done is None:
-        raise HTTPException(404, "No such key.")
+    await _guard_key(request, key_id)
+    await request.app.state.pool.execute("UPDATE api_keys SET rpm = $2 WHERE id = $1", key_id, body.rpm)
     return {"id": str(key_id), "rpm": body.rpm}
 
 
 @router.delete("/keys/{key_id}")
 async def revoke_key(request: Request, key_id: UUID):
     """Revoke, don't delete: the row stays, so old usage can still be traced to it."""
-    done = await request.app.state.pool.fetchval(
-        "UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1 RETURNING id",
-        key_id)
-    if done is None:
-        raise HTTPException(404, "No such key.")
+    await _guard_key(request, key_id)
+    await request.app.state.pool.execute("UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1", key_id)
     return {"id": str(key_id), "revoked": True}
 
 
@@ -205,7 +219,7 @@ async def save_route(request: Request, team_id: UUID, name: str, body: RouteIn):
     if unknown:
         raise HTTPException(422, f"Unknown providers: {unknown}. Known: {sorted(known)}")
     pool = request.app.state.pool
-    await _team_or_404(pool, team_id)
+    await _team_or_404(request, team_id)
     row = await pool.fetchrow(
         """INSERT INTO routes (team_id, name, policy, providers) VALUES ($1, $2, $3, $4)
            ON CONFLICT (team_id, name) DO UPDATE SET policy = $3, providers = $4
@@ -216,6 +230,7 @@ async def save_route(request: Request, team_id: UUID, name: str, body: RouteIn):
 
 @router.delete("/teams/{team_id}/routes/{name}")
 async def delete_route(request: Request, team_id: UUID, name: str):
+    await _team_or_404(request, team_id)
     done = await request.app.state.pool.fetchval(
         "DELETE FROM routes WHERE team_id = $1 AND name = $2 RETURNING name", team_id, name)
     if done is None:

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from tomato import evals, prompts
-from tomato.control.access import check_access
+from tomato.control.access import OWN_DATASETS, OWN_PROMPTS, check_access, hands_off, is_locked
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
 
@@ -104,12 +104,20 @@ async def get_prompt(request: Request, name: str):
     versions = await pool.fetch("SELECT version, template, note, created_at FROM prompt_versions WHERE prompt = $1 ORDER BY version DESC", name)
     history = await pool.fetch("SELECT version, live_at FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name)
     return {**dict(p), "versions": [{**dict(v), "variables": prompts.variables_in(v["template"])} for v in versions],
-            "history": [dict(h) for h in history]}
+            "history": [dict(h) for h in history], "locked": is_locked(request, name, OWN_PROMPTS)}
+
+
+@router.delete("/prompts/{name}")
+async def delete_prompt(request: Request, name: str):
+    await _prompt(request.app.state.pool, name)
+    await request.app.state.pool.execute("DELETE FROM prompts WHERE name = $1", name)
+    return {"deleted": name}
 
 
 @router.post("/prompts/{name}/versions", status_code=201)
 async def add_version(request: Request, name: str, body: VersionIn):
     """A new version is not live. Existing versions are never changed."""
+    hands_off(request, name, OWN_PROMPTS)
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         # FOR UPDATE: two people saving at the same time get two different numbers.
         if await conn.fetchval("SELECT 1 FROM prompts WHERE name = $1 FOR UPDATE", name) is None:
@@ -193,11 +201,19 @@ async def get_dataset(request: Request, name: str):
     row = await request.app.state.pool.fetchrow("SELECT * FROM datasets WHERE name = $1", name)
     if row is None:
         raise HTTPException(404, "No such dataset.")
-    return {**dict(row), "examples": json.loads(row["examples"])}
+    return {**dict(row), "examples": json.loads(row["examples"]), "locked": is_locked(request, name, OWN_DATASETS)}
+
+
+@router.delete("/datasets/{name}")
+async def delete_dataset(request: Request, name: str):
+    await get_dataset(request, name)
+    await request.app.state.pool.execute("DELETE FROM datasets WHERE name = $1", name)
+    return {"deleted": name}
 
 
 @router.put("/datasets/{name}")
 async def save_dataset(request: Request, name: str, body: DatasetIn):
+    hands_off(request, name, OWN_DATASETS)
     if not prompts.is_name(name):
         raise HTTPException(422, "Use small letters, digits, dots and dashes for the name.")
     if problems := evals.problems_in(body.examples):

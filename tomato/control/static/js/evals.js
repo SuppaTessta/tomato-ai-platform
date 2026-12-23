@@ -16,7 +16,7 @@ export function evals(page, [id]) {
       const answer = await api(`/evals/${id}`);
       if (!stillWanted()) return;
       run = answer;
-      stop.hidden = session.role !== "admin" || ["done", "stopped"].includes(run.status);
+      stop.hidden = !session.mayEdit || ["done", "stopped"].includes(run.status);
       draw();
     } catch (e) {
       if (stillWanted()) body.replaceChildren(problem(e));

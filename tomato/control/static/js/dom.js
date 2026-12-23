@@ -25,7 +25,10 @@ export function h(tag, attributes = {}, ...children) {
 // The key lives in sessionStorage: it survives a reload, and is gone when the tab is closed.
 const STORED_AS = "tomato-access-key";
 export const session = {
-  role: null, // "admin" or "viewer"
+  role: null, // "admin", "tester" or "viewer" (see tomato/control/access.py)
+  get mayEdit() {
+    return this.role !== "viewer";
+  },
   get key() {
     return sessionStorage.getItem(STORED_AS);
   },

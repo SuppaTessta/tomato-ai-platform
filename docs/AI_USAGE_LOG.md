@@ -107,3 +107,12 @@ prompt versions runs on the server, where the keys are.
 | Task | What AI did | How it was checked |
 |---|---|---|
 | MCP server | Looked up the current version of the official library (its main class had been renamed) and wrote five read-only tools | 9 tests over the real protocol, and a connection with the official client through the front door |
+
+## Test login, server script (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Test login for judges | Wrote it: may try everything, can't break the demo | Tests for 10 forbidden and 12 allowed actions; clicked through in a browser |
+| Script that sets up a server | Wrote it | Checked with shellcheck; its settings part was run here. The containers were imitated: clean installation, only the shipped files, a user without rights, an empty database |
+
+**Not yet checked:** the script on a real server, and all keys and models. That is the next step.

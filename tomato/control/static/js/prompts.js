@@ -3,7 +3,6 @@ import { api, count, day, h, millis, percent, repeat, rupees, session, when } fr
 import { hideTip } from "./charts.js";
 import { bigText, card, closePanel, form, input, menu, note, openPanel, problem, sureButton, table, tag, ticks, topBar } from "./ui.js";
 
-const admin = () => session.role === "admin";
 const go = address => { location.hash = address; };
 const NAME = { required: true, maxlength: 64, pattern: "[a-z0-9][a-z0-9._\\-]*", placeholder: "refund-agent" };
 const list = text => text.split(" ").filter(Boolean);
@@ -24,7 +23,7 @@ function allPrompts(page) {
     await api("/prompts", "POST", f);
     go(`prompts/${f.name}`);
   }));
-  page.replaceChildren(topBar("Prompts", admin() && h("button", { class: "go", type: "button", onclick: add }, "New prompt")), body);
+  page.replaceChildren(topBar("Prompts", session.mayEdit && h("button", { class: "go", type: "button", onclick: add }, "New prompt")), body);
 
   const data = repeat(15, async stillWanted => {
     const answer = await Promise.all([api("/prompts"), api("/datasets")])
@@ -52,7 +51,8 @@ const EXAMPLE = [{ input: "My biryani arrived cold.", check: "contains", expecte
 function datasetCard(all, data) {
   const edit = async name => {
     const d = name ? await api(`/datasets/${name}`) : { description: "", examples: EXAMPLE };
-    openPanel(name || "New dataset", form(admin() && "Save dataset", {
+    const remove = name && session.role === "admin" && h("div", {}, sureButton("Delete this dataset", "Sure?", () => api(`/datasets/${name}`, "DELETE").then(() => { closePanel(); data.now(); })));
+    openPanel(name || "New dataset", [form(session.mayEdit && !d.locked && "Save dataset", {
       ...(!name && { name: ["Name", input("", "", { ...NAME, placeholder: "refund-cases" })] }),
       description: ["What does it test?", input("", d.description, { maxlength: 300 })],
       examples: ["Examples, as JSON", bigText(JSON.stringify(d.examples, null, 2), 26, { required: true, spellcheck: false, class: "field code" }),
@@ -63,13 +63,13 @@ function datasetCard(all, data) {
       await api(`/datasets/${name || f.name}`, "PUT", { description: f.description, examples });
       closePanel();
       data.now();
-    }));
+    }), remove]);
   };
   const rows = all.map(d => Object.assign([h("b", {}, d.name), h("span", { class: "long" }, d.description || "–"), d.size], { id: d.name }));
   return card("Datasets",
     h("p", { class: "soft" }, "Example questions with the right answers. They show whether a new version is really better."),
     rows.length > 0 && table({ words: ["Name", "What it tests"], numbers: ["Examples"] }, rows, row => edit(row.id)),
-    admin() && h("div", { class: "after" }, h("button", { type: "button", onclick: () => edit() }, "New dataset")));
+    session.mayEdit && h("div", { class: "after" }, h("button", { type: "button", onclick: () => edit() }, "New dataset")));
 }
 
 // ---------- one prompt ----------
@@ -110,7 +110,7 @@ function versions(p, load) {
       const anyway = act("live", { version: v.version, force: true });
       alertIn(buttons, e, h("button", { class: "danger", type: "button", onclick: anyway }, "Make it live anyway"));
     });
-    const buttons = admin() && !isLive && h("div", { class: "buttons" },
+    const buttons = session.mayEdit && !isLive && h("div", { class: "buttons" },
       sureButton("Make live", "Apps get this version at once. Sure?", promote, "go"),
       isTest
         ? h("button", { type: "button", onclick: act("test", { version: v.version, percent: 0 }) }, "End the test")
@@ -132,7 +132,11 @@ function versions(p, load) {
     closePanel();
     load();
   }));
-  return [admin() && h("div", {}, h("button", { type: "button", onclick: write }, "Write a new version")), p.versions.map(one)];
+  const top = p.locked && session.mayEdit
+    ? h("p", { class: "soft" }, "The platform's own agent uses this prompt. With the test login you can compare its versions and switch between them. To write new versions, create a prompt of your own.")
+    : session.mayEdit && h("div", {}, h("button", { type: "button", onclick: write }, "Write a new version"));
+  const remove = session.role === "admin" && h("div", {}, sureButton("Delete this prompt", "Apps that use it get errors. Sure?", () => api(`/prompts/${p.name}`, "DELETE").then(() => go("prompts"))));
+  return [top, p.versions.map(one), remove];
 }
 
 const alertIn = (place, error, ...more) => {
@@ -155,7 +159,7 @@ function compare(p, sets, models, runs) {
   const company = m => m.split("/")[0];
   const twoCompanies = models.filter((m, i) => models.findIndex(x => company(x) === company(m)) === i).slice(0, 2);
   const numbers = p.versions.map(v => [String(v.version), `Version ${v.version}`]);
-  const start = admin() && sets.length > 0 && form("Start the comparison", {
+  const start = session.mayEdit && sets.length > 0 && form("Start the comparison", {
     dataset: ["Examples", menu("", sets.map(d => [d.name, `${d.name} (${d.size})`]))],
     versions: ["Versions", ticks(numbers, numbers.slice(0, 2).map(([n]) => n))],
     models: ["Models", ticks(models.map(m => [m, m]), twoCompanies)],
@@ -166,7 +170,7 @@ function compare(p, sets, models, runs) {
   const rows = runs.map(r => Object.assign([when(r.created_at), r.dataset, r.versions.map(v => `v${v}`).join(", "), status(r)], { id: r.id }));
   return card("Compare on examples",
     h("p", { class: "soft" }, "Asks every example with every version on every model, and counts the right answers."),
-    start || (admin() && h("p", {}, "There are no examples yet. Create a dataset on the page “Prompts” first.")),
+    start || (session.mayEdit && h("p", {}, "There are no examples yet. Create a dataset on the page “Prompts” first.")),
     rows.length > 0 && h("div", { class: "after" }, table({ words: ["Started", "Examples", "Versions", "Result"] }, rows, row => go(`evals/${row.id}`))));
 }
 

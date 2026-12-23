@@ -619,3 +619,28 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - It is optional in the brief: send a copy of real requests to another model and compare. The
   parts for it exist (a background task after the answer, a judge, a report by version), but we
   chose to spend the time on running the mandatory parts live, and on understanding them.
+
+## The live site (23 Dec 2026)
+
+### D83. A third key: try everything, break nothing (extends D58)
+- Judges need to see that a prompt can be promoted without a deploy, and that teams and budgets can
+  be managed. With a read-only login they can't. With the admin key, any visitor could switch the
+  demo off for everybody.
+- So the published test login may create and change things of its own. The teams, the prompt texts
+  and the examples that our own programs live on are locked, and only an admin can delete.
+  Switching the refund agent between its two existing versions is allowed: that is the best demo.
+- Money is protected separately (D78): even a hundred new teams can't spend more than the
+  platform's monthly budget.
+
+### D84. One server, one script
+- Everything runs on one small machine with Docker Compose. **Rejected: a managed service for each
+  part** (database, cache, containers). More robust, but six bills, six consoles, and more to
+  explain than to gain for five weeks of demo.
+- `deploy/setup.sh` makes a fresh Ubuntu server ready, and updates it when run again. Database
+  password and login keys are made on the server, by the server. The keys of the AI companies are
+  typed there, not shown, and never leave it.
+- The address is `<ip>.sslip.io`, a free name that leads to our IP address. A real name is needed
+  for a free https certificate.
+- **What this gives up:** if the machine fails, everything is down until it is back. Programs and
+  the machine restart by themselves, data is on a disk that survives that.
+

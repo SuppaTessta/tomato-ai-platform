@@ -52,9 +52,11 @@ class Settings:
     # The mock providers are for local tests only. Never enable them on the live server.
     mock_provider_enabled: bool = field(default_factory=lambda: _bool("MOCK_PROVIDER_ENABLED"))
     admin_token: str = field(default_factory=lambda: os.getenv("ADMIN_TOKEN", ""), repr=False)
+    # For visitors who want to try things (see control/access.py for what they can't do).
+    tester_token: str = field(default_factory=lambda: os.getenv("TESTER_TOKEN", ""), repr=False)
     # May look at the dashboard and the traces, but can't change or create anything.
     viewer_token: str = field(default_factory=lambda: os.getenv("VIEWER_TOKEN", ""), repr=False)
-    # Offer visitors a "look around" button that signs them in with the viewer token.
+    # Offer visitors a button that signs them in with the tester's key, or else the viewer's.
     guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
     # How long traces are kept.
     trace_days: int = _setting("TRACE_DAYS", "60", int)

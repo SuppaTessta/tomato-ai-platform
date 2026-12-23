@@ -10,7 +10,7 @@ Endpoints:
   /api/admin/metrics, traces the dashboard's numbers          (ADMIN_TOKEN or VIEWER_TOKEN)
   /api/admin/prompts, datasets, evals                         (reading: VIEWER_TOKEN)
   /mcp                       the same numbers for AI assistants (ADMIN_TOKEN or VIEWER_TOKEN)
-  GET  /api/guest            the read-only key, for visitors  (needs GUEST_LOGIN)
+  GET  /api/guest            the test key, for visitors       (needs GUEST_LOGIN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
   GET  /healthz
@@ -91,11 +91,12 @@ async def healthz():
 
 @app.get("/api/guest")
 async def guest_key(request: Request):
-    """Lets visitors look around with one click. Hands out the read-only key, never the admin key."""
+    """Lets visitors in with one click. Hands out the test key (or the read-only one), never the admin key."""
     settings = request.app.state.settings
-    if not (settings.guest_login and settings.viewer_token):
+    key = settings.tester_token or settings.viewer_token
+    if not (settings.guest_login and key):
         raise HTTPException(status_code=404, detail="Not Found")
-    return {"key": settings.viewer_token}
+    return {"key": key}
 
 
 @app.post("/api/eval/team")
