@@ -29,14 +29,15 @@ async def test_admin_needs_the_right_token(control):
 
 
 @pytest.mark.parametrize("token", ["", "change-me"])
-async def test_admin_is_closed_until_a_real_token_is_set(control, token):
+@pytest.mark.parametrize("viewer, expected", [("", 503), ("test-viewer-token", 401)])
+async def test_admin_is_closed_until_a_real_token_is_set(control, token, viewer, expected):
     saved = control_app.state.settings
-    control_app.state.settings = dataclasses.replace(saved, admin_token=token)
+    control_app.state.settings = dataclasses.replace(saved, admin_token=token, viewer_token=viewer)
     try:
         r = await control.get("/api/admin/teams", headers={"Authorization": f"Bearer {token}"})
     finally:
         control_app.state.settings = saved
-    assert r.status_code == 503
+    assert r.status_code == expected
 
 
 async def test_new_team_key_works_and_is_never_shown_again(gateway, control, team):

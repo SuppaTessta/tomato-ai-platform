@@ -21,9 +21,10 @@ log = logging.getLogger("tomato.trace")
 STREAM = "traces"
 # If the filing program is down, notes pile up in Redis. Beyond this many, Redis throws the
 # OLDEST away. A lost note is a pity; a Redis without memory would stop everything.
-MAX_WAITING = 50_000
+MAX_WAITING = 10_000
 MAX_TEXT = 4_000             # longer texts are shortened in the trace
 MAX_ITEMS = 40               # for long conversations: the newest messages
+MAX_NOTE = 60_000            # and if it is still too big, the texts are left out
 
 
 class Trace:
@@ -101,7 +102,12 @@ class TraceSink:
         """Runs as its own task, after the client has been served. Never raises: a request
         must not fail because its paperwork did."""
         try:
-            note = json.dumps(trace.as_dict(), ensure_ascii=False)
+            story = trace.as_dict()
+            note = json.dumps(story, ensure_ascii=False)
+            if len(note) > MAX_NOTE:
+                note = json.dumps({**story, "request": {"left_out": f"{len(note)} characters"}, "response":
+                                   story["response"] if len(str(story["response"])) < MAX_NOTE / 2 else None},
+                                  ensure_ascii=False)
             await self.redis.xadd(STREAM, {"trace": note}, maxlen=MAX_WAITING, approximate=True)
         except Exception as e:  # noqa: BLE001
             log.warning("a trace was lost: %r", e)

@@ -1,0 +1,7 @@
+# Not needed inside the containers, and secrets must never end up in an image.
+.env
+.env.*
+.git
+docs
+tests
+**/__pycache__

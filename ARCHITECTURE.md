@@ -9,13 +9,13 @@
 flowchart LR
     client["Team apps / refund agent<br/>(OpenAI SDK)"] -->|HTTPS| caddy[Caddy]
     caddy -->|/v1/*| gw["Gateway<br/>(data plane, hot path)"]
-    caddy -->|/api/*, /admin| cp["Control plane<br/>(teams, keys, budgets,<br/>policies, prompts)"]
+    caddy -->|everything else| cp["Control plane<br/>(control room, teams, keys,<br/>budgets, policies, reports)"]
     gw -->|translate + route| prov[("LLM providers<br/>Gemini · Anthropic · OpenRouter")]
     gw --> pg[(Postgres + pgvector)]
     cp --> pg
-    gw --> redis[(Redis<br/>limits, cache)]
-    gw -. "trace event (planned)" .-> q[[Redis Stream]]
-    q -.-> tw["Trace worker (planned)"] -.-> pg
+    gw --> redis[(Redis<br/>limits, budgets, breaker)]
+    gw -. "trace, after the answer" .-> q[[Redis Stream]]
+    q -.-> tw[Trace worker] -.-> pg
     er["Eval runner (planned)"] -.-> caddy
 ```
 
@@ -38,8 +38,8 @@ break a team's LLM call.
 | Service | Job | Status |
 |---|---|---|
 | Gateway | OpenAI-compatible API; auth, routing, fallback, circuit breaker, provider translation, streaming | Running |
-| Control plane | Teams, keys, budgets, policies, prompt registry, eval hooks, admin UI | Admin API and eval hooks running; registry and UI planned |
-| Trace worker | Reads trace events from a queue, writes them to Postgres | Planned |
+| Control plane | Teams, keys, budgets, policies, reports, test hooks, the control room (web page) | Running; prompt registry planned |
+| Trace worker | Takes traces out of the queue, files them in Postgres | Running |
 | Eval runner | Background jobs comparing prompt versions and models | Planned |
 | Refund agent | Reference app; talks to LLMs only through the gateway | Planned |
 
@@ -134,6 +134,47 @@ an admin's change applies to the very next call.
 Redis: topic:<fingerprint of list + message>    verdict, 10 min
 ```
 Known gaps: names, street addresses, and text inside pictures are not recognised.
+
+## Traces and dashboard (M7)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant R as Redis Stream
+    participant W as Trace worker
+    participant P as Postgres
+    C->>G: question
+    G->>C: answer (here the hot path ends)
+    G-)R: trace (nobody waits for this)
+    W->>R: anything new?
+    R->>W: up to 200 traces
+    W->>P: file them (same id twice changes nothing)
+    W->>R: confirm and remove
+```
+
+- **Worker crashes before confirming:** the next worker gets its notes after 30 seconds.
+- **Postgres is down:** traces wait in Redis, nothing is confirmed, the gateway doesn't notice.
+- **Worker is down for long:** the newest 10,000 traces are kept, the oldest are dropped.
+- **Redis is down:** that trace is lost, the customer still gets the answer.
+
+```
+traces (id from the gateway, created_at, team_id, team_name, key_id, session_id, route, policy,
+        requested_model, stream, provider, model, status, error_code, prompt_tokens,
+        completion_tokens, cost_inr, latency_ms, first_words_ms, overhead_ms, cache, fallback,
+        attempts JSON, guardrails JSON, request JSON, response JSON)
+        indexes: (created_at), (team_id, created_at), (session_id)
+Redis:  traces    the queue; consumer group "filers"
+```
+
+## What breaks first at ten times the traffic
+
+1. **Long reports.** With 1 million traces the 30-day view takes 13 s on a 2-core machine.
+   Cure: a table of hourly sums, filled by the worker.
+2. **One machine.** Gateway processes keep nothing in their own memory that matters (limits,
+   budgets and breakers live in Redis), so more of them can run side by side behind the front
+   door.
+3. **The providers' own rate limits.** Cure: more providers, and the cache.
 
 ## Trade-offs (so far)
 

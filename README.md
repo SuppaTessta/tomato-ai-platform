@@ -21,9 +21,9 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 | M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ⬜ Planned |
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ✅ Done (phone, email, Aadhaar, PAN, cards; also Hindi and Bengali digits; logs cleaned too) |
 | M6 | Prompt registry and evals | ⬜ Planned |
-| M7 | Async traces and dashboard | ⬜ Planned |
+| M7 | Async traces and dashboard | ✅ Done (one trace per request through a queue; p50/p95, error rate, spend by team; every request in full) |
 | M8 | Refund agent through the gateway | ⬜ Planned |
-| G1 | Admin UI | ⬜ Planned |
+| G1 | Admin UI | ✅ Done (teams, keys, budgets, policies, named routes) |
 | G2 | Load test (50 streams, p95 overhead < 50 ms) | ⬜ Planned |
 | G3 | Shadow traffic | ⬜ Planned |
 | Test hooks | `POST /api/eval/team`, `GET /api/eval/providers` | ✅ Done |
@@ -60,7 +60,10 @@ GET|POST /api/admin/teams                  list / create (returns the API key on
 GET|PATCH /api/admin/teams/{id}            view / change budgets, policy, blocked topics
 POST /api/admin/teams/{id}/keys            add a key          PATCH|DELETE /api/admin/keys/{id}
 PUT|DELETE /api/admin/teams/{id}/routes/{name}   named routes
+GET /api/admin/metrics?hours=1|24|168|720&team=  the dashboard's numbers
+GET /api/admin/traces?team=&outcome=&session=    the newest requests    GET .../traces/{id}
 ```
+`VIEWER_TOKEN` opens everything that only reads.
 
 ## Run it locally
 
@@ -77,8 +80,10 @@ pgvector, and Redis.
 pip install -r requirements-dev.txt
 # a database "tomato" owned by user "tomato" (password "tomato") on localhost
 pytest                      # uses mock providers, no keys needed
-MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true uvicorn tomato.gateway.app:app --port 8000
-MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true uvicorn tomato.control.app:app --port 8001
+export MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true ADMIN_TOKEN=my-local-key
+uvicorn tomato.gateway.app:app --port 8000
+uvicorn tomato.control.app:app --port 8001      # the control room: http://localhost:8001
+python -m tomato.workers.traces                 # files the traces
 ```
 
 **Try it with the OpenAI SDK:**
@@ -92,8 +97,9 @@ print(client.chat.completions.create(model="auto",
 
 ## Test logins
 
-The admin UI is not built yet; use the admin API with `ADMIN_TOKEN`. Test teams are
-created with `POST /api/eval/team`.
+The control room is the live link itself. "Look around without a key" signs you in with the
+read-only key. The admin key is not published, because it can change budgets and create keys.
+To send requests, make a test team with `POST /api/eval/team`.
 
 ## Project layout
 
@@ -115,7 +121,11 @@ tomato/
     breaker.py           circuit breaker (state in Redis)
     latency.py           latency samples for the "fastest" policy
     limits.py            requests-per-minute limit (Redis + Lua)
-  control/               control plane: eval hooks, admin API, later the prompt registry
+  control/               control plane: test hooks, admin API
+    access.py            who may look, who may change things
+    observability.py     the dashboard's numbers, read from the traces
+    static/              the control room (web page): plain JavaScript, no build step
+  workers/traces.py      files the traces: queue -> Postgres
 db/schema.sql            database tables
 deploy/Caddyfile         HTTPS front door and path routing
 tests/                   pytest suite

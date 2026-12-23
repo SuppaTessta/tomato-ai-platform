@@ -354,3 +354,74 @@ all" adapters would have failed on real traffic. These decisions fix that.
 ### D50. Models that can't be forced to use a tool are asked in words
 - Claude Sonnet 5.6 refuses `tool_choice: required`. The adapter then sends "auto" and adds
   the instruction to the system message, as Anthropic's migration guide recommends.
+
+## M7: traces and dashboard (23 Dec 2026)
+
+### D51. Traces go through a queue: gateway → Redis Stream → trace worker → Postgres
+- The gateway drops a note into a tray and goes on with its work. Another program files it.
+  A slow or restarting Postgres can't slow down a single LLM call.
+- **Rejected: writing to Postgres during the request.** Every customer would wait for our
+  paperwork, and a full disk would become an outage.
+- **Rejected: writing from a background task inside the gateway.** No waiting, but when
+  Postgres is slow the tasks pile up in the gateway's memory, and a crash loses them all.
+- **Rejected: Kafka or RabbitMQ.** Built for exactly this, but one more server to run. Redis
+  is already here, and its Streams have what we need: order, several workers, confirmation.
+- **Rejected: Redis pub/sub or a plain list.** Pub/sub forgets a note if nobody listens at
+  that moment. With a list, a worker that crashes after taking a note takes it to the grave.
+
+### D52. Confirm after filing, and make "twice" harmless
+- The worker confirms a note only when it is safely in Postgres. If the worker crashes before
+  that, the note is given to the next one after 30 seconds. So nothing is lost, but a note may
+  be filed twice. The gateway gave every trace its id, and that id is the primary key, so the
+  second time changes nothing.
+- "At least once" plus "twice does no harm" gives the effect of "exactly once", which no
+  queue can promise by itself.
+- A note that can never be stored is dropped with an error in the log. It must not block
+  the others.
+
+### D53. When the tray is full, the oldest notes go
+- If the worker is down for long, notes pile up in Redis. Above 10,000 the oldest are thrown
+  away. A lost trace is a pity. A Redis without memory would stop rate limits, budgets and
+  the breaker, so everything. The dashboard warns when more than 500 notes are waiting.
+
+### D54. What the numbers mean
+- **Error rate** counts 5xx: we or a provider failed. A 4xx is a rule doing its job (limit,
+  banned topic, bad request) and is shown separately as "refused".
+- **p50 and p95** count answered requests only. A refusal takes 1 ms and would make us look
+  faster than we are. An average would hide the slowest customers, so we don't show one.
+- **Gateway overhead** is the total time minus the time spent waiting for providers.
+
+### D55. Traces keep the texts, but shortened, cleaned and not forever
+- Without the text nobody can find out why an answer was bad. Personal details are already
+  hidden before the trace is written. Texts are cut at 4,000 characters, and the worker
+  deletes traces after 60 days.
+- No foreign key to `teams`, and the team's name is copied: history must survive when a team
+  is deleted.
+
+### D56. The control room is plain JavaScript, with charts drawn by hand
+- Four small pages: no framework, no build step, nothing loaded from other servers.
+- **Rejected: React.** Good for big apps. Here it would add a build step and hundreds of
+  packages for about 800 lines of page code.
+- **Rejected: Grafana.** Quick charts, but a second login and a second program, and it can't
+  create teams or keys.
+
+### D57. Strangers' text on the admin's screen
+- Traces show what customers typed. If a page treats such text as HTML, a customer can type a
+  script that runs in the admin's browser and steals the admin key (stored XSS).
+- First lock: the page only ever inserts text as text. A test searches our files for the
+  commands that would do otherwise. Second lock: a browser rule (Content-Security-Policy)
+  that only allows scripts from our own files.
+
+### D58. Two keys: one to change things, one to look
+- The kind of request decides, once, for the whole admin API: anything but reading needs the
+  admin key. A new endpoint can't forget to check.
+- `GUEST_LOGIN` offers visitors a button that signs them in with the viewer key.
+- **Rejected: user accounts with passwords.** Resets, sessions, lockouts: a lot of work that
+  nobody asked for. A real company would connect its single sign-on here.
+
+### D59. Reports are shared, and may not take forever
+- Everybody who opens the dashboard within five seconds gets the same report, so ten open
+  pages cost one query. No report may run longer than 15 seconds.
+- **Measured with 1 million traces** on a small 2-core machine: last hour 0.08 s, 24 hours
+  0.9 s, 7 days 2.6 s, 30 days 13 s. So at ten times the traffic, the long reports are the
+  first thing to get too slow, not the gateway. The cure is a small table of hourly sums.

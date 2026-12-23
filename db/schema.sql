@@ -50,3 +50,38 @@ CREATE TABLE IF NOT EXISTS routes (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (team_id, name)
 );
+
+-- One row per LLM request: its life story. Written by the trace worker, never by the gateway.
+-- No foreign key to teams on purpose: a trace must be storable whatever happens to the team,
+-- and history should survive when a team is deleted (that's also why the name is copied).
+CREATE TABLE IF NOT EXISTS traces (
+    id                UUID PRIMARY KEY,           -- made by the gateway; filing twice changes nothing
+    created_at        TIMESTAMPTZ NOT NULL,
+    team_id           UUID NOT NULL,
+    team_name         TEXT NOT NULL,
+    key_id            UUID,
+    session_id        TEXT,                       -- groups the calls of one agent run
+    route             TEXT,
+    policy            TEXT,
+    requested_model   TEXT,
+    stream            BOOLEAN NOT NULL,
+    provider          TEXT,                       -- NULL: refused before any provider was asked
+    model             TEXT,
+    status            INTEGER NOT NULL,           -- 200 ok, 4xx refused, 499 client left, 5xx failed
+    error_code        TEXT,
+    prompt_tokens     INTEGER NOT NULL,
+    completion_tokens INTEGER NOT NULL,
+    cost_inr          NUMERIC(14, 6) NOT NULL,
+    latency_ms        REAL NOT NULL,              -- from the request to the last piece of the answer
+    first_words_ms    REAL,                       -- streams: until the client saw something
+    overhead_ms       REAL,                       -- our own share, without waiting for providers
+    cache             TEXT NOT NULL,              -- off, miss, hit
+    fallback          BOOLEAN NOT NULL,
+    attempts          JSONB NOT NULL,
+    guardrails        JSONB NOT NULL,
+    request           JSONB,                      -- personal details already hidden
+    response          JSONB
+);
+CREATE INDEX IF NOT EXISTS traces_time_idx ON traces (created_at DESC);
+CREATE INDEX IF NOT EXISTS traces_team_time_idx ON traces (team_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS traces_session_idx ON traces (session_id) WHERE session_id IS NOT NULL;

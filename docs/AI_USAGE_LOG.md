@@ -56,3 +56,12 @@ server, where the keys are.
 | Weakness in AI's earlier code | One request with half a character could switch off all providers for everybody | Reproduced with a script first, then fixed (D48) and covered by tests |
 | Outdated rule | Claude Sonnet 5.6 no longer accepts forced tool use; found in the official migration guide | Adapter changed (D50), new test |
 | Are the tests any good? | Broke a copy of the code in ten ways | All ten were caught |
+
+## M7: traces, dashboard and admin pages (23 Dec 2026)
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Queue, trace worker, reports | Wrote them, with alternatives in DECISIONS.md (D51–D55, D59) | Tests for a crash before confirming, a database that is away, an unreadable note; totals compared with sums added up by hand |
+| Control room | Designed and wrote the page (D56–D58) | Clicked through in a real browser by a script: 26 checks, also with hostile input (a team name and a message that contain scripts) |
+| Bugs in AI's own page | The team menu jumped to the last team; the address was wrong after leaving an open request; a table view was lost at every refresh | All found by looking at screenshots and by the click-through; fixed |
+| How far does it scale? | Filled a practice database with 1 million invented traces and measured | Numbers in D59 |

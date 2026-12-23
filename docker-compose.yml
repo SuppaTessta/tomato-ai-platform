@@ -1,10 +1,23 @@
 # The whole platform on one machine:  docker compose up -d --build
 #
 #  internet -> caddy (HTTPS) --/v1/*--> gateway  (data plane, hot path)
-#                            \--else--> control  (control plane, eval hooks, admin later)
-#  gateway/control -> postgres (pgvector)   gateway -> redis
+#                            \--else--> control  (control room, admin API, test hooks)
+#  gateway -> redis queue -> trace-worker -> postgres
 #
-# Later steps add: trace-worker, eval-runner and the refund agent.
+# Later steps add: eval-runner and the refund agent.
+
+# What all our own programs have in common. "&app" gives it a name, "<<: *app" copies it in.
+x-app: &app
+  build: .
+  image: tomato-ai-platform        # built once, used by every service below
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://${POSTGRES_USER:-tomato}:${POSTGRES_PASSWORD}@postgres:5432/tomato
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_started}
+  restart: unless-stopped          # after a crash or a reboot, start again by itself
 
 services:
   postgres:
@@ -27,29 +40,18 @@ services:
     restart: unless-stopped
 
   gateway:
-    build: .
+    <<: *app
     command: ["uvicorn", "tomato.gateway.app:app", "--host", "0.0.0.0", "--port", "8000",
               "--workers", "2", "--proxy-headers"]
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-tomato}:${POSTGRES_PASSWORD}@postgres:5432/tomato
-      REDIS_URL: redis://redis:6379/0
-    depends_on:
-      postgres: {condition: service_healthy}
-      redis: {condition: service_started}
-    restart: unless-stopped
 
   control:
-    build: .
+    <<: *app
     command: ["uvicorn", "tomato.control.app:app", "--host", "0.0.0.0", "--port", "8001",
               "--proxy-headers"]
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-tomato}:${POSTGRES_PASSWORD}@postgres:5432/tomato
-      REDIS_URL: redis://redis:6379/0
-    depends_on:
-      postgres: {condition: service_healthy}
-    restart: unless-stopped
+
+  trace-worker:
+    <<: *app
+    command: ["python", "-m", "tomato.workers.traces"]
 
   caddy:
     image: caddy:2

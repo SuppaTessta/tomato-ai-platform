@@ -5,7 +5,10 @@ gateway keep working, because the gateway reads what it needs from the
 database directly.
 
 Endpoints:
+  /                          the control room: the web page in tomato/control/static
   /api/admin/...             teams, keys, budgets, routes     (needs ADMIN_TOKEN)
+  /api/admin/metrics, traces the dashboard's numbers          (ADMIN_TOKEN or VIEWER_TOKEN)
+  GET  /api/guest            the read-only key, for visitors  (needs GUEST_LOGIN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
   GET  /healthz
@@ -14,19 +17,23 @@ Endpoints:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import redis.asyncio as aioredis
 from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
-from tomato.control import admin
+from tomato.control import admin, observability
 from tomato.db import apply_schema, create_pool
+from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import create_team_with_key, eval_team_name
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    hide_personal_details_in_logs()
     settings = get_settings()
     app.state.settings = settings
     app.state.pool = await create_pool(settings.database_url)
@@ -34,6 +41,7 @@ async def lifespan(app: FastAPI):
     app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
                                         socket_timeout=0.5, socket_connect_timeout=0.5)
     app.state.budgets = BudgetTracker(app.state.redis)
+    app.state.reports = observability.SharedAnswers(settings.report_seconds)
     yield
     await app.state.redis.aclose()
     await app.state.pool.close()
@@ -41,6 +49,25 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Tomato Control Plane", lifespan=lifespan)
 app.include_router(admin.router)
+app.include_router(observability.router)
+
+
+@app.middleware("http")
+async def protect_the_page(request: Request, call_next):
+    """Rules for the browser. The first one matters most: only scripts from our own files may run.
+
+    Traces show text that strangers typed. The page never treats it as HTML, and if we ever
+    slipped up there, the browser itself would still refuse to run a script hidden in it.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("Content-Security-Policy", (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    # Pages: "ask me if it changed", so a new version shows at once. Data: never keep a copy.
+    api = request.url.path.startswith("/api/")
+    response.headers.setdefault("Cache-Control", "no-store" if api else "no-cache")
+    return response
 
 
 def require_eval_hooks(request: Request) -> None:
@@ -52,6 +79,15 @@ def require_eval_hooks(request: Request) -> None:
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
+
+
+@app.get("/api/guest")
+async def guest_key(request: Request):
+    """Lets visitors look around with one click. Hands out the read-only key, never the admin key."""
+    settings = request.app.state.settings
+    if not (settings.guest_login and settings.viewer_token):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return {"key": settings.viewer_token}
 
 
 @app.post("/api/eval/team")
@@ -85,3 +121,7 @@ async def eval_providers(request: Request):
     if request.app.state.settings.mock_provider_enabled and not names:
         names = [p.name for p in request.app.state.settings.providers()]
     return {"providers": names}
+
+
+# Last, because "/" matches every path: whatever isn't an endpoint above is looked up as a file.
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="control room")

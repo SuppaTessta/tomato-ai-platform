@@ -1,16 +1,10 @@
 """Admin API: manage teams, API keys, budgets and routes.
 
-Every endpoint needs  Authorization: Bearer <ADMIN_TOKEN>.
-
-A note on "failing": rate limits fail OPEN (if in doubt, let the request
-through) because availability matters most there. Security checks must fail
-CLOSED (if in doubt, refuse). So if nobody has set a proper ADMIN_TOKEN, this
-API refuses everyone instead of being open to the world.
+Every endpoint needs  Authorization: Bearer <ADMIN_TOKEN>  (see access.py).
 """
 
 from __future__ import annotations
 
-import secrets
 from typing import Any, Literal
 from uuid import UUID
 
@@ -18,25 +12,14 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from tomato.control.access import check_access
 from tomato.security import hash_key, key_prefix, new_api_key
 from tomato.teams import create_team_with_key
 
 Policy = Literal["cheapest", "fastest", "best_quality"]
 
 
-def require_admin(request: Request) -> None:
-    expected = request.app.state.settings.admin_token
-    if not expected or expected == "change-me":
-        raise HTTPException(503, "Admin API is disabled: set a real ADMIN_TOKEN.")
-    given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    # compare_digest always takes the same time. A normal == stops at the first
-    # wrong letter, and that tiny time difference can be used to guess a secret
-    # one letter at a time.
-    if not secrets.compare_digest(given.encode(), expected.encode()):
-        raise HTTPException(401, "Invalid admin token.")
-
-
-router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
 
 
 # Pydantic models describe what a valid request looks like. FastAPI checks every

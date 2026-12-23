@@ -52,6 +52,14 @@ class Settings:
     # The mock providers are for local tests only. Never enable them on the live server.
     mock_provider_enabled: bool = field(default_factory=lambda: _bool("MOCK_PROVIDER_ENABLED"))
     admin_token: str = field(default_factory=lambda: os.getenv("ADMIN_TOKEN", ""), repr=False)
+    # May look at the dashboard and the traces, but can't change or create anything.
+    viewer_token: str = field(default_factory=lambda: os.getenv("VIEWER_TOKEN", ""), repr=False)
+    # Offer visitors a "look around" button that signs them in with the viewer token.
+    guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
+    # How long traces are kept.
+    trace_days: int = _setting("TRACE_DAYS", "60", int)
+    # Visitors who open the dashboard within this many seconds share one report.
+    report_seconds: float = _setting("REPORT_SECONDS", "5", float)
     # Providers charge in dollars, Tomato budgets in rupees. Rate of 22 Dec 2026.
     usd_inr: float = _setting("USD_INR", "92.4", float)
 
