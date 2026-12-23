@@ -146,24 +146,24 @@ async def test_gemini_hidden_thinking_is_counted():
     # Numbers from a real report: 15 in, 18 visible, 175 in total, so 142 hidden.
     p = make_provider("gemini", openai_reply("ok", {
         "prompt_tokens": 15, "completion_tokens": 18, "total_tokens": 175}))
-    out = await p.chat({"model": "gemini-3.8-flash", "messages": HI, "max_tokens": 50,
+    out = await p.chat({"model": "gemini-3.5-flash-lite", "messages": HI, "max_tokens": 50,
                         "temperature": 0})
     assert out["usage"]["completion_tokens"] == 160
     assert out["usage"]["completion_tokens_details"] == {"reasoning_tokens": 142}
-    assert p.sent[0]["reasoning_effort"] == "low"            # the least this model can do
-    assert p.sent[0]["max_tokens"] == 2050 and p.sent[0]["temperature"] == 0
+    assert p.sent[0]["reasoning_effort"] == "minimal"        # the least this model can do
+    assert p.sent[0]["max_tokens"] == 1050 and p.sent[0]["temperature"] == 0
 
 
 async def test_gemini_is_not_asked_for_a_level_it_refuses():
     p = make_provider("gemini", openai_reply("ok", {}))
-    await p.chat({"model": "gemini-3.8-flash", "messages": HI, "reasoning_effort": "minimal"})
-    assert p.sent[0]["reasoning_effort"] == "low"
+    await p.chat({"model": "gemini-3.5-flash-lite", "messages": HI, "reasoning_effort": "none"})
+    assert p.sent[0]["reasoning_effort"] == "minimal"
 
 
 async def test_openrouter_has_its_own_name_for_thinking():
     p = make_provider("openrouter", openai_reply("ok", {}))
-    await p.chat({"model": "openai/gpt-5-mini", "messages": HI})
-    assert p.sent[0]["reasoning"] == {"effort": "minimal"}
+    await p.chat({"model": "openrouter/free", "messages": HI})
+    assert p.sent[0]["reasoning"] == {"effort": "low"}
     assert "reasoning_effort" not in p.sent[0]
 
 
@@ -171,7 +171,7 @@ async def test_error_hidden_inside_a_200_reply_is_noticed():
     p = make_provider("openrouter", lambda _r: httpx.Response(200, json={
         "error": {"code": 502, "message": "upstream is down"}}))
     with pytest.raises(ProviderError) as e:
-        await p.chat({"model": "openai/gpt-5-mini", "messages": HI})
+        await p.chat({"model": "openrouter/free", "messages": HI})
     assert e.value.status == 502
 
 
@@ -201,7 +201,7 @@ async def test_auto_uses_the_cheapest_and_chaos_moves_on(gateway, api_key, real_
     assert r.headers["x-tomato-model"] == "claude-haiku-5-5"
     r = await gateway.post("/v1/chat/completions", json=body, headers={
         **auth(api_key), "X-Tomato-Chaos": "fail-provider=anthropic"})
-    assert r.status_code == 200 and r.headers["x-tomato-model"] == "gemini-3.5-flash-lite"
+    assert r.status_code == 200 and r.headers["x-tomato-model"] == "gemini-3.1-flash-lite"
 
 
 async def test_stream_that_dies_before_its_first_word_falls_back(gateway, api_key, real_adapters):

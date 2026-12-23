@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 import uuid
 from datetime import datetime
@@ -85,7 +86,7 @@ class ChatCall:
         self.state = request.app.state
         self.trace = Trace()
         self.redactor = Redactor()
-        self.executor = Executor(self.state.settings, self.state.breaker, self.state.latency)
+        self.executor = Executor(self.state.settings, self.state.breaker, self.state.rests, self.state.latency)
         self.chaos = parse_chaos(request.headers.get("x-tomato-chaos"))
         self.rate: RateDecision | None = None
         self.team: dict[str, Any] = {}
@@ -284,8 +285,9 @@ class ChatCall:
         self.trace.attempts += [a.as_dict() for a in e.attempts]
         if isinstance(e, ClientRequestError):
             return Refusal(e.error.status or 400, str(e.error), code="provider_rejected_request")
+        back = {} if e.back_in_s is None else {"Retry-After": str(math.ceil(e.back_in_s))}
         return Refusal(503, "All providers failed for this request.", "provider_error", "all_providers_failed",
-                       extra={"attempts": self.trace.attempts})
+                       back, extra={"attempts": self.trace.attempts})
 
     def _answered(self, target: Target, attempts: list[Attempt]) -> None:
         self.answered_by = target

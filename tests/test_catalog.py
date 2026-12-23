@@ -20,10 +20,14 @@ def test_cost_formula():
     assert cost_inr("mock-a", "mock-a-model", M // 2, M // 4, 100) == pytest.approx(15)
 
 
-def test_known_price_change_happens_by_itself():
-    # Google doubles this price on 1 January 2027, while the live link must stay up.
+def test_known_price_change_happens_by_itself(monkeypatch):
+    # Google doubles a price like this on 1 January 2027, while the live link must stay up.
+    changing = catalog.Model("changing", quality=1, prices=(
+        catalog.Price(date(2026, 1, 1), 0.75, 3.75), catalog.Price(date(2027, 1, 1), 1.50, 7.50)))
+    monkeypatch.setitem(catalog.CATALOG, "gemini", (changing,))
+
     def price(day):
-        return cost_inr("gemini", "gemini-3.8-flash", M, 0, 1, on=day)
+        return cost_inr("gemini", "changing", M, 0, 1, on=day)
     assert price(date(2026, 12, 31)) == pytest.approx(0.75)
     assert price(date(2027, 1, 1)) == pytest.approx(1.50)
 
@@ -43,8 +47,8 @@ def test_unknown_model_is_billed_like_an_expensive_one():
     (("anthropic", "claude-haiku-5-5"), None, "none"),       # cheapest and fastest by default
     (("anthropic", "claude-haiku-5-5"), "minimal", "none"),  # nearest level it has
     (("anthropic", "claude-sonnet-5-6"), "none", "low"),     # can't stop thinking entirely
-    (("gemini", "gemini-3.8-flash"), "xhigh", "high"),
-    (("gemini", "gemini-3.8-flash"), "banana", "low"),       # nonsense = the default
+    (("gemini", "gemini-3.5-flash-lite"), "xhigh", "high"),
+    (("gemini", "gemini-3.5-flash-lite"), "banana", "minimal"),  # nonsense = the default
     (("anthropic", "a-new-model"), "high", "high"),          # unknown: pass the wish along
 ])
 def test_thinking_level_is_one_the_model_accepts(model, asked, got):
@@ -56,24 +60,36 @@ def everyone():
     return {n: make_provider(n, None) for n in ("gemini", "openrouter", "anthropic")}
 
 
+HAIKU, SONNET, OLD, NEW, SPARE = ("claude-haiku-5-5", "claude-sonnet-5-6", "gemini-3.1-flash-lite",
+                                  "gemini-3.5-flash-lite", "openrouter/free")
+
+
 @pytest.mark.parametrize("policy, expected", [
-    ("cheapest", ["claude-haiku-5-5", "openai/gpt-5-mini", "gemini-3.5-flash-lite"]),
-    ("best_quality", ["claude-sonnet-5-6", "gemini-3.8-flash", "openai/gpt-5-mini"]),
+    ("cheapest", [HAIKU, OLD, NEW, SONNET, SPARE]),
+    ("best_quality", [SONNET, NEW, HAIKU, OLD, SPARE]),
+    ("fastest", [OLD, SONNET, NEW, HAIKU, SPARE]),
 ])
 def test_order_of_models_per_policy(everyone, policy, expected):
-    chain = candidates("auto", policy, everyone)
-    assert [t.model for t in chain] == expected
-    assert len({t.provider.name for t in chain}) == 3        # each company once
+    # First the best model of each company, then their other models. The spare comes last under
+    # every policy, although it costs nothing and nobody has timed it yet.
+    speed = {f"gemini/{OLD}": 650, f"gemini/{NEW}": 700, f"anthropic/{SONNET}": 800, f"anthropic/{HAIKU}": 900}
+    assert [t.model for t in candidates("auto", policy, everyone, speed)] == expected
 
 
 def test_pinned_model_goes_first_and_keeps_its_backups(everyone):
-    for name in ("gemini/gemini-3.8-flash", "gemini-3.8-flash"):
+    for name in ("gemini/gemini-3.5-flash-lite", "gemini-3.5-flash-lite"):
         chain = candidates(name, "cheapest", everyone)
-        assert [t.model for t in chain] == ["gemini-3.8-flash", "claude-haiku-5-5",
-                                            "openai/gpt-5-mini"]
+        assert [t.model for t in chain] == [NEW, HAIKU, OLD, SONNET, SPARE]
         assert chain[0].pinned and not chain[1].pinned
     # OpenRouter's model names contain a slash themselves.
-    assert candidates("openai/gpt-5-mini", "cheapest", everyone)[0].provider.name == "openrouter"
+    for name in ("openrouter/free", "openrouter/openrouter/free"):
+        chain = candidates(name, "cheapest", everyone)
+        assert (chain[0].provider.name, chain[0].model) == ("openrouter", SPARE)
+        assert [t.model for t in chain].count(SPARE) == 1
+
+
+def test_the_spare_costs_nothing():
+    assert typical_cost("openrouter", "openrouter/free") == 0
 
 
 def test_route_can_limit_the_companies(everyone):

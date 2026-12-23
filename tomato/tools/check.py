@@ -2,7 +2,7 @@
 
     docker compose run --rm gateway python -m tomato.tools.check
 
-It asks every configured model one tiny question. Then it puts pairs of questions through the
+It asks every configured model one tiny question. Then it puts 36 pairs of questions through the
 cache's locks: some mean the same, some only look alike. Costs less than one rupee.
 """
 
@@ -19,23 +19,51 @@ from tomato.gateway.cache import judge_question, may_mean_the_same
 from tomato.gateway.routing import candidates
 from tomato.providers import build_providers
 
-# (question, question, may they share one answer?)
-PAIRS = [
-    ("How do I cancel my order?", "I want to cancel my order, what do I have to do?", True),
-    ("Where is my food?", "My food hasn't arrived yet, where is it?", True),
-    ("Do you deliver after midnight?", "Can I order something at 1 in the night?", True),
-    ("How long does a refund take?", "When will I get my refund?", True),
-    ("What is the capital of France?", "Tell me the capital city of France", True),
-    ("Mera refund kab aayega?", "When will my refund come?", True),
-    ("What is the capital of France?", "What is the capital of Germany?", False),
-    ("How do I cancel my order?", "How do I track my order?", False),
-    ("Is the biryani served with raita?", "Is the biryani served without raita?", False),
-    ("Refund for order 123", "Refund for order 456", False),
-    ("Show me veg pizzas under 200", "Show me veg pizzas under 500", False),
-    ("Can I pay in cash?", "Can I pay by card?", False),
-    ("Is the paneer tikka spicy?", "Is the chicken tikka spicy?", False),
-    ("How do I add a tip?", "How do I remove a tip?", False),
+# Questions like Tomato's customers ask them. The same thing in other words:
+SAME = [
+    ("How do I cancel my order?", "I want to cancel my order, what do I have to do?"),
+    ("Where is my food?", "My food hasn't arrived yet, where is it?"),
+    ("Do you deliver after midnight?", "Can I order something at 1 in the night?"),
+    ("How long does a refund take?", "When will I get my refund?"),
+    ("What is the capital of France?", "Tell me the capital city of France"),
+    ("Mera refund kab aayega?", "When will my refund come?"),
+    ("Order kaise cancel kare?", "How to cancel an order?"),
+    ("How can I change my delivery address?", "I need to update the address of my order"),
+    ("My payment failed, what now?", "The payment went wrong, what should I do?"),
+    ("How do I talk to a person?", "Can I speak to a human agent?"),
+    ("What is Tomato Gold?", "Can you explain what Tomato Gold is?"),
+    ("Is there a delivery fee?", "Do I have to pay for the delivery?"),
+    ("Can I schedule an order for tomorrow?", "Is it possible to order now for tomorrow?"),
+    ("Where can I rate a restaurant?", "How do I leave a review for a restaurant?"),
+    ("What should I do if my food is cold?", "My food arrived cold, what can I do?"),
+    ("Do you have Jain food?", "Which Jain dishes can I order?"),
 ]
+# Almost the same words, but one answer would be wrong for the other question:
+DIFFERENT = [
+    ("What is the capital of France?", "What is the capital of Germany?"),
+    ("How do I cancel my order?", "How do I track my order?"),
+    ("Is the biryani served with raita?", "Is the biryani served without raita?"),
+    ("Refund for order 123", "Refund for order 456"),
+    ("Show me veg pizzas under 200", "Show me veg pizzas under 500"),
+    ("Can I pay in cash?", "Can I pay by card?"),
+    ("Is the paneer tikka spicy?", "Is the chicken tikka spicy?"),
+    ("How do I add a tip?", "How do I remove a tip?"),
+    ("How do I change my delivery address?", "How do I change my phone number?"),
+    ("Is the delivery free?", "Is the dessert free?"),
+    ("How do I cancel my Gold membership?", "How do I cancel my order?"),
+    ("When does the restaurant open?", "When does the restaurant close?"),
+    ("Can I get a refund for a late order?", "Can I get a refund for a wrong order?"),
+    ("Is paneer vegetarian?", "Is paneer vegan?"),
+    ("How do I log in?", "How do I log out?"),
+    ("Do you deliver to Howrah?", "Do you deliver to Salt Lake?"),
+    ("Translate good morning to Hindi", "Translate good morning to Bengali"),
+    ("What is the minimum order?", "What is the maximum order?"),
+    ("Who won the match yesterday?", "Who won the match today?"),
+    ("What is the capital of Australia?", "What is the largest city in Australia?"),
+]
+
+
+LIMIT = 0.85          # the default of a new team (cache_threshold in db/schema.sql)
 
 
 async def check_models(settings, providers) -> None:
@@ -66,12 +94,14 @@ async def check_cache(settings, providers) -> None:
         return bool(re.fullmatch(r"\W*yes\W*", r["choices"][0]["message"].get("content") or "", re.IGNORECASE))
 
     print(f"\nCACHE  embeddings: {embedder.model}\n  should  similarity  numbers+not  judge  result")
-    for a, b, same in PAIRS:
+    seen: list[tuple[bool, float, bool]] = []     # (may they share an answer?, similarity, did both other locks open?)
+    for (a, b), same in [*((pair, True) for pair in SAME), *((pair, False) for pair in DIFFERENT)]:
         try:
             (va, _), (vb, _) = await asyncio.gather(embedder.embed(a), embedder.embed(b))
             closeness, cheap = sum(x * y for x, y in zip(va, vb)), may_mean_the_same(a, b)
             verdict = await judge(a, b)
-            hit = cheap and verdict and closeness >= 0.85
+            hit = cheap and verdict and closeness >= LIMIT
+            seen.append((same, closeness, cheap and verdict))
             result = "right" if hit == same else "WRONG ANSWER SERVED" if hit else "missed a shortcut"
             print(f"  {'hit' if same else 'miss':6}  {closeness:10.3f}  {'pass' if cheap else 'stop':11}  {'yes' if verdict else 'no':5}  "
                   f"{result:20} {a}  |  {b}")
@@ -79,6 +109,23 @@ async def check_cache(settings, providers) -> None:
             print(f"  FAILED  {str(e) or repr(e)}"[:200])
             break
     await embedder.aclose()
+    print(summary(seen), end="")
+
+
+def summary(seen: list[tuple[bool, float, bool]]) -> str:
+    """What each limit would have done: with all locks, and if closeness alone decided."""
+    if not any(s for s, _, _ in seen) or all(s for s, _, _ in seen):
+        return ""
+    ranges = {same: [c for s, c, _ in seen if s is same] for same in (True, False)}
+    lines = [f"  the same meaning: {len(ranges[True])} pairs, similarity {min(ranges[True]):.3f} to {max(ranges[True]):.3f}",
+             f"  another meaning:  {len(ranges[False])} pairs, similarity {min(ranges[False]):.3f} to {max(ranges[False]):.3f}",
+             "  limit  shortcuts found  wrong answers  wrong answers without the other locks"]
+    for limit in (0.80, 0.85, 0.90, 0.95):
+        found = sum(s and c >= limit and others for s, c, others in seen)
+        wrong = sum(not s and c >= limit and others for s, c, others in seen)
+        alone = sum(not s and c >= limit for s, c, _ in seen)
+        lines.append(f"  {limit:.2f}   {found:2} of {len(ranges[True]):<10}  {wrong:<13}  {alone}")
+    return "\n".join(lines) + "\n"
 
 
 async def main() -> None:

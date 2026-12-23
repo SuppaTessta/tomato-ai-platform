@@ -51,6 +51,7 @@ class Model:
     # policy. The eval runner (M6) is how we check it with evidence.
     quality: int
     prices: tuple[Price, ...]
+    spare: bool = False                  # always the last one we try, whatever the policy says
     efforts: tuple[str, ...] = ()        # thinking levels it accepts; () = we don't know
     default_effort: str | None = None    # what we ask for when the client doesn't say
     thinking_room: int = 0               # extra output tokens reserved for hidden notes
@@ -82,7 +83,10 @@ def thinks_hard(effort: str | None) -> bool:
 # Prices checked on 22 Dec 2026:
 #   https://platform.claude.com/docs/en/about-claude/pricing
 #   https://ai.google.dev/gemini-api/docs/pricing   (paid tier)
-#   https://openrouter.ai/openai/gpt-5-mini
+#
+# Google's bigger Flash models are not on the menu. Measured on 24 Dec 2026 with a free key, five
+# questions each: 3.5 and 3.6 took 11 to 16 seconds and failed twice each, 3.7 and 3.8 never answered
+# ("high demand"). Both Flash-Lite models answered every time, in about a second.
 _2026 = date(2026, 1, 1)
 CATALOG: dict[str, tuple[Model, ...]] = {
     "anthropic": (
@@ -97,17 +101,18 @@ CATALOG: dict[str, tuple[Model, ...]] = {
               thinking_room=8_000, can_force_tools=False),
     ),
     "gemini": (
+        # A free key may ask each of them 15 times a minute. Two models, two allowances (rests.py).
+        # "minimal" instead of "low" thinking: 40 tokens instead of 170 for a one-sentence answer.
+        Model("gemini-3.1-flash-lite", quality=1, prices=(Price(_2026, 0.25, 1.50),),
+              efforts=("minimal", "low", "medium", "high"), default_effort="minimal", thinking_room=1_000),
         Model("gemini-3.5-flash-lite", quality=2, prices=(Price(_2026, 0.30, 2.50),),
-              efforts=("low", "medium", "high"), default_effort="low", thinking_room=2_000),
-        # Google doubles this price on 1 January 2027.
-        Model("gemini-3.8-flash", quality=4,
-              prices=(Price(_2026, 0.75, 3.75), Price(date(2027, 1, 1), 1.50, 7.50)),
-              efforts=("low", "medium", "high"), default_effort="low", thinking_room=2_000),
+              efforts=("minimal", "low", "medium", "high"), default_effort="minimal", thinking_room=1_000),
     ),
     "openrouter": (
-        Model("openai/gpt-5-mini", quality=3, prices=(Price(_2026, 0.25, 2.00),),
-              efforts=("minimal", "low", "medium", "high"), default_effort="minimal",
-              thinking_room=1_000),
+        # Any free model that is up right now; OpenRouter picks one. Costs nothing, but without
+        # credits it allows only 20 requests a minute and 50 a day. So it is our spare.
+        Model("openrouter/free", quality=1, prices=(Price(_2026, 0, 0),), spare=True,
+              efforts=("low", "medium", "high"), default_effort="low", thinking_room=2_000),
     ),
     # Fake models for tests (see providers/mock.py).
     "mock-a": (Model("mock-a-model", quality=1, prices=(Price(_2026, 0.10, 0.40),)),),

@@ -207,5 +207,5 @@ async def test_error_body_lists_attempts_as_json(gateway, api_key):
                            headers=auth(api_key))
     assert r.status_code == 503
     attempts = r.json()["error"]["attempts"]
-    assert [a["provider"] for a in attempts] == ["mock-a", "mock-a", "mock-b", "mock-b"]
+    assert [a["model"] for a in attempts] == ["mock-a-model"] * 2 + ["mock-b-model"] * 2 + ["mock-b-pro"]
     json.dumps(attempts)  # must be plain JSON for the trace store later

@@ -222,3 +222,12 @@ async def test_test_runs_have_their_own_team_a_fresh_key_and_no_cache(lab):
         note, = await notes_of(run)
         assert note["id"] == run["results"][0]["trace_id"] and note["team_name"] == "Evals" and note["prompt"] == lab.name
         assert note["cache"] == "off"                        # a saved answer would say nothing about the model
+
+
+async def test_the_spare_is_not_offered_for_comparisons(control, monkeypatch):
+    # OpenRouter's free router is a different model every time, so a score for it would mean nothing.
+    for name in ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.setenv(name, "a-key")
+    models = (await control.get("/api/admin/models", headers=ADMIN)).json()["models"]
+    assert "anthropic/claude-haiku-5-5" in models
+    assert not [m for m in models if m.startswith("openrouter/")]

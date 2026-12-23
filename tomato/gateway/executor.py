@@ -1,21 +1,25 @@
 """Calling providers with retries, backoff, fallback and the circuit breaker.
 
-For each model in the chain (best first, each from a different company):
+For each model in the chain (best first; see routing.py):
 
   1. Chaos header names it?      -> pretend it failed, move on.
-  2. Circuit breaker open?       -> skip it instantly, move on.
-  3. Call it. What happened?
+  2. Asked for a break?          -> skip it instantly, move on (see rests.py).
+  3. Circuit breaker open?       -> skip it instantly, move on.
+  4. Call it. What happened?
        success                   -> done.
-       busy/broken (429/5xx)     -> wait a little (backoff), try the SAME one once
+       busy (429)                -> let this MODEL rest as long as it asks, move on. Only if
+                                    it asks for a moment, wait and try the same one again.
+       broken (5xx)              -> wait a little (backoff), try the SAME one once
                                     more, then move on.
        timeout                   -> move on (we have waited long enough already).
        "bad request" (400)       -> get ONE second opinion from the next provider. If
                                     it refuses too, the request really is bad: stop
                                     and tell the client.
        anything else             -> move on.
+     "Move on" also skips the company's other models, unless only this one was the problem.
 
-If every provider was skipped only because its breaker was open, we try them
-once anyway (last resort) instead of failing without having tried anything.
+If nobody was left, there are two last resorts, because failing without having tried is worse:
+the providers whose breaker was open, and a short nap until the first resting model is back.
 
 Every step is written down as an `Attempt`. Those become the trace (M7) and
 the X-Tomato-Attempts / X-Tomato-Fallback response headers.
@@ -33,8 +37,10 @@ from tomato import catalog
 from tomato.config import Settings
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.latency import LatencyTracker
+from tomato.gateway.rests import RestingModels
 from tomato.gateway.routing import Target
 from tomato.providers import ProviderError
+from tomato.providers.base import queue_time_s
 
 T = TypeVar("T")
 
@@ -50,7 +56,8 @@ class Attempt:
     latency_ms: int = 0
     status: int | None = None
     error: str | None = None
-    reason: str | None = None   # "chaos", "circuit_open", "last_resort"
+    reason: str | None = None   # "chaos", "resting", "circuit_open", "last_resort"
+    queued_ms: int | None = None          # part of latency_ms: the wait for a free place (slots.py)
     then_waited_ms: int | None = None     # the pause before trying the same provider again
 
     def as_dict(self) -> dict[str, Any]:
@@ -67,9 +74,10 @@ class ClientRequestError(Exception):
 
 
 class AllProvidersFailed(Exception):
-    def __init__(self, attempts: list[Attempt]):
+    def __init__(self, attempts: list[Attempt], back_in_s: float | None = None):
         super().__init__("all providers failed")
         self.attempts = attempts
+        self.back_in_s = back_in_s            # when the first resting model is back, if any rests
 
 
 def parse_chaos(header: str | None) -> set[str]:
@@ -109,9 +117,10 @@ def _has_words(chunk: dict[str, Any]) -> bool:
 
 
 class Executor:
-    def __init__(self, settings: Settings, breaker: CircuitBreaker, latency: LatencyTracker):
+    def __init__(self, settings: Settings, breaker: CircuitBreaker, rests: RestingModels, latency: LatencyTracker):
         self.settings = settings
         self.breaker = breaker
+        self.rests = rests
         self.latency = latency
         # Seconds this request has spent waiting for others (providers, and pauses before a
         # retry). The rest of its time is our own overhead. One Executor serves one request.
@@ -120,11 +129,13 @@ class Executor:
     async def _run(self, targets: list[Target], chaos: set[str],
                    call: Callable[[Target], Awaitable[T]]) -> tuple[Target, T, list[Attempt]]:
         attempts: list[Attempt] = []
-        skipped: list[Target] = []
+        given_up: set[str] = set()                # companies that can't help with this request
+        skipped: list[Target] = []                # because their circuit is open
+        resting: list[tuple[float, Target]] = []  # busy models, and in how many seconds they are back
         refused: ProviderError | None = None      # the first "bad request" answer we got
 
         async def attempt(target: Target) -> tuple[T] | None:
-            """(value,) on success, None to move on to the next provider."""
+            """(value,) on success, None to move on to the next model."""
             nonlocal refused
             try:
                 return (await self._try_provider(target, call, attempts),)
@@ -133,23 +144,39 @@ class Executor:
                     if refused is not None:       # two companies agree: it IS the request
                         raise ClientRequestError(refused, attempts) from e
                     refused = e
+                if e.is_busy:
+                    resting.append((await self.rests.seconds_left(target.label), target))
+                if not e.only_this_model:
+                    given_up.add(target.provider.name)
                 return None
 
         for target in targets:
             name = target.provider.name
+            if name in given_up:
+                continue
             if name in chaos:
                 attempts.append(Attempt(name, target.model, ok=False, status=503,
                                         error="forced failure (X-Tomato-Chaos)", reason="chaos"))
+                given_up.add(name)
                 if self.settings.chaos_trips_breaker:
                     await self.breaker.record_failure(name)
+            elif left := await self.rests.seconds_left(target.label):
+                attempts.append(Attempt(name, target.model, ok=False, reason="resting"))
+                resting.append((left, target))
             elif not await self.breaker.allow(name):
                 attempts.append(Attempt(name, target.model, ok=False, reason="circuit_open"))
                 skipped.append(target)
+                given_up.add(name)
             elif done := await attempt(target):
                 return target, done[0], attempts
 
-        # Last resort: everything left was only skipped by open breakers.
+        back_in_s, first_back = min(resting, key=lambda r: r[0], default=(None, None))
+        if first_back and back_in_s <= self.settings.backoff_max_ms / 1000:
+            skipped.append(first_back)
         for target in skipped:
+            if target is first_back:
+                self.outside_s += back_in_s
+                await asyncio.sleep(back_in_s)
             attempts.append(Attempt(target.provider.name, target.model, ok=False,
                                     reason="last_resort"))
             if done := await attempt(target):
@@ -157,7 +184,7 @@ class Executor:
 
         if refused is not None:
             raise ClientRequestError(refused, attempts)
-        raise AllProvidersFailed(attempts)
+        raise AllProvidersFailed(attempts, back_in_s)
 
     async def _try_provider(self, target: Target, call: Callable[[Target], Awaitable[T]],
                             attempts: list[Attempt]) -> T:
@@ -165,6 +192,7 @@ class Executor:
         name = target.provider.name
         for attempt_no in range(self.settings.max_attempts_per_provider):
             started = time.perf_counter()
+            queue_time_s.set(0)
             try:
                 value = await call(target)
             except Exception as e:  # noqa: BLE001
@@ -175,14 +203,19 @@ class Executor:
                     name, f"unexpected error: {e!r}", retry_same=False)
                 attempts.append(Attempt(name, target.model, ok=False, status=err.status,
                                         latency_ms=int((time.perf_counter() - started) * 1000),
-                                        error=str(err)[:300]))
+                                        queued_ms=int(queue_time_s.get() * 1000) or None,
+                                        error=str(err)[:600]))
                 if err.counts_against_provider:
                     now_open = await self.breaker.record_failure(name)
                 else:
                     now_open = False
                     await self.breaker.release_probe(name)
                 last_try = attempt_no + 1 >= self.settings.max_attempts_per_provider
-                if not err.retry_same or err.is_client_error or now_open or last_try:
+                # Asked to wait longer than we would: trying again now would be useless.
+                too_long = (err.retry_after_s or 0) > self.settings.backoff_max_ms / 1000
+                if not err.retry_same or err.is_client_error or now_open or last_try or too_long:
+                    if err.is_busy:
+                        await self.rests.rest(target.label, err.retry_after_s)
                     raise err from (None if err is e else e)
                 pause = backoff_seconds(attempt_no, self.settings, err.retry_after_s)
                 attempts[-1].then_waited_ms = int(pause * 1000)
@@ -192,7 +225,8 @@ class Executor:
                 took = time.perf_counter() - started
                 self.outside_s += took
                 ms = int(took * 1000)
-                attempts.append(Attempt(name, target.model, ok=True, latency_ms=ms))
+                attempts.append(Attempt(name, target.model, ok=True, latency_ms=ms,
+                                        queued_ms=int(queue_time_s.get() * 1000) or None))
                 await self.breaker.record_success(name)
                 await self.latency.record(target.label, ms)
                 return value

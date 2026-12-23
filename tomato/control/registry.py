@@ -229,7 +229,8 @@ async def save_dataset(request: Request, name: str, body: DatasetIn):
 
 @router.get("/models")
 async def list_models(request: Request):
-    return {"models": [f"{p.name}/{m.name}" for p in request.app.state.settings.providers() for m in p.models]}
+    # Without the spare: it is a different model every time, so its score would mean nothing.
+    return {"models": [f"{p.name}/{m.name}" for p in request.app.state.settings.providers() for m in p.models if not m.spare]}
 
 
 @router.post("/evals", status_code=201)

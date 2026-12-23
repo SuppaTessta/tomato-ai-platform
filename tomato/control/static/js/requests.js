@@ -120,7 +120,7 @@ function story(t, showSession) {
 }
 
 // A small timeline: one bar for the gateway's own work, and one for every call to a provider.
-const NOT_CALLED = { chaos: "not called: chaos test", circuit_open: "not called: its circuit is open", last_resort: "last resort" };
+const NOT_CALLED = { chaos: "not called: chaos test", resting: "not called: too many requests just now", circuit_open: "not called: its circuit is open", last_resort: "last resort" };
 function steps(t) {
   const total = Math.max(t.latency_ms, 1);
   const place = ms => Math.min(1, ms / total) * 70 + "%"; // the last 30% are for the text behind a bar
@@ -135,8 +135,12 @@ function steps(t) {
       all.push(step(call.provider, now, 0, "var(--quiet)", NOT_CALLED[call.reason] || call.reason));
       continue;
     }
+    const queued = call.queued_ms || 0;
+    if (queued > 9) all.push(step(call.provider, now, queued, "var(--quiet)", `waited ${millis(queued)} for a free place`));
+    now += queued;
     const streamed = t.stream && call.ok && call === t.attempts.at(-1); // a stream lasts until the end
-    const took = streamed ? Math.max(call.latency_ms, total - now) : call.latency_ms || 0;
+    const alone = (call.latency_ms || 0) - queued;
+    const took = streamed ? Math.max(alone, total - now) : alone;
     const text = call.ok ? millis(took) : `${millis(took)}, failed (${call.status || "no answer"})`;
     all.push(step(call.provider, now, took, call.ok ? "var(--main)" : "var(--bad)", text));
     now += took + (call.then_waited_ms || 0);

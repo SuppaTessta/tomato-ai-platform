@@ -27,6 +27,7 @@ Response headers we add:
 from __future__ import annotations
 
 import asyncio
+import math
 from contextlib import asynccontextmanager
 from uuid import UUID
 
@@ -44,6 +45,7 @@ from tomato.gateway.chat import ChatCall, all_models
 from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.limits import RateLimiter
 from tomato.gateway.replies import openai_error
+from tomato.gateway.rests import RestingModels
 from tomato.gateway.trace import TraceSink
 from tomato.guardrails.topics import TopicGuard
 from tomato.logs import hide_personal_details_in_logs
@@ -66,6 +68,7 @@ async def lifespan(app: FastAPI):
     app.state.providers = build_providers(settings)
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
+    app.state.rests = RestingModels(app.state.redis)
     app.state.latency = LatencyTracker(app.state.redis)
     app.state.limiter = RateLimiter(app.state.redis)
     app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
@@ -152,11 +155,13 @@ async def list_models(request: Request):
 async def providers_health(request: Request):
     breaker: CircuitBreaker = request.app.state.breaker
     latency: LatencyTracker = request.app.state.latency
+    rests: RestingModels = request.app.state.rests
     providers = request.app.state.providers
     medians = await latency.medians(all_models(providers))
     return {"providers": [
         {"name": n, "circuit": await breaker.state(n),
-         "models": [{"name": m.name, "median_latency_ms": medians.get(f"{n}/{m.name}")}
+         "models": [{"name": m.name, "median_latency_ms": medians.get(f"{n}/{m.name}"),
+                     "resting_s": math.ceil(await rests.seconds_left(f"{n}/{m.name}"))}
                     for m in p.config.models]}
         for n, p in providers.items()]}
 
