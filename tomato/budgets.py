@@ -6,6 +6,7 @@ control plane SHOWS them to admins.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -69,13 +70,11 @@ class BudgetTracker:
         return (await self._usages(period or current_period(), team_id))[0]
 
     async def _usages(self, period: str, *team_ids: str) -> list[TeamUsage]:
-        """Several teams in one round trip: on the hot path every trip counts."""
-        pipe = self.redis.pipeline(transaction=False)
-        for team_id in team_ids:
-            pipe.hmget(self._key(team_id, period), "micro_inr", "prompt_tokens",
-                       "completion_tokens", "requests", "cache_lookups", "cache_hits")
+        rows = await asyncio.gather(*(
+            self.redis.hmget(self._key(team_id, period), "micro_inr", "prompt_tokens", "completion_tokens",
+                             "requests", "cache_lookups", "cache_hits") for team_id in team_ids))
         return [TeamUsage(period, int(micro or 0) / MICRO, *(int(n or 0) for n in counts))
-                for micro, *counts in await pipe.execute()]
+                for micro, *counts in rows]
 
     async def record(self, team_id: str, inr: float, prompt_tokens: int,
                      completion_tokens: int, requests: int = 1, cache: str | None = None) -> None:

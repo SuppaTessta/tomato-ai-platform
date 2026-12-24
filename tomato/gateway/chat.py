@@ -28,12 +28,13 @@ import uuid
 from datetime import datetime
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, Request
+from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from tomato import prompts
 from tomato.catalog import cost_inr, embedding_cost_inr
 from tomato.gateway.auth import authenticate
+from tomato.gateway.background import start_task
 from tomato.gateway.cache import MAX_ANSWER, Found, Question, read_question
 from tomato.gateway.executor import AllProvidersFailed, Attempt, ClientRequestError, Executor, parse_chaos
 from tomato.gateway.limits import RateDecision
@@ -53,15 +54,6 @@ MAX_BODY_BYTES = 10 * 1024 * 1024
 
 def all_models(providers: dict[str, Provider]) -> list[str]:
     return [f"{n}/{m.name}" for n, p in providers.items() for m in p.config.models]
-
-
-def start_task(app: FastAPI, coro) -> asyncio.Task:
-    """Run something as its own task, so that it finishes even if the request it came from
-    is cancelled. Python may throw away a task that nobody holds on to, hence the set."""
-    task = asyncio.create_task(coro)
-    app.state.background.add(task)
-    task.add_done_callback(app.state.background.discard)
-    return task
 
 
 def _parse(raw: bytes) -> Any:
@@ -86,7 +78,8 @@ class ChatCall:
         self.state = request.app.state
         self.trace = Trace()
         self.redactor = Redactor()
-        self.executor = Executor(self.state.settings, self.state.breaker, self.state.rests, self.state.latency)
+        self.executor = Executor(self.state.settings, self.state.breaker, self.state.rests, self.state.latency,
+                                 self.state.background)
         self.chaos = parse_chaos(request.headers.get("x-tomato-chaos"))
         self.rate: RateDecision | None = None
         self.team: dict[str, Any] = {}
@@ -131,16 +124,20 @@ class ChatCall:
         self.trace.session_id = (self.request.headers.get("x-tomato-session") or "")[:100] or None
 
     async def check_limits(self) -> None:
-        if self.team["rpm"] is not None:
-            self.rate = await self.state.limiter.hit(str(self.team["key_id"]), self.team["rpm"])
-            if not self.rate.allowed:
-                raise Refusal(429, f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
-                                   f"Try again in {self.rate.retry_after_s} s.",
-                              "rate_limit_error", "rate_limit_exceeded",
-                              {"Retry-After": str(self.rate.retry_after_s)})
-        over = await self.state.budgets.over_budget(self.team)
+        """Both questions at once, so that they share a trip to Redis (see redis_trips.py)."""
+        self.rate, over = await asyncio.gather(self._count_this_request(), self.state.budgets.over_budget(self.team))
+        if self.rate and not self.rate.allowed:
+            raise Refusal(429, f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
+                               f"Try again in {self.rate.retry_after_s} s.",
+                          "rate_limit_error", "rate_limit_exceeded",
+                          {"Retry-After": str(self.rate.retry_after_s)})
         if over:
             raise Refusal(429, over, "insufficient_quota", "budget_exceeded")
+
+    async def _count_this_request(self) -> RateDecision | None:
+        if self.team["rpm"] is None:
+            return None
+        return await self.state.limiter.hit(str(self.team["key_id"]), self.team["rpm"])
 
     async def read_form(self) -> None:
         raw = await self.request.body()
@@ -457,7 +454,7 @@ class ChatCall:
             # `finally` also runs when the client hangs up half-way, so a team can't dodge its
             # budget by disconnecting early. In that case this function is being cancelled, so
             # the bookkeeping runs as its own task.
-            closing = start_task(self.request.app, close_the_books())
+            closing = start_task(self.state.background, close_the_books())
             await rest.aclose()
         await closing                             # normal ending: be sure it's counted before "done"
         yield b"data: [DONE]\n\n"
@@ -512,7 +509,7 @@ class ChatCall:
     def finish(self, status: int, error_code: str | None = None) -> None:
         self.trace.status, self.trace.error_code = status, error_code
         self.trace.latency_ms = self.trace.elapsed_ms()
-        start_task(self.request.app, self._paperwork())
+        start_task(self.state.background, self._paperwork())
 
     async def _paperwork(self) -> None:
         """After the hot path: nobody is waiting for this any more."""

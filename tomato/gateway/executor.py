@@ -35,6 +35,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 
 from tomato import catalog
 from tomato.config import Settings
+from tomato.gateway.background import start_task
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.rests import RestingModels
@@ -117,11 +118,13 @@ def _has_words(chunk: dict[str, Any]) -> bool:
 
 
 class Executor:
-    def __init__(self, settings: Settings, breaker: CircuitBreaker, rests: RestingModels, latency: LatencyTracker):
+    def __init__(self, settings: Settings, breaker: CircuitBreaker, rests: RestingModels, latency: LatencyTracker,
+                 background: set[asyncio.Task]):
         self.settings = settings
         self.breaker = breaker
         self.rests = rests
         self.latency = latency
+        self.background = background
         # Seconds this request has spent waiting for others (providers, and pauses before a
         # retry). The rest of its time is our own overhead. One Executor serves one request.
         self.outside_s = 0.0
@@ -160,10 +163,12 @@ class Executor:
                 given_up.add(name)
                 if self.settings.chaos_trips_breaker:
                     await self.breaker.record_failure(name)
-            elif left := await self.rests.seconds_left(target.label):
+                continue
+            left, allowed = await self._may_ask(target)
+            if left:
                 attempts.append(Attempt(name, target.model, ok=False, reason="resting"))
                 resting.append((left, target))
-            elif not await self.breaker.allow(name):
+            elif not allowed:
                 attempts.append(Attempt(name, target.model, ok=False, reason="circuit_open"))
                 skipped.append(target)
                 given_up.add(name)
@@ -227,10 +232,21 @@ class Executor:
                 ms = int(took * 1000)
                 attempts.append(Attempt(name, target.model, ok=True, latency_ms=ms,
                                         queued_ms=int(queue_time_s.get() * 1000) or None))
-                await self.breaker.record_success(name)
-                await self.latency.record(target.label, ms)
+                start_task(self.background, self._note_success(target, ms))
                 return value
         raise AssertionError("unreachable: the last try either returns or raises")
+
+    async def _note_success(self, target: Target, ms: int) -> None:
+        """The answer doesn't have to wait until this is written down."""
+        await asyncio.gather(self.breaker.record_success(target.provider.name), self.latency.record(target.label, ms))
+
+    async def _may_ask(self, target: Target) -> tuple[float, bool]:
+        """How long does this model still rest, and is its company's circuit closed? One trip for both."""
+        name = target.provider.name
+        left, allowed = await asyncio.gather(self.rests.seconds_left(target.label), self.breaker.allow(name))
+        if left and allowed:
+            await self.breaker.release_probe(name)    # we won't call: if we were the probe, let somebody else be it
+        return left, allowed
 
     # ---- the two kinds of call ----
 

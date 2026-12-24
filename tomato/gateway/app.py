@@ -27,11 +27,11 @@ Response headers we add:
 from __future__ import annotations
 
 import asyncio
+import gc
 import math
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-import redis.asyncio as aioredis
 from fastapi import FastAPI, Request
 
 from tomato.budgets import BudgetTracker
@@ -50,6 +50,7 @@ from tomato.gateway.trace import TraceSink
 from tomato.guardrails.topics import TopicGuard
 from tomato.logs import hide_personal_details_in_logs
 from tomato.providers import build_providers
+from tomato.redis_trips import SharedTrips
 
 
 @asynccontextmanager
@@ -63,8 +64,8 @@ async def lifespan(app: FastAPI):
     # Redis normally answers in under a millisecond. If it takes longer than
     # half a second something is wrong, so give up and "fail open" (see
     # breaker.py and limits.py) instead of making every LLM call wait.
-    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
-                                        socket_timeout=0.5, socket_connect_timeout=0.5)
+    app.state.redis = SharedTrips.from_url(settings.redis_url, decode_responses=True,
+                                           socket_timeout=0.5, socket_connect_timeout=0.5)
     app.state.providers = build_providers(settings)
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
@@ -79,7 +80,13 @@ async def lifespan(app: FastAPI):
     # Background jobs started with asyncio.create_task must be kept in a set,
     # or Python may garbage-collect a job before it finishes.
     app.state.background = set()
+    # Python's cleaner (the garbage collector) now and then looks at every object there is. After
+    # loading all our libraries that is 170,000 objects. For 80 ms everything stands still, and 50
+    # customers wait at once (measured on 24 Dec 2026). But all of these objects are needed until
+    # the end. So we tell the cleaner: this is furniture, look only at what comes in from now on.
+    gc.freeze()
     yield
+    gc.unfreeze()
     if app.state.background:
         await asyncio.gather(*app.state.background, return_exceptions=True)
     for p in app.state.providers.values():
