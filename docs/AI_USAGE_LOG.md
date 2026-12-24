@@ -117,7 +117,7 @@ prompt versions runs on the server, where the keys are.
 
 | Rehearsal of the server | Ran the real Compose file with stand-ins for the four boxes from Docker Hub and pretend AI companies | A tour through all 17 features, repeated after restarts; load test in containers: p95 20 ms |
 
-**Not yet checked:** the script on a real server, and all keys and models. That is the next step.
+The script was never needed on a real server: we went live on a free host instead (next section).
 
 ## A free server, and everything in one container (24 Dec 2026)
 
@@ -127,4 +127,17 @@ prompt versions runs on the server, where the keys are.
 | One program for all parts, start script | Wrote them, with alternatives in D87 | 12 new tests (425 total). Container with one core and 512 MB: tour, power cut, each part killed, update, load test |
 | Bugs in AI's own start script | Three, see D87 | All found by the ugly cases, not by reading the code |
 
-**Not yet checked:** the real host, real models, and how well the cache's threshold fits.
+## The first day with real AI (24 Dec 2026)
+
+I created the accounts and typed the keys and passwords into the host's settings. AI never saw them. It
+did the other clicks on the host's website, with my permission.
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Going live | Set up the project on Railway | The tour from D85, on the live server with real Claude and Gemini: 17 of 17 stops, 35 requests, ₹0.56 |
+| Is it good, or does it only work? | Sent crowds instead of single questions, and shut off Claude on purpose | It found what no test with pretend companies had shown: 19 of 40 customers got an error in one case, 35 of 300 in another |
+| Four repairs (D89 to D92) | Wrote them, tests first | 46 new tests (471 total); then old and new version side by side on the real server: 0 errors in 1,300 streams |
+| Wrong turns by AI | Its queue first cut off long answers, because the patience for waiting also covered the answer itself. Its eight connection pools were a trick around a weakness of a library | The first was found when reading the code again, and a test guards it now. The second was replaced by a better library (D93) |
+| Does the cache's limit fit? | Wrote 36 pairs of questions in English and Hindi | Real embeddings, real judge: 0 wrong answers, 13 of 16 shortcuts. The limit went from 0.85 to 0.90 (D95) |
+| Choosing AI companies | Read the pages of two services that I had suggested | One is a spare now, one was rejected, with reasons (D89) |
+

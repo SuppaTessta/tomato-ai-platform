@@ -37,7 +37,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
   would save code, but writing the translator shows we understand both formats
   and gives us exact token usage from the native API.
 
-### D5. HTTP client: httpx, one shared client per provider
+### D5. HTTP client: httpx, one shared client per provider (engine: see D93)
 - Keeps connections open between requests (keep-alive), saving a TLS handshake
   each time. Separate connect timeout (5 s) and overall timeout (30 s,
   configurable).
@@ -711,3 +711,112 @@ all" adapters would have failed on real traffic. These decisions fix that.
   with an ID check of unknown length. A chance, not a plan. With it, D84 would work unchanged.
 - **What this gives up:** the free offer can change or run dry. If the 5 dollars were used up, the site
   would stop until the next month. We need less than half of them.
+
+## What the real AI companies taught us (24 Dec 2026)
+
+Until this day, every test ran against pretend companies. They behaved like the documentation says.
+The first hour on the live server, with real keys, went like this:
+
+| We believed | True was | So we changed |
+|---|---|---|
+| A bigger Gemini model is better | `gemini-3.8-flash` answered 0 of 5 questions ("high demand"), the small ones 5 of 5 in a second | the menu (D89) |
+| "Too many requests" means: the company has enough of us | the allowance belongs to one model, the next one still has its own | models can rest (D90) |
+| 4,000 requests a minute are plenty | only 25 may run in the same moment | a queue at the door (D91) |
+| 50 customers at once cost us 5 ms each | the last one waited 100 ms, because we ran 250 times to Redis and Postgres | shared trips (D92) |
+| 0.85 is a good limit for "means the same" | 0.90 finds just as many, with half the doubtful cases | the cache's limit (D95) |
+
+The tour (D85) passed all 17 stops with real AI on the first try. 35 requests cost ₹0.56.
+
+### D89. A new menu: small models that answer (changes D32)
+- Five questions to each Gemini model, with our free key: 3.1 and 3.5 Flash-Lite answered all of them
+  in about a second. 3.5 and 3.6 Flash took 11 to 16 seconds and failed twice each. 3.7 and 3.8 Flash
+  never answered. So both Flash-Lite models are on the menu, and nothing else from Google.
+- **They think as little as possible** ("minimal"): 40 tokens for a one-sentence answer instead of 170.
+- **OpenRouter is a spare.** `openrouter/free` picks any free model that is up. Without credits it
+  allows 50 requests a day, and nobody knows in advance which model will answer. So it always stands
+  at the end of the line (`spare=True`), whatever the policy says.
+- **Rejected: free models first, Claude only if they fail.** 50 requests are gone after one load test,
+  and every answer would come from another model. A simple question to Claude Haiku costs ₹0.0025.
+- **Rejected: a cheap reseller** (many models with one key, a tenth of the official price). Its site
+  doesn't say who runs it, and in 30 public tests by users only 4 passed. Every customer's message would
+  go through strangers.
+
+### D90. A busy model rests, its sister takes over (changes D15 and D17)
+- A free Gemini key may ask each model 15 times a minute. Our circuit breaker counted these refusals
+  as failures and closed the whole company. With Claude shut and 40 customers, 19 got an error,
+  although the second Gemini model had not been asked once.
+- Now a "429" sends only this model to rest, for exactly as long as it asked ("Please retry in 34 s"
+  stands in the text of Google's answer, not in a header). The note lies in Redis (`rests.py`).
+- The chain has two rounds: first the best model of each company, then the companies' other models.
+- If everybody is busy, the customer gets a 503 that says when to come back (`Retry-After`).
+- **Rejected: waiting for the resting model** longer than 2 seconds. Another company is faster.
+
+### D91. A queue at the door
+- Claude answers 25 of our requests in the same moment. Number 26 gets a "429", although a place
+  becomes free moments later. With 50 streams at once, 35 of 300 customers got an error.
+- `slots.py` does what a full restaurant does: who finds no free table waits at the door, first come,
+  first served. After 10 seconds we send the customer to the next company.
+- **Nobody tells us how many tables there are**, so we learn it: when number 26 is sent away, there are
+  25. Every 30 seconds without a refusal we try one more.
+- Result on the live server: 0 errors in 1,300 streams, 50 at once, and all of them answered by Claude.
+- **Rejected: a number in the settings.** It would be wrong for the next account.
+- **Rejected: sending number 26 to Gemini at once.** Its allowance is gone after 30 questions.
+- **Rejected: counting the places in Redis**, together for all gateway processes. Each one learns its
+  own share, and two more trips per request would cost everybody time.
+
+### D92. When 50 customers come in the same moment
+- Before the first word, every request asked Postgres once and Redis four times. One customer doesn't
+  notice. Fifty in the same instant wait for all 250 trips.
+- `redis_trips.py`: questions of the same moment share one trip, and the same question is asked once.
+  Like a waiter who looks around before he runs to the kitchen. 50 requests now need about 8 trips.
+- Fifty requests with the same key share one question to Postgres (`auth.py`).
+- What has to be written down after an answer started (circuit, speed) no longer keeps the customer
+  waiting.
+- **Python's own cleaner** (the garbage collector) sometimes looks through all 170,000 objects of the
+  program, and everything stands still for 80 ms. `gc.freeze()` tells it: this is furniture, look only
+  at what is new.
+- Result, 50 in the same instant (`loadtest.py --burst`): the middle customer waits 22 ms instead of
+  50, the slowest twentieth 30 ms instead of 64.
+- **Rejected: remembering for a few seconds which team a key belongs to.** Faster, but a key that was
+  just revoked would go on working.
+- **Rejected: a second process on the small server.** Tried there: faster only when everything was
+  warmed up. Each process had to learn Claude's 25 places by itself, and the slowest answers came
+  almost a second later.
+
+### D93. aiohttp as the engine below httpx (changes D5)
+- httpx is the library we talk to. The engine below it, httpcore, needs a lot of computing time when
+  many streams run at once: 3.4 ms per answer, aiohttp 2.0 ms (measured with encrypted connections).
+  The whole program needs 17% less.
+- One line changes (`transport=AiohttpTransport(...)`), all adapters stay as they are. The makers of the
+  OpenAI library offer the same exchange for the same reason.
+- **First idea, replaced a few hours later:** eight small pools of httpcore, because one big pool looks through
+  all its connections again and again. That helped, but it was our own trick around somebody else's
+  weakness.
+- **Not tried: HTTP/2** (all streams on one connection). aiohttp doesn't speak it.
+- `tests/test_engine.py` tries the new engine on real connections: an event torn in two, a silent
+  company, one that hangs up, a customer who leaves.
+
+### D94. Not everything that looks slow is ours
+- On the free server we share a machine with many others. In the daytime, 70 to 90 programs want to run
+  on its 48 processors at any moment. The same small calculation takes 5 ms at best, usually 9, and
+  sometimes 30. The load test shows it, too: p95 is 14 ms on a machine of our own, and 42 to 96 ms
+  there. We can't change the neighbours, only how much we compute.
+- So we always say where a number was measured, and we compare two versions by taking turns: old, new,
+  old, new.
+
+### D95. The cache's limit is 0.90
+36 pairs of questions like Tomato's customers ask them, with the real embeddings and the real judge
+(`python -m tomato.tools.check`):
+
+| Limit | Same meaning: shortcut found | Another meaning: wrong answer served | ... without the other locks |
+|---|---|---|---|
+| 0.80 | 13 of 16 | 0 of 20 | 20 |
+| 0.85 | 13 of 16 | 0 of 20 | 16 |
+| **0.90** | **13 of 16** | **0 of 20** | 8 |
+| 0.95 | 8 of 16 | 0 of 20 | 4 |
+
+- Pairs with the same meaning are 0.914 to 0.988 close, pairs with another meaning 0.824 to 0.966. The
+  two ranges overlap, so no limit alone can separate them. That is what the other locks (D60) are for.
+- 0.90 finds as many shortcuts as 0.85, and the judge has to look at half as many doubtful pairs.
+- The three missed shortcuts cost a normal answer, nothing worse. Two of them were stopped by the
+  "numbers and not" lock ("hasn't arrived", "1 in the night").

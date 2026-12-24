@@ -7,6 +7,9 @@ tracing, and is proven by a refund-resolution agent that runs through it.
 
 Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec 2026.
 
+**Live: <https://tomato-ai-platform-production.up.railway.app>** with the real Claude and Gemini behind it.
+Click **"Try it without a key"**. To send requests, get a key: `POST /api/eval/team`.
+
 - Architecture, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Every decision and the alternatives rejected: [docs/DECISIONS.md](docs/DECISIONS.md)
 - How AI tools were used: [docs/AI_USAGE_LOG.md](docs/AI_USAGE_LOG.md)
@@ -15,24 +18,25 @@ Built solo for **India AI Open 2026, Round 2 (AI Engineer, Scale)**, 21–27 Dec
 
 | # | Requirement | Status |
 |---|---|---|
-| M1 | Gateway: chat completions, SSE streaming, tool calls, ≥2 providers, per-team keys | ✅ Done (Gemini, Anthropic, OpenRouter adapters; tested with mocks and the official OpenAI SDK) |
-| M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | ✅ Done (cheapest / fastest / best-quality, named routes, Redis-backed breaker) |
+| M1 | Gateway: chat completions, SSE streaming, tool calls, ≥2 providers, per-team keys | ✅ Done (Claude and Gemini live, OpenRouter as a spare if a key is set; works with the official OpenAI SDK) |
+| M2 | Routing policies, fallback, retries, backoff, circuit breaker, chaos header | ✅ Done (cheapest / fastest / best-quality, named routes, Redis-backed breaker; busy models rest, and a queue waits at a full company's door) |
 | M3 | Per-team token and ₹ budgets, per-key RPM, clear 429s | ✅ Done (sliding window, monthly budgets, provider-accurate accounting, admin API) |
-| M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ✅ Done (Gemini embeddings + pgvector; five locks against wrong answers, among them a small model as judge) |
+| M4 | Semantic cache (embeddings, threshold, TTL, per team, hit rate) | ✅ Done (Gemini embeddings + pgvector; five locks against wrong answers, among them a small model as judge. 36 test pairs with real AI: 13 of 16 shortcuts found, 0 wrong answers) |
 | M5 | Guardrails: PII redaction, blocked topics, JSON-schema repair | ✅ Done (phone, email, Aadhaar, PAN, cards; also Hindi and Bengali digits; logs cleaned too) |
 | M6 | Prompt registry and evals | ✅ Done (versions with variables, promote and go back with one click, datasets, comparison of versions × models in the background, A/B test) |
 | M7 | Async traces and dashboard | ✅ Done (one trace per request through a queue; p50/p95, error rate, spend by team; every request in full) |
 | M8 | Refund agent through the gateway | ✅ Done (4 tools on a pretend shop, money rules in code, prompt from the registry, every step visible) |
 | G1 | Admin UI | ✅ Done (teams, keys, budgets, policies, named routes) |
-| G2 | Load test (50 streams, p95 overhead < 50 ms) | ✅ Done: p95 is 13 ms, see [Load test](#load-test) |
+| G2 | Load test (50 streams, p95 overhead < 50 ms) | ✅ Done: p95 is 14 ms, see [Load test](#load-test) |
 | G3 | Shadow traffic | ⬜ Not built (see D82) |
 | Bonus | MCP server over the platform, "ask the platform" box | ✅ Done (`/mcp`, five read-only tools) |
 | Bonus | A/B test of prompt versions with online metrics | ✅ Done (share of conversations, errors, p50, cost, thumbs) |
 | Bonus | Personal details in Hindi text | ✅ Done (Hindi, Bengali and other Indian digits, numbers written as words) |
 | Test hooks | `POST /api/eval/team`, `GET /api/eval/providers` | ✅ Done |
 
-"Done" means: built, covered by tests, and tried in real containers with pretend AI companies (see
-[the tour](#does-everything-work-take-the-tour)).
+"Done" means: built, covered by tests (471 of them), and seen working on the live link with real AI. On
+24 December the live server passed all 17 stops of [the tour](#does-everything-work-take-the-tour): 35
+requests for ₹0.56.
 
 ## API contract
 
@@ -59,7 +63,7 @@ POST /v1/chat/completions      OpenAI-compatible. stream:true and tools supporte
 POST /v1/feedback              {"trace_id", "good": true|false}: thumbs up or down for an answer
 GET  /v1/usage                 this team's tokens, ₹ and cache hit rate this month, and its limits
 GET  /v1/models
-GET  /v1/providers/health      circuit state and median latency per provider
+GET  /v1/providers/health      per provider: circuit; per model: median latency, seconds it still rests
 POST /api/eval/team            {"rpm"?, "budget_inr"?, "blocked_topics"?} -> {"api_key"}
 GET  /api/eval/providers       -> {"providers": [...]}
 ```
@@ -134,16 +138,20 @@ phone number, cache lookup, routing and trace. 0 errors.
 
 | Added by the gateway | p50 | p95 | p99 | worst |
 |---|---|---|---|---|
-| until the first word | 6.5 ms | **12.9 ms** | 17.6 ms | 24.5 ms |
-| to each later word | 0.5 ms | 0.6 ms | 0.7 ms | 0.7 ms |
+| until the first word | 6.2 ms | **14.1 ms** | 23.8 ms | 49.9 ms |
+| to each later word | 0.5 ms | 0.6 ms | 0.6 ms | 0.7 ms |
+| worst case: all 50 start in the very same instant (`--burst`) | 21.7 ms | **29.8 ms** | | |
 
-Worst case, all 50 starting in the very same instant: p50 60 ms, p95 85 ms until the first word.
+This is the middle one of three rounds (of five for the worst case). Measured on 24 Dec 2026 on a
+2-core cloud machine on which everything ran at once: two gateway processes, Postgres, Redis, the
+pretend provider and the test itself.
 
-The same test with everything in one container that may use one core and 512 MB (24 Dec 2026, three
-rounds): **p95 11 to 13 ms**, 0 errors, 162 MB of memory. There, only the pretend provider ran outside.
+**The same test on the live server**, which is a free one and shares its machine with many others: 0
+errors in 3,000 streams, p50 12 ms, p95 42, 43 and 96 ms in three rounds in the daytime; worst case 53 to
+97 ms. How busy the neighbours are decides more there than our code
+([D94](docs/DECISIONS.md)). With the real Claude: 0 errors in 1,300 streams, 50 at once.
 
-Measured on 23 Dec 2026 on a 2-core cloud machine on which everything ran at once: two gateway
-processes, Postgres, Redis, the pretend provider and the test itself. Run it yourself:
+Run it yourself:
 
 ```bash
 docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
@@ -166,10 +174,11 @@ A free server has room for one small program, so there everything runs in one co
 one Python program ([tomato/onebox.py](tomato/onebox.py)), and beside it a small Postgres and Redis
 ([deploy/onebox.sh](deploy/onebox.sh)). It needs about 180 MB of memory, and a disk.
 
-1. [railway.com](https://railway.com): sign in with GitHub, **New Project**, **GitHub repo**, this repository,
-   **Add variables**.
-2. **RAW Editor**, and paste this with your own values. (Railway may also suggest variables that it found
-   in `.env.example`. They are for the setup below, so leave them out.)
+1. [railway.com](https://railway.com): sign in with GitHub, **New Project**, **GitHub repo**, this repository.
+   Railway starts it at once. It has no keys yet, and that is fine.
+2. Click on the service, **Settings**: choose the region now, because a disk can't move later.
+3. **Variables**, **Raw Editor**, and paste this with your own values. (Railway may also suggest variables
+   that it found in `.env.example`. They are for the setup below, so leave them out.)
 
    ```
    ANTHROPIC_API_KEY=your key
@@ -179,12 +188,14 @@ one Python program ([tomato/onebox.py](tomato/onebox.py)), and beside it a small
    RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15
    SELF_TEST=yes
    ```
-3. Right-click on the canvas, **Volume**, connect it to the service, mount path `/data`.
-4. Service, **Settings**: choose the region, then **Networking**, **Generate Domain** (port 8080).
-5. **Deploy**.
+4. Right-click on the canvas, **Volume**, connect it to the service, mount path `/data`.
+5. **Settings**, **Networking**, **Generate Domain** (port 8080).
+6. The **Deploy** button that has collected all these changes.
 
 With `SELF_TEST=yes`, every model gets one small question after the start and the tour below runs. The
-result is in the deploy log. Then remove this variable, or every start costs about a rupee.
+result is in the deploy log. Then remove this variable, or every start costs about a rupee. From now on,
+every push to `main` is installed by itself. When the 30-day trial ends, choose the free plan and deploy
+once more.
 
 The same container runs on any host that builds a `Dockerfile`. With `DATABASE_URL` and `REDIS_URL` it
 uses a database and a Redis from elsewhere and needs no disk.
@@ -225,16 +236,20 @@ tomato/
   prompts.py             named prompts: versions, variables, A/B test
   evals.py               examples, and how answers are graded
   embeddings.py          a text's place on the "map of meanings" (Gemini)
+  redis_trips.py         one trip to Redis for everybody who asks at the same moment
   logs.py                keeps personal details out of every log line
   guardrails/            pii.py (black marker), topics.py (banned topics), structured.py (JSON check)
   providers/             one adapter per LLM company, all speaking OpenAI format
+    base.py              the phone line: connections, errors, and what each error means
+    slots.py             the queue at the door, if a company answers only some at once
   gateway/               data plane (hot path): /v1/chat/completions
     chat.py              one request, step by step: start reading here
     cache.py             semantic cache and its five locks
     trace.py             the life story of a request, sent to a queue
     routing.py           provider order per policy
     executor.py          retries, backoff, fallback, chaos
-    breaker.py           circuit breaker (state in Redis)
+    breaker.py           circuit breaker: a company that is down gets a pause (state in Redis)
+    rests.py             a model whose allowance is used up rests, its sister takes over
     latency.py           latency samples for the "fastest" policy
     limits.py            requests-per-minute limit (Redis + Lua)
   control/               control plane: test hooks, admin API

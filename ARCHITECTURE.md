@@ -1,7 +1,6 @@
 # Architecture
 
-> Living document: updated as each part is built. Parts marked *(planned)* do
-> not exist yet.
+> How it is built and why. Every single decision with its alternatives: [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Diagram
 
@@ -11,7 +10,7 @@ flowchart LR
     people["Admins, visitors"] -->|HTTPS| caddy
     caddy -->|/v1/*| gw["Gateway<br/>(data plane, hot path)"]
     caddy -->|everything else| cp["Control plane<br/>(control room, teams, keys,<br/>budgets, policies, reports)"]
-    gw -->|translate + route| prov[("LLM providers<br/>Gemini · Anthropic · OpenRouter")]
+    gw -->|translate + route| prov[("LLM providers<br/>Anthropic · Gemini · OpenRouter as spare")]
     gw -->|keys, cache| pg[(Postgres + pgvector)]
     cp --> pg
     gw --> redis[(Redis<br/>limits, budgets, breaker)]
@@ -90,10 +89,10 @@ What makes each *model* different (price, quality, how it "thinks") is data in
 | Model | Company | $ in / out per 1M tokens | Quality | Thinks |
 |---|---|---|---|---|
 | claude-haiku-5-5 | anthropic | 0.10 / 0.50 (5x above 100k-token prompts) | 3 | off by default |
-| gemini-3.5-flash-lite | gemini | 0.30 / 2.50 | 2 | low |
-| openai/gpt-5-mini | openrouter | 0.25 / 2.00 | 3 | minimal |
-| gemini-3.8-flash | gemini | 0.75 / 3.75, then 1.50 / 7.50 from 1 Jan 2027 | 4 | low |
 | claude-sonnet-5-6 | anthropic | 2.00 / 10.00 | 5 | always |
+| gemini-3.1-flash-lite | gemini | 0.25 / 1.50 | 1 | minimal |
+| gemini-3.5-flash-lite | gemini | 0.30 / 2.50 | 2 | minimal |
+| openrouter/free | openrouter | free, only as a spare | 1 | low |
 
 Token usage is the provider's own count. It is estimated only when that count never
 arrives (the client hung up mid-stream).
@@ -109,24 +108,39 @@ stateDiagram-v2
     HalfOpen --> Open: the single probe fails
 ```
 
-The chain has one model per company, best first for the policy. For each one: chaos
-header → skip; breaker open → skip; call it. Then:
+The chain is a list of models, best first for the policy. In the first round each company sends its
+best one, in the second round the others follow. For each one: chaos header → skip; model rests → skip;
+breaker open → skip the company; call it. Then:
 
 | What happened | What we do |
 |---|---|
-| 429, 5xx, network error | wait briefly (jittered backoff), try the same one once more, then move on |
+| 5xx, network error | wait briefly (jittered backoff), try the same one once more, then move on |
+| 429 "too many per minute" | this model rests as long as it asked; the next one takes over |
+| 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
+| 503, 529 "overloaded" | another model of the same company may still be fine |
 | timeout | move on at once: we have waited long enough |
 | 401, 403, 404 | move on: our key or a model name is wrong |
 | 400, 413, 422 | one second opinion from another company; if it refuses too, tell the client |
 
-Streams can only fall back before their first words reach the client (15 s limit).
-Only health problems count towards the breaker; bad requests and wrong names don't.
+If nobody is left, the client gets a 503 with `Retry-After`. Streams can only fall back before their
+first words reach the client (15 s limit). Only health problems count towards the breaker. Bad requests,
+wrong names and used-up allowances don't.
+
+**Three guards that look alike:**
+
+| | Protects against | Per | Lives in | Ends when |
+|---|---|---|---|---|
+| Circuit breaker (`breaker.py`) | a company that is down | company | Redis | one test call succeeds |
+| Rest (`rests.py`) | an allowance per minute that is used up | model | Redis | the time it asked for is over |
+| Queue at the door (`slots.py`) | too many of our calls at the same moment | company | each gateway process | another call has ended |
+
 Breaker state and latency samples live in Redis so every gateway process
 shares them; if Redis is unreachable the breaker lets traffic through.
 
 ```
 routes (id, team_id → teams, name, policy, providers[] NULL = all, UNIQUE(team_id, name))
 Redis: cb:<provider>:fails | :open_until | :probe     lat:<company>/<model> (last 50 samples, 10 min)
+       rest:<company>/<model>     deletes itself when the model may be asked again
 ```
 
 ## Limits and budgets (M3)
@@ -143,6 +157,25 @@ Redis: rl:key:<key_id>            times of this key's requests in the last 60 s
 
 Months follow Indian time. Limits live in Postgres and are read on every request, so
 an admin's change applies to the very next call.
+
+## When 50 requests arrive in the same moment
+
+Before the first call, a request asks Postgres whose key it is, and Redis four small things. Fifty at
+once would run 250 times. So requests of the same moment share their trips (`redis_trips.py`, `auth.py`):
+
+```mermaid
+sequenceDiagram
+    participant R as 50 requests
+    participant T as SharedTrips
+    participant D as Redis
+    R->>T: 50 x "count me", "the budget?", "circuit?", ...
+    Note over T: same turn of the event loop:<br/>one trip, equal questions once
+    T->>D: one pipeline
+    D->>T: all answers
+    T->>R: to everybody his own
+```
+
+Nobody waits longer for it: the trip starts as soon as the code that is running just now makes a pause.
 
 ## Guardrails (M5)
 
@@ -272,12 +305,15 @@ Redis:  traces    the queue; consumer group "filers"
 
 ## What breaks first at ten times the traffic
 
-1. **Long reports.** With 1 million traces the 30-day view takes 13 s on a 2-core machine.
+1. **What the AI companies allow us.** Our Claude account answers 25 calls in the same moment. At 1.5
+   seconds each, that is about 16 answers per second. Then the queue at the door grows, after 10
+   seconds it sends customers on to Gemini, and its free allowance is gone after 30 of them. Cure: a
+   higher tier, more companies, and the cache.
+2. **One program on one core.** An answer costs us about 8 ms of computing, so one gateway process ends
+   at about 100 answers per second. Cure: more processes side by side. They keep nothing in their own
+   memory that must be shared (limits, budgets and breakers live in Redis).
+3. **Long reports.** With 1 million traces the 30-day view takes 13 s on a 2-core machine.
    Cure: a table of hourly sums, filled by the worker.
-2. **One machine.** Gateway processes keep nothing in their own memory that matters (limits,
-   budgets and breakers live in Redis), so more of them can run side by side behind the front
-   door.
-3. **The providers' own rate limits.** Cure: more providers, and the cache.
 
 ## Trade-offs (so far)
 
