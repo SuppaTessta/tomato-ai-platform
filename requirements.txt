@@ -1,6 +1,8 @@
 fastapi==0.168.4
 uvicorn[standard]==0.54.0
 httpx==0.29.0
+httpx-aiohttp==0.3.0
+aiohttp==3.14.5
 asyncpg==0.32.0
 redis[hiredis]==8.2.1
 jsonschema==4.26.0
