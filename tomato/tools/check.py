@@ -63,7 +63,7 @@ DIFFERENT = [
 ]
 
 
-LIMIT = 0.85          # the default of a new team (cache_threshold in db/schema.sql)
+LIMIT = 0.90          # the default of a new team (cache_threshold in db/schema.sql)
 
 
 async def check_models(settings, providers) -> None:

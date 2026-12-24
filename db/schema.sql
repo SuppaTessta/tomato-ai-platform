@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS teams (
 
 -- Settings of the team's semantic cache (see tomato/gateway/cache.py).
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_enabled   BOOLEAN NOT NULL DEFAULT true;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_threshold REAL    NOT NULL DEFAULT 0.85;   -- 1 = same meaning
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_threshold REAL    NOT NULL DEFAULT 0.90;   -- 1 = same meaning
+ALTER TABLE teams ALTER COLUMN cache_threshold SET DEFAULT 0.90;    -- it was 0.85 until we tested with real AI
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_ttl_s     INTEGER NOT NULL DEFAULT 3600;   -- how long answers count
 
 -- API keys. We never store the key itself, only a SHA-256 hash of it.
