@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import logging
 import math
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -35,7 +36,7 @@ from uuid import UUID
 from fastapi import FastAPI, Request
 
 from tomato.budgets import BudgetTracker
-from tomato.config import get_settings
+from tomato.config import PRETEND, get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.embeddings import build_embedder
 from tomato.gateway.auth import Cards
@@ -55,6 +56,8 @@ from tomato.logs import hide_personal_details_in_logs
 from tomato.providers import build_providers
 from tomato.redis_trips import SharedTrips
 
+log = logging.getLogger("tomato.gateway")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -70,6 +73,8 @@ async def lifespan(app: FastAPI):
     app.state.redis = SharedTrips.from_url(settings.redis_url, decode_responses=True,
                                            socket_timeout=0.5, socket_connect_timeout=0.5)
     app.state.providers = build_providers(settings)
+    if pretend := [p.name for p in app.state.providers.values() if p.config.is_pretend]:
+        log.warning("PRETEND AI: there is no real model behind %s", ", ".join(pretend))
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
     app.state.rests = RestingModels(app.state.redis)
@@ -157,8 +162,8 @@ async def feedback(request: Request):
 async def list_models(request: Request):
     data = [{"id": "auto", "object": "model", "owned_by": "tomato"}]
     for p in request.app.state.providers.values():
-        data += [{"id": f"{p.name}/{m.name}", "object": "model", "owned_by": p.name}
-                 for m in p.config.models]
+        owner = PRETEND if p.config.is_pretend else p.name
+        data += [{"id": f"{p.name}/{m.name}", "object": "model", "owned_by": owner} for m in p.config.models]
     return {"object": "list", "data": data}
 
 

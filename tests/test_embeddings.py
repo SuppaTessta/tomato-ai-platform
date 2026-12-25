@@ -7,7 +7,10 @@ import math
 import httpx
 import pytest
 
+from tomato.config import Settings
 from tomato.embeddings import SIZE, GeminiEmbedder, MockEmbedder
+
+GOOGLE = Settings().gemini_native_url
 
 
 def pretend(embedder, reply, status=200):
@@ -22,7 +25,7 @@ def pretend(embedder, reply, status=200):
 
 
 async def test_the_request_and_the_answer():
-    e = GeminiEmbedder("secret", "gemini-embedding-2")
+    e = GeminiEmbedder("secret", "gemini-embedding-2", GOOGLE)
     seen = pretend(e, {"embedding": {"values": [0.5] * 3072}, "usageMetadata": {"promptTokenCount": 9}})
     values, tokens = await e.embed("Where is my order?")
     path, key, body = seen[0]
@@ -33,7 +36,7 @@ async def test_the_request_and_the_answer():
 
 
 async def test_the_older_model_is_told_the_task_in_a_field():
-    e = GeminiEmbedder("secret", "gemini-embedding-001")
+    e = GeminiEmbedder("secret", "gemini-embedding-001", GOOGLE)
     seen = pretend(e, {"embedding": {"values": [1.0] * SIZE}})
     assert (await e.embed("Hi"))[1] >= 1                      # no token count in the answer: estimated
     assert seen[0][2]["embedContentConfig"]["taskType"] == "SEMANTIC_SIMILARITY"
@@ -44,7 +47,7 @@ async def test_the_older_model_is_told_the_task_in_a_field():
                                            ({"embedding": {"values": [0.0] * SIZE}}, 200),
                                            ({"embedding": {"values": [1.0] * 10}}, 200)])
 async def test_unusable_answers_raise(reply, status):
-    e = GeminiEmbedder("secret", "gemini-embedding-2")
+    e = GeminiEmbedder("secret", "gemini-embedding-2", GOOGLE)
     pretend(e, reply, status)
     with pytest.raises((httpx.HTTPError, KeyError, ValueError)):
         await e.embed("Hi")
