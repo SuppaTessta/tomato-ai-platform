@@ -24,11 +24,11 @@ export function requests(page, [kind, value = ""]) {
 
   const change = name => chosen => { filter[name] = chosen; reading = false; data.now(); };
   const sources = SOURCES.filter(([id]) => visitor || id !== "mine").map(([id, text]) => [id, id === "main" && !visitor ? "The teams" : text]);
-  const teams = menu("Team", [["", "All teams"]], change("team"));
+  const source = menu("Whose requests", sources, change("source"), filter.source), teams = menu("Team", [["", "All teams"]], change("team"));
   const endSession = filter.session && h("button", { type: "button", class: "small-button", onclick: () => { location.hash = "requests"; } },
     "One session", icon("cross"), h("span", { class: "sr" }, ", show all again"));
   page.replaceChildren(
-    h("div", { class: "top" }, h("h1", {}, "Requests"), ...[endSession, ...(session.role === "team" ? [] : [menu("Whose requests", sources, change("source"), filter.source), teams])].filter(Boolean)),
+    h("div", { class: "top" }, h("h1", {}, "Requests"), ...[endSession, ...(session.role === "team" ? [] : [source, teams])].filter(Boolean)),
     choice("Only those where this happened", ONLY, filter.only, chosen => {
       history.replaceState(null, "", chosen ? `#requests/only/${chosen}` : "#requests");
       change("only")(chosen);
@@ -45,6 +45,10 @@ export function requests(page, [kind, value = ""]) {
     try {
       const fresh = await fetchPage();
       if (!stillWanted()) return;
+      if (!fresh.length && filter.source === "main" && !filter.team && !filter.only && !background) { // a young platform: then show everybody
+        filter.source = source.value = "";
+        return data.now();
+      }
       rows = fresh;
       older.hidden = fresh.length < PAGE;
       trouble.replaceChildren();

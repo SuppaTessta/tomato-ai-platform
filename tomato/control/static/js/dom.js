@@ -58,12 +58,16 @@ export const session = {
 
 // ---------- talking to our API ----------
 
+// fetch(), with words that people understand if nobody answers.
+export const reach = (address, options) => fetch(address, options).catch(() => {
+  throw new Error("The server does not answer. Please try again in a moment.");
+});
+
 // `key`: whose request is it? Normally that of whoever is signed in.
 export async function api(path, method = "GET", body, key = session.key) {
   const headers = { Authorization: `Bearer ${key}` };
   if (body) headers["Content-Type"] = "application/json";
-  const reply = await fetch(`/api/admin${path}`, { method, headers, body: body && JSON.stringify(body) })
-    .catch(() => { throw new Error("The server does not answer. Please try again in a moment."); });
+  const reply = await reach(`/api/admin${path}`, { method, headers, body: body && JSON.stringify(body) });
   const data = await reply.json().catch(() => ({}));
   if (reply.ok) return data;
   if (reply.status === 401 && key === session.key) {

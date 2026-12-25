@@ -1,5 +1,5 @@
 // The refund agent: talk to it as a pretend customer, and watch what it does behind the scenes.
-import { api, events, h, millis, rupees, session } from "./dom.js";
+import { api, events, h, millis, reach, rupees, session } from "./dom.js";
 import { stop } from "./story.js";
 import { badge, choice, icon, menu, options } from "./ui.js";
 
@@ -15,11 +15,11 @@ const IDEAS = {
 };
 
 export async function call(path, body) {
-  const reply = await fetch(`/agent${path}`, {
+  const reply = await reach(`/agent${path}`, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${session.key}`, ...(body && { "Content-Type": "application/json" }) },
     body: body && JSON.stringify(body),
-  }).catch(() => { throw new Error("The agent does not answer. Please try again in a moment."); });
+  });
   if (reply.ok) return reply;
   const { detail } = await reply.json().catch(() => ({}));
   throw new Error(typeof detail === "string" ? detail : `The agent can't be reached (${reply.status}).`);

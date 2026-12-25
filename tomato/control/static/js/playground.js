@@ -2,7 +2,7 @@
 //
 // Nothing here is a simulation. The page sends to /v1/chat/completions like any app, with the visitor's own key, and then
 // reads the record that the gateway wrote about the request.
-import { api, events, h, millis, recall, remember, rupees, session } from "./dom.js";
+import { api, events, h, millis, reach, recall, remember, rupees, session } from "./dom.js";
 import { compare, headline, map, marked, provider, story } from "./story.js";
 import { choice, icon, menu, options } from "./ui.js";
 
@@ -52,7 +52,7 @@ export async function player() {
   if (session.role === "visitor") return { key: session.key, teamId: session.teamId };
   const stored = recall("tab", PLAYER);
   if (stored) return JSON.parse(stored);
-  const reply = await fetch("/api/guest", { method: "POST" }), made = await reply.json();
+  const reply = await reach("/api/guest", { method: "POST" }), made = await reply.json();
   if (!reply.ok) throw new Error(reply.status === 404 ? "This server lets no visitors in, so there is no team for the playground." : made.detail);
   const me = { key: made.key, teamId: made.team_id };
   remember("tab", PLAYER, JSON.stringify(me));
@@ -69,7 +69,7 @@ const headersOf = r => ({ ...(r.down && { "X-Tomato-Chaos": `fail-provider=${r.d
 
 // Sends one request, and waits for the record of it. `saw` gets the text of a stream while it grows.
 async function send(r, key, saw) {
-  const reply = await fetch("/v1/chat/completions", { method: "POST", body: JSON.stringify(bodyOf(r)),
+  const reply = await reach("/v1/chat/completions", { method: "POST", body: JSON.stringify(bodyOf(r)),
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...headersOf(r) } });
   const id = reply.headers.get("x-tomato-trace-id"), limit = Number(reply.headers.get("x-ratelimit-limit-requests"));
   let error = null, text = "";

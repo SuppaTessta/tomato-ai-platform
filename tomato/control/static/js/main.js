@@ -4,7 +4,7 @@
 // needs a key. Whoever has none gets a small team of their own from the server, with a key and a little money.
 import { agent } from "./agent.js";
 import { hideTip } from "./charts.js";
-import { h, session } from "./dom.js";
+import { h, reach, session } from "./dom.js";
 import { evals } from "./evals.js";
 import { overview } from "./overview.js";
 import { playground } from "./playground.js";
@@ -34,7 +34,7 @@ let framed = null; // for which key the menu was drawn
 // ---------- who is there? ----------
 
 async function ask(path, options) {
-  const reply = await fetch(path, options).catch(() => { throw new Error("The server does not answer. Please try again in a moment."); });
+  const reply = await reach(path, options);
   const data = await reply.json().catch(() => ({}));
   if (!reply.ok) throw Object.assign(new Error(data.detail || `The server answered ${reply.status}.`), { status: reply.status });
   return data;
@@ -99,7 +99,8 @@ async function show() {
   } catch (error) {
     if (!framed) showStart("");
     // No visitors here (GUEST_LOGIN is off): only people with a key can go on.
-    return error.status === 404 ? signInPanel("To see this page, sign in first.") : signInPanel(error.message);
+    if (error.status === 404) return signInPanel("To see this page, sign in first.");
+    return openPanel("This did not work", [h("p", { class: "error", role: "alert" }, error.message), h("div", {}, h("button", { class: "go", type: "button", onclick: show }, "Try again"))]);
   }
   if (framed !== session.key) drawFrame();
   tidyUp();
