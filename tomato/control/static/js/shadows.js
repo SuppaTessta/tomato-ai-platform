@@ -39,9 +39,11 @@ function allTests(page) {
 }
 
 function startForm(teams, models) {
+  // Chosen at first: a model of another company than the cheapest one, which most teams use today.
+  const company = m => m.split("/")[0], other = models.find(m => company(m) !== company(models[0]));
   return card("Start a test", form("Start", {
     team_id: ["Team", menu("", teams.map(t => [t.id, t.name])), "Its fresh answers are copied, not those from the cache"],
-    model: ["Candidate", menu("", models.map(m => [m, m])), "The model that might replace today's"],
+    model: ["Candidate", menu("", models.map(m => [m, m]), null, other), "The model that might replace today's"],
     percent: ["Share of the answers, in %", input("", 100, { type: "number", min: 1, max: 100, required: true }), "For a busy team, 10 is enough"],
     pairs: ["Pairs to collect", input("", 50, { type: "number", min: 1, max: 500, required: true }), "Then the test ends by itself. Fewer than 20 prove nothing"],
   }, async f => {
@@ -123,7 +125,7 @@ function pairs(t, filter) {
     h("span", { class: "soft" }, `${millis(p[`${side}_latency_ms`])}, ${rupees(p[`${side}_cost_inr`])}`));
   const rows = t.results.map(p => Object.assign(
     [h("span", { class: "long" }, p.question || "–"), answer(p, "live"), answer(p, "candidate"), nameOf(p.verdict)], { id: p.trace_id, pair: p }));
-  const empty = t.pairs ? "No pair with this verdict." : "No pairs yet. From now on, every request that the team's app sends can become one.";
+  const empty = t.pairs ? "No pair with this verdict." : "No pairs yet. From now on, every request that another model than the candidate answers can become one.";
   return card("Pairs",
     t.texts_hidden && h("p", { class: "soft" }, "What was said is only shown to the team itself."),
     t.pairs > 0 && h("div", {}, filter),

@@ -23,6 +23,9 @@ def test_every_question_is_a_good_request_from_somebody_who_says_what_he_is(team
     form.check(body)
     OutputFormat.from_request(body)
     assert team.startswith("Example: ") and body["max_tokens"] <= 200
+    # Without this, a real model asks "which shop do you mean?" or writes a letter of complaint for the customer.
+    job = body["messages"][0]
+    assert job["role"] == "system" and "Tomato, a food delivery app" in job["content"]
 
 
 async def test_they_ask_like_everybody_else(gateway):

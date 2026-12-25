@@ -21,7 +21,7 @@ It needs about 180 MB of memory, and a disk.
    ```
    ANTHROPIC_API_KEY=your key
    GEMINI_API_KEY=your key
-   ADMIN_TOKEN=a long password of your own
+   ADMIN_TOKEN=a random text with at least 16 characters
    PORT=8080
    RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15
    SELF_TEST=yes
@@ -79,7 +79,7 @@ program, with pretend AI companies:
 ```bash
 pip install -r requirements.txt
 export DATABASE_URL=postgresql://tomato:tomato@localhost:5432/tomato REDIS_URL=redis://localhost:6379/0
-export MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true GUEST_LOGIN=true ADMIN_TOKEN=my-local-key
+export MOCK_PROVIDER_ENABLED=true EVAL_HOOKS_ENABLED=true GUEST_LOGIN=true ADMIN_TOKEN=my-key-on-localhost
 export CONTROL_URL=http://localhost:8000
 uvicorn tomato.onebox:app --port 8000                 # http://localhost:8000
 ```
@@ -90,7 +90,7 @@ uvicorn tomato.onebox:app --port 8000                 # http://localhost:8000
 
 | Setting | Why |
 |---|---|
-| `ADMIN_TOKEN` | nobody is an admin until you set one. Make it long |
+| `ADMIN_TOKEN` | nobody is an admin until you set one. A key with fewer than 16 characters opens nothing. Better: 32 random ones |
 | `PLATFORM_BUDGET_INR`, `STRANGERS_DAY_INR` | the most that everybody together can spend per month, and all teams of strangers per day. 0 means no limit |
 | `MOCK_PROVIDER_ENABLED=false` | no pretend companies on a real server |
 | `GUEST_LOGIN`, `EVAL_HOOKS_ENABLED` | off, if this is not a public demo |

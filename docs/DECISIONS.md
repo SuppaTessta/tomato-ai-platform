@@ -1015,6 +1015,8 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - **Nothing is invented:** real questions, real models, real costs. About a rupee a day, and each team has a budget of
   ₹20 a month. Their names say what they are.
 - More questions at lunch and dinner, because that is what the day of a food company looks like.
+- **Every team tells the model its job first,** like a real app: "You answer customers of Tomato, a food delivery app". Without
+  that, Gemini answered "I was charged twice" with a letter of complaint in the customer's name.
 - **Rejected: writing made-up rows into the database** (a dashboard that lies is worse than an empty one).
 
 ### D113. How much time we add, measured again
@@ -1039,3 +1041,19 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - One way of asking instead of two also makes the program shorter.
 - **Rejected: less patience with whole answers.** It would cut long answers that are fine.
 - **Rejected: asking the next company while the first one is still silent.** It pays twice, and nobody can explain the bill.
+
+### D115. A short admin key opens nothing (extends D30)
+- `ADMIN_TOKEN` and `VIEWER_TOKEN` need at least 16 characters. A shorter one is switched off, and the sign-in says so.
+- **Why:** a person types this key once, and people like short passwords. But the site is public, and everybody's first guess is
+  "admin". A sentence in the documentation ("make it long") doesn't stop anybody. The door does.
+- **Rejected: closing the door after a few wrong guesses.** Then every stranger can lock the owner out, and nobody guesses a long
+  random key anyway. **A warning in the log:** nobody reads it.
+
+### D116. No model is compared with itself (extends D108)
+- Found in the first long shadow test on the live server, on 26 December. The team wants the fastest model, and that changes with
+  the measured times. So some of "today's answers" came from the candidate itself. Such a pair says nothing, but it makes the
+  two sides look more alike than they are.
+- Now such a request makes no pair, and no model is asked for it. And if the candidate has given all of a team's newest
+  answers, the test can't start. It would wait for its first pair for ever.
+- The list of tests leaves out what other visitors try, like the lists of prompts and comparisons.
+- **Rejected: fixing the team to one model during the test.** A test must not change what customers get.

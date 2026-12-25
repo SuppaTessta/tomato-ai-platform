@@ -300,7 +300,15 @@ async def test_what_was_said_is_only_for_those_it_concerns(call, visitors):
     assert "4711" in (await call(ADMIN, "GET", f"/traces/{ours}")).text
 
 
-async def test_nobody_is_admin_until_somebody_sets_a_real_token(control):
-    for token in ("", "change-me"):
-        control_app.state.settings = dataclasses.replace(control_app.state.settings, admin_token=token)
-        assert (await control.get("/api/admin/me", headers=person(token))).status_code == 401
+@pytest.mark.parametrize("field, role", [("admin_token", "admin"), ("viewer_token", "viewer")])
+async def test_a_short_key_opens_nothing(control, field, role):
+    """Everybody's first guess is "admin"."""
+
+    async def answer_to(key):
+        control_app.state.settings = dataclasses.replace(control_app.state.settings, **{field: key})
+        return await control.get("/api/admin/me", headers=person(key))
+
+    for key in ("", "change-me", "admin", "only-15-letters"):
+        r = await answer_to(key)
+        assert r.status_code == 401 and ("shorter than 16" in r.text) is bool(key)  # the owner has to know why
+    assert (await answer_to("these-are-16-now")).json()["role"] == role

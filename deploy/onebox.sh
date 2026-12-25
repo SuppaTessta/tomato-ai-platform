@@ -93,9 +93,10 @@ main() {
     say "WARNING: there is no disk at $DISK. Everything will be forgotten at the next restart."
   fi
   mkdir -p "$DISK"
-  case ${ADMIN_TOKEN:-change-me} in
-    change-me) say "ADMIN_TOKEN is not set, so nobody can sign in as admin." ;;
-  esac
+  local admin=${ADMIN_TOKEN:-}
+  if [ ${#admin} -lt 16 ]; then             # the same number as in tomato/control/access.py
+    say "ADMIN_TOKEN is missing or shorter than 16 characters, so nobody can sign in as admin."
+  fi
   # The eval runner and the agent talk to the gateway like everybody else: through the front door.
   export GATEWAY_URL="http://127.0.0.1:$PORT" CONTROL_URL="http://127.0.0.1:$PORT"
   trap 'trap - TERM INT; say "stopping"; stop; exit 0' TERM INT

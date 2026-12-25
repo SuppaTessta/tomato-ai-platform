@@ -13,7 +13,16 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
-from tomato.control.access import check_access, may_change, may_read, must_own, not_too_often, visible_team
+from tomato.control.access import (
+    ADMINS,
+    PLATFORM,
+    check_access,
+    may_change,
+    may_read,
+    must_own,
+    not_too_often,
+    visible_team,
+)
 from tomato.control.registry import Form, list_models
 from tomato.teams import announce_change
 from tomato.workers.shadows import TEAM
@@ -47,14 +56,19 @@ _REPORT = f"""
            avg(r.candidate_cost_inr)::float8 * 1000 AS candidate_cost_of_1000
     FROM shadow_tests s JOIN teams t ON t.id = s.team_id LEFT JOIN shadow_results r ON r.test_id = s.id
     WHERE ($1::uuid IS NULL OR s.id = $1) AND ($2::uuid IS NULL OR s.team_id = $2) AND ($3::text IS NULL OR t.name ILIKE $3)
+          AND ($4::text[] IS NULL OR s.owner = ANY($4))
     GROUP BY s.id, t.id ORDER BY s.created_at DESC LIMIT 50"""
 
 
 async def reports(
-    pool: asyncpg.Pool, test_id: UUID | None = None, team_id: UUID | None = None, team_name: str | None = None
+    pool: asyncpg.Pool,
+    test_id: UUID | None = None,
+    team_id: UUID | None = None,
+    team_name: str | None = None,
+    owners: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The newest tests, each with its numbers and a conclusion."""
-    return [_view(row) for row in await pool.fetch(_REPORT, test_id, team_id, team_name)]
+    return [_view(row) for row in await pool.fetch(_REPORT, test_id, team_id, team_name, owners)]
 
 
 def _view(r: asyncpg.Record) -> dict[str, Any]:
@@ -148,8 +162,21 @@ async def _find(request: Request, test_id: UUID) -> dict[str, Any]:
 
 
 @router.get("")
-async def list_tests(request: Request):
-    return {"tests": await reports(request.app.state.pool, team_id=visible_team(request, None))}
+async def list_tests(request: Request, strangers: bool = False):
+    """What other visitors try is left out unless somebody asks for it: it would bury the real tests."""
+    owners = None if strangers else [ADMINS, PLATFORM, request.state.caller.name]
+    return {"tests": await reports(request.app.state.pool, team_id=visible_team(request, None), owners=owners)}
+
+
+async def _who_answers(pool: asyncpg.Pool, team_id: UUID) -> set[str]:
+    """The models behind a team's newest fresh answers. A model is not compared with itself, so a test whose candidate
+    gives all the answers already would wait for its first pair for ever."""
+    newest = await pool.fetch(
+        """SELECT provider || '/' || model AS model FROM traces WHERE team_id = $1 AND status = 200 AND cache <> 'hit'
+           ORDER BY created_at DESC LIMIT 20""",
+        team_id,
+    )
+    return {r["model"] for r in newest}
 
 
 @router.post("", status_code=201)
@@ -164,6 +191,11 @@ async def start_test(request: Request, body: TestIn):
     models = (await list_models(request))["models"]
     if body.model not in models:
         raise HTTPException(422, f"Unknown model: {body.model}. Choose one of these: {', '.join(models)}")
+    if await _who_answers(pool, body.team_id) == {body.model}:
+        raise HTTPException(
+            422,
+            f"'{team['name']}' gets its answers from {body.model} already. Choose another candidate to compare it with.",
+        )
     await not_too_often(request, "shadow tests", 10)
     try:
         test_id = await pool.fetchval(

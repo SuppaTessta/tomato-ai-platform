@@ -63,7 +63,7 @@ In these settings, **0 means "no limit"**, not "no rupee".
 
 - **A team's key:** Teams, the team, "Add a key", give it to the team, then "Revoke" the old one. A revoked key stops working with the next
   request. The team's records show what it was used for.
-- **The admin key:** put a new `ADMIN_TOKEN` into the settings. On Railway: Deploy. On a server: `docker compose up -d` (a plain `restart`
+- **The admin key:** put a new `ADMIN_TOKEN` (at least 16 characters) into the settings. On Railway: Deploy. On a server: `docker compose up -d` (a plain `restart`
   keeps the old settings!). Then look for teams, keys and prompts you don't know.
 - **The key of an AI company:** revoke it on their website first, then enter the new one in the settings. It was never in this repository:
   `git log -p | grep -E "sk-ant-[A-Za-z0-9]{8}|AIza[A-Za-z0-9_-]{20}"` finds nothing.

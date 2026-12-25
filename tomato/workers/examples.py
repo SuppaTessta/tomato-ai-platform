@@ -29,6 +29,7 @@ RUSH_HOURS = (12, 13, 19, 20, 21)  # lunch and dinner in India: three times as m
 
 class Example(NamedTuple):
     policy: str
+    job: str  # what the model is told before every question
     more: dict[str, Any]  # what this team adds to every request
     questions: list[str]
     blocked_topics: tuple[str, ...] = ()
@@ -43,6 +44,8 @@ DISH = {
 TEAMS = {
     "Example: customer support": Example(
         "fastest",
+        "You answer customers of Tomato, a food delivery app, in one or two short sentences. You can't see their orders, "
+        "so tell them what to do in the app.",
         {},
         [
             "My order is 40 minutes late. What can I do?",
@@ -57,6 +60,7 @@ TEAMS = {
     ),
     "Example: restaurant search": Example(
         "cheapest",
+        "You help customers of Tomato, a food delivery app, to find something to eat. Answer in one or two short sentences.",
         {},
         [
             "Suggest three vegetarian dishes under ₹200 for a rainy evening.",
@@ -67,6 +71,7 @@ TEAMS = {
     ),
     "Example: menu writer": Example(
         "cheapest",
+        "You write the menus of the restaurants on Tomato, a food delivery app. One short, tasty line for each dish.",
         {"response_format": {"type": "json_schema", "json_schema": {"name": "dish", "schema": DISH}}},
         [
             f"Write a menu entry for {dish}."
@@ -75,6 +80,7 @@ TEAMS = {
     ),
     "Example: delivery messages": Example(
         "fastest",
+        "You write the messages that customers of Tomato, a food delivery app, get about their order. One short, friendly sentence.",
         {"stream": True},
         [
             f"Tell the customer in one friendly sentence: {news}."
@@ -89,10 +95,7 @@ TEAMS = {
 
 
 def body_for(team: str, question: str) -> dict[str, Any]:
-    messages = [
-        {"role": "system", "content": "Answer in one or two short sentences."},
-        {"role": "user", "content": question},
-    ]
+    messages = [{"role": "system", "content": TEAMS[team].job}, {"role": "user", "content": question}]
     return {"model": "auto", "messages": messages, "max_tokens": 200, **TEAMS[team].more}
 
 

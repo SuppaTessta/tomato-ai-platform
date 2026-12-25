@@ -70,7 +70,7 @@ A key: `curl -X POST https://tomato-ai-platform-production.up.railway.app/api/ev
 
 ```bash
 git clone https://github.com/SuppaTessta/tomato-ai-platform.git && cd tomato-ai-platform
-docker compose -f deploy/demo.yml up --build          # then open http://localhost, admin key: demo-admin
+docker compose -f deploy/demo.yml up --build          # then open http://localhost, admin key: demo-admin-localhost
 ```
 
 Port 80 is taken? Put `PORT=8080` in front. Remove everything again: `docker compose -f deploy/demo.yml down --rmi all`.
@@ -100,7 +100,7 @@ On a server, free or your own: [docs/DEPLOY.md](docs/DEPLOY.md). When something 
 |---|---|---|
 | A visitor | "Try it yourself" on the live page | send requests, create teams, prompts and comparisons, change what is their own, and look at all the rest, except what other teams asked and got back |
 | A test program | `POST /api/eval/team`, no login needed | the same |
-| The admin of your own demo | `demo-admin` | everything |
+| The admin of your own demo | `demo-admin-localhost` | everything |
 | The admin of the live server | not published | |
 
 ## Load test
@@ -156,7 +156,7 @@ ruff and mypy.
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | for whom it is, how we know that it helps, what we left out, what comes next |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the parts, the data model, where the hot path ends, what happens when something fails |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 114 decisions: what, why, and what was rejected. With a list of ten to read first |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 116 decisions: what, why, and what was rejected. With a list of ten to read first |
 | [docs/API.md](docs/API.md) | addresses, headers, errors |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | a free server, a server of your own |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | what to do when something is wrong |

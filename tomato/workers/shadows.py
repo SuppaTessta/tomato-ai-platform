@@ -132,7 +132,7 @@ class ShadowClerk(Tray):
             test_id,
             trace_id,
         )
-        if model is None:
+        if model is None or model == live["model"]:  # ... or if the candidate itself has given today's answer
             return
         reply = await ask_exactly(self.gateway, model, copy["body"], f"shadow-{test_id}", self.pauses_s)
         # The next two say nothing about the candidate, so they must not become a pair.

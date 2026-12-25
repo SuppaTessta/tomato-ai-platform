@@ -356,6 +356,30 @@ def test_no_model_judges_its_own_work():
     assert choose_judge({TODAY: 1, CANDIDATE: 2}, {TODAY, CANDIDATE}) == CANDIDATE  # nobody else is there
 
 
+async def test_a_model_is_not_compared_with_itself(shop):
+    """A team that wants the fastest model gets another one from time to time, and sometimes it is the candidate."""
+    test = await shop.start()
+    await shop.order(model=CANDIDATE)
+    asked = len(shop.asked)
+    assert (await shop.report(test))["pairs"] == 0 and len(shop.asked) == asked  # and nobody pays for it
+    await shop.order()
+    report = await shop.report(test)
+    assert report["pairs"] == 1 and report["live"]["models"] == [TODAY]
+
+
+async def test_a_team_that_uses_only_the_candidate_can_not_be_tested(shop):
+    """Such a test would wait for its first pair for ever."""
+    filer = TraceFiler(shop.redis, control_app.state.pool, "test")
+    await filer.prepare()
+    await shop.order()
+    await shop.order(headers={"X-Tomato-Chaos": "fail-provider=mock-a,mock-b"})  # nobody's answer
+    await filer.run_once(10)
+    assert "already" in (await shop.start(model=TODAY, expect=422))["detail"]
+    await shop.order(model=CANDIDATE)
+    await filer.run_once(10)
+    await shop.start(model=TODAY)  # now there is something to compare
+
+
 async def test_the_answer_of_a_stand_in_does_not_count(shop):
     """The gateway's fallback helps customers. Here it would praise or blame the wrong model."""
     shop.says[CANDIDATE] = 429
@@ -524,6 +548,22 @@ async def test_visitors_may_only_test_what_is_theirs(shop, visitors):  # noqa: F
     for _ in range(9):
         await shop.start(team_id=(await shop.new_team(me))[0], who=me)
     await shop.start(team_id=(await shop.new_team(me))[0], who=me, expect=429)  # ten per hour
+
+
+async def test_the_list_is_not_full_of_what_strangers_try(shop, visitors):  # noqa: F811
+    me, somebody_else = visitors
+    ours, mine = await shop.start(), await shop.start(team_id=(await shop.new_team(me))[0], who=me)
+    for who, query, sees_mine in (
+        (me, "", True),
+        (somebody_else, "", False),
+        (ADMIN, "", False),
+        (ADMIN, "?strangers=true", True),
+    ):
+        seen = {t["id"] for t in (await shop.call(who, "GET", f"/shadows{query}")).json()["tests"]}
+        assert ours["id"] in seen and (mine["id"] in seen) is sees_mine
+    assert (
+        await shop.call(somebody_else, "GET", f"/shadows/{mine['id']}")
+    ).status_code == 200  # who has the link may look
 
 
 async def test_people_of_a_team_see_only_their_own_tests(shop):

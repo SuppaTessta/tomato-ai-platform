@@ -164,3 +164,14 @@ several specialists at once.
   happen that way: a stream counts as a success when it begins. The gap was found when somebody else explained the code in
   their own words and tried the example (D101).
 - Three parts of the program that nobody needed were taken out again (D111).
+
+## The last day (26 Dec 2026)
+
+I cleaned up the live site as admin, and started the first long comparison and the first long shadow test with real models. The AI
+checked with me what they showed.
+
+| Step | What the AI did | Result |
+|---|---|---|
+| Two versions of the refund prompt, two models, 14 examples | Checked that no answer of a stand-in was counted | Version 2 was right in 27 of 28 answers, version 1 in 10 of 28 |
+| The first four pairs of the shadow test | Read the answers, not only the numbers | Two things were wrong. The candidate was sometimes compared with itself (D116). And the example teams had never told the model whose customers it answers, so it wrote letters of complaint (D112) |
+| "Is the key that everybody can see in the playground a problem?" | Tried on the live site what a visitor's key can change: nothing that belongs to others | No. But the same question for the admin key led to a rule: a short one opens nothing (D115) |

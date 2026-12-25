@@ -15,8 +15,8 @@ services:
     image: tomato-demo
     ports: ["127.0.0.1:${PORT:-80}:8080"]        # only this computer gets in, because everybody can read the keys below
     environment:
-      ADMIN_TOKEN: demo-admin
-      VIEWER_TOKEN: demo-viewer
+      ADMIN_TOKEN: demo-admin-localhost
+      VIEWER_TOKEN: demo-viewer-localhost
       # The pretend AI takes no other key than this word, and the real companies don't take it.
       ANTHROPIC_API_KEY: pretend
       GEMINI_API_KEY: pretend
