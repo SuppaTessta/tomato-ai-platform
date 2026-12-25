@@ -9,39 +9,74 @@ instead of broken data.
 Why not leave this to the AI companies? Each of them has its own strict mode, and each accepts
 a different part of JSON Schema and refuses the rest. Here every schema works with every
 model, and the promise to the client doesn't depend on who answered.
+
+The schema comes from a stranger, and a few lines can be written so that checking them takes hours.
+While we check, nobody else is served. So every check has a time limit.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from itertools import islice
 from typing import Any
 
+import regex
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.validators import extend
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-MAX_SCHEMA_CHARS = 50_000
+MAX_SCHEMA_CHARS = 20_000
 MAX_PROBLEMS = 10
+MAX_CHECK_S = 0.2
 
 
 class BadFormat(ValueError):
     """The client's response_format is itself wrong (the client gets a 400)."""
 
 
-def _references(schema: Any) -> Iterator[str]:
+class TooSlow(Exception):
+    pass
+
+
+_deadline: ContextVar[float] = ContextVar("deadline")
+
+
+def _on_time(rule: Callable) -> Callable:
+    """Every rule of a schema looks at the clock before it starts."""
+    def run(validator: Any, value: Any, instance: Any, schema: Any) -> Iterator[ValidationError]:
+        if time.monotonic() > _deadline.get():
+            raise TooSlow
+        yield from rule(validator, value, instance, schema) or ()
+    return run
+
+
+def _pattern(validator: Any, pattern: str, instance: Any, schema: Any) -> Iterator[ValidationError]:
+    # Python's own `re` can't be stopped once it has begun, and with "^(a+)+$" it can go on for years.
+    # The library `regex` does the same work and takes a time limit.
+    if isinstance(instance, str) and not regex.search(pattern, instance, timeout=MAX_CHECK_S):
+        yield ValidationError(f"{instance!r} does not match {pattern!r}")
+
+
+_Checker = extend(Draft202012Validator, {name: _on_time(rule) for name, rule in
+                                         {**Draft202012Validator.VALIDATORS, "pattern": _pattern}.items()})
+
+
+def _keys_and_texts(schema: Any) -> Iterator[tuple[str, str]]:
+    """Every "key": "text" in there, however deep."""
     if isinstance(schema, dict):
         for key, value in schema.items():
-            if key in ("$ref", "$dynamicRef") and isinstance(value, str):
-                yield value
-            else:
-                yield from _references(value)
+            if isinstance(value, str):
+                yield key, value
+            yield from _keys_and_texts(value)
     elif isinstance(schema, list):
         for item in schema:
-            yield from _references(item)
+            yield from _keys_and_texts(item)
 
 
 def _refuse_constant(name: str) -> None:
@@ -75,7 +110,7 @@ class OutputFormat:
         # The empty Registry is a safety measure. Without it, this library would DOWNLOAD
         # schemas that a "$ref" points to, so a client could make our server open addresses
         # inside our own network.
-        self._validator = Draft202012Validator(schema, registry=Registry())
+        self._validator = _Checker(schema, registry=Registry())
 
     @classmethod
     def from_request(cls, body: dict[str, Any]) -> OutputFormat | None:
@@ -94,12 +129,19 @@ class OutputFormat:
             raise BadFormat("'response_format.json_schema.schema' must be a JSON Schema object.")
         if len(json.dumps(schema)) > MAX_SCHEMA_CHARS:
             raise BadFormat(f"The JSON Schema is too long (over {MAX_SCHEMA_CHARS} characters).")
-        if any(not ref.startswith("#") for ref in _references(schema)):
-            raise BadFormat("A '$ref' may only point to a place inside the same schema.")
+        if '"patternProperties"' in json.dumps(schema):       # names can't get a time limit
+            raise BadFormat("'patternProperties' is not supported.")
         try:
+            for key, text in _keys_and_texts(schema):
+                if key in ("$ref", "$dynamicRef") and not text.startswith("#"):
+                    raise BadFormat("A '$ref' may only point to a place inside the same schema.")
+                if key == "pattern":
+                    regex.compile(text)
             Draft202012Validator.check_schema(schema)
-        except SchemaError as e:
-            raise BadFormat(f"The JSON Schema is not valid: {e.message[:300]}") from None
+        except (SchemaError, regex.error) as e:
+            raise BadFormat(f"The JSON Schema is not valid: {str(getattr(e, 'message', e))[:300]}") from None
+        except RecursionError:
+            raise BadFormat("The JSON Schema is nested too deeply.") from None
         return cls(schema)
 
     # ---- what we tell the model ----
@@ -133,8 +175,11 @@ class OutputFormat:
             text, data = find_json(reply or "")
         except ValueError as e:
             return reply or "", [f"This is not valid JSON: {e}"]
+        _deadline.set(time.monotonic() + MAX_CHECK_S)
         try:
             errors = list(islice(self._validator.iter_errors(data), MAX_PROBLEMS))
         except (Unresolvable, RecursionError) as e:
             raise BadFormat(f"The JSON Schema can't be used: {type(e).__name__}") from None
+        except (TooSlow, TimeoutError):
+            raise BadFormat("The JSON Schema can't be used: checking an answer against it takes too long.") from None
         return text, [f"{e.json_path}: {e.message[:200]}" for e in errors]

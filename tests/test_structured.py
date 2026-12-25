@@ -1,5 +1,7 @@
 """The form checker on its own (no gateway, no model)."""
 
+import time
+
 import pytest
 
 from tomato.guardrails.structured import BadFormat, OutputFormat
@@ -75,3 +77,37 @@ def test_instruction_joins_an_existing_system_message():
     joined = f.add_to([{"role": "system", "content": "Be kind."}, {"role": "user", "content": "hi"}])
     assert len(joined) == 2 and joined[0]["content"].startswith("Be kind.\n\nReply with JSON only")
     assert f.add_to([{"role": "user", "content": "hi"}])[0]["role"] == "system"
+
+
+def nested(levels):
+    """A few lines that grow like the grains on the chessboard: every level is checked twice as often as the one above."""
+    defs = {"d0": {"type": "object"}}
+    for i in range(1, levels + 1):
+        defs[f"d{i}"] = {"allOf": [{"$ref": f"#/$defs/d{i - 1}"}] * 2}
+    return {"$defs": defs, "$ref": f"#/$defs/d{levels}"}
+
+
+@pytest.mark.parametrize("schema, reply", [
+    (nested(30), "{}"),                                                              # would take hours
+    ({"type": "string", "pattern": "^(([a-z])+.)+[A-Z]([a-z])+$"}, f'"{"a" * 5000}"'),     # would take years
+])
+def test_nobody_can_stop_the_gateway_with_a_clever_schema(schema, reply):
+    started = time.perf_counter()
+    with pytest.raises(BadFormat, match="too long"):
+        fmt(schema).check(reply)
+    assert time.perf_counter() - started < 1
+
+
+def test_patterns_are_checked():
+    pin = fmt({"type": "object", "properties": {"pin": {"type": "string", "pattern": r"^\d{6}$"}}})
+    assert pin.check('{"pin": "700001"}')[1] == []
+    assert "does not match" in pin.check('{"pin": "70001"}')[1][0]
+    assert fmt(nested(3)).check("{}")[1] == []                                       # harmless ones still work
+
+
+@pytest.mark.parametrize("schema, message", [
+    ({"type": "string", "pattern": "("}, "not valid"), ({"patternProperties": {"^a": {}}}, "not supported"),
+])
+def test_schemas_that_can_not_be_checked_are_refused_at_once(schema, message):
+    with pytest.raises(BadFormat, match=message):
+        fmt(schema)
