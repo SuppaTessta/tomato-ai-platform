@@ -302,7 +302,7 @@ button.plain { border: 0; background: none; padding: 2px 0; min-height: 0; text-
 .says { display: grid; gap: 14px; align-content: start; } .says h2 { font-size: 14px; font-weight: 600; color: var(--soft); margin-bottom: -10px; }
 .headline { font-weight: 700; }
 .says .headline:has(.sign) { display: flex; gap: 10px; } .says .sign { flex: none; margin-top: 1px; color: var(--card); } .sign.good { background: var(--good); } .sign.warn { background: var(--warn); } .sign.bad { background: var(--bad); }
-.rows, .helped { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; } .state { display: flex; align-items: center; gap: 9px; }
+.rows, .helped { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; } .state { display: inline-flex; align-items: center; gap: 9px; }
 .top h2 { flex: 1 1 200px; font-size: 21px; }
 .smallbars { display: flex; height: 24px; margin-top: 5px; } .says > .smallbars { height: 88px; margin: 0; }
 .smallbars > i { flex: 1; padding: 0 1px; display: flex; flex-direction: column; justify-content: flex-end; gap: 1px; }
@@ -317,6 +317,13 @@ button.plain { border: 0; background: none; padding: 2px 0; min-height: 0; text-
 .asking { gap: 12px; }
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 20px; } .figures dt { font-size: 13px; color: var(--soft); } .figures dd:not(.fine) { font-size: 21px; line-height: 1.25; font-weight: 700; }
 .rows .line { flex-wrap: wrap; gap: 0 12px; }
+
+/* comparisons */
+.verdict { display: grid; gap: 16px; } .verdict .headline { font-size: 22px; display: flex; gap: 10px; align-items: center; } .verdict .sign { color: var(--card); }
+.verdict .figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px 32px; }
+.next { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.score { display: inline-flex; align-items: center; gap: 10px; } .score .meter { width: 150px; margin: 0; flex: none; }
+.marks-table .chip { vertical-align: middle; } .marks-table .chip:not(.ok, .bad) { color: var(--soft); }
 
 /* On a phone a row of a table becomes a block: its first cell is the title, and every other value has its name in front (see table() in ui.js). */
 @media (max-width: 760px) {
