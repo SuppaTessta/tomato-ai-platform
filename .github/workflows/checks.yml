@@ -1,0 +1,50 @@
+# GitHub runs this after every push to main and for every pull request. Two jobs, side by side:
+#   code             looks for mistakes in the code and runs the tests
+#   whole-platform   starts the container of the live server with a pretend AI behind it, and uses every feature once
+# No job needs a key, and none can change anything here.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:                        # name and password as in tomato/config.py, so the tests need no settings
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: {POSTGRES_USER: tomato, POSTGRES_PASSWORD: tomato, POSTGRES_DB: tomato}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tomato -h localhost" --health-interval 2s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements*.txt}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - run: pytest -q
+
+  whole-platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build it, start it, wait until it answers
+        run: docker compose -f deploy/demo.yml up --build --detach --wait
+      - name: Take the tour through every feature
+        run: docker compose -f deploy/demo.yml exec -T tomato python -m tomato.tools.tour http://localhost:8080
+      - name: What the containers said
+        if: failure()
+        run: docker compose -f deploy/demo.yml logs
