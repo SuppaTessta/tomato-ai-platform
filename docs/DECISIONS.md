@@ -887,7 +887,9 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   success, so there were never five failures *in a row*, and the circuit never opened.
 - Now it opens after five in a row ("down"), or when at least five calls failed and that is at least half
   of all calls within 30 seconds ("sick").
-- A stream that simply stops, without a reason for its end, is a failure now, too.
+- A stream that simply stops, without a reason for its end, is a failure now, too. Its beginning was counted as a
+  success, and that is taken back. Otherwise a company that breaks off every second stream looks as if two of three
+  calls were fine.
 
 ### D102. Whoever leaves the queue calls the next one in (changes D91)
 - When strangers with the same account had taken Claude's places, our guests at the door lost patience
@@ -977,3 +979,18 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   request (`n`), a page of automatic API documentation that showed all internals. None of them was needed, and
   every line must be understood by the one who has to repair it at night.
 - ruff and mypy check every push. mypy's first run found one real mistake; ruff formats all files the same way.
+
+### D112. Four example teams keep the dashboard alive
+- A dashboard without requests proves nothing, and a judge may come at three in the morning. So four teams, each called
+  "Example: …", ask a few questions every hour, through the gateway like everybody else (`workers/examples.py`).
+- **Nothing is invented:** real questions, real models, real costs. About a rupee a day, and each team has a budget of
+  ₹20 a month. Their names say what they are.
+- More questions at lunch and dinner, because that is what the day of a food company looks like.
+- **Rejected: writing made-up rows into the database** (a dashboard that lies is worse than an empty one).
+
+### D113. How much time we add, measured again
+- Old and new version by turns on the same machine, 50 streams at once, p50 until the first word: 4.3 ms before, 3.3 ms
+  now. p95 is the same: 7 ms.
+- All 50 starting in the same instant, which is the worst case: p50 from 23.6 to 18.9 ms, p95 from 53.9 to 38.2 ms.
+  That comes from D96 (keys are remembered) and from asking Redis once for everybody.
+- The goal of the brief is 50 ms. We stopped here: on the free server, the neighbours cost more than our code (D94).

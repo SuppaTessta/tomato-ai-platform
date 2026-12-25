@@ -141,3 +141,25 @@ did the other clicks on the host's website, with my permission.
 | Does the cache's limit fit? | Wrote 36 pairs of questions in English and Hindi | Real embeddings, real judge: 0 wrong answers, 13 of 16 shortcuts. The limit went from 0.85 to 0.90 (D95) |
 | Choosing AI companies | Read the pages of two services that I had suggested | One is a spare now, one was rejected, with reasons (D89) |
 
+## From "it works" to "a team built this" (25 Dec 2026)
+
+I asked for a version that feels as if a team of engineers and product people had made it, and allowed AI to split itself into
+several specialists at once.
+
+| Task | What AI did | How it was checked |
+|---|---|---|
+| Finding what is wrong | Four reviewers read everything with different eyes: an engineer, an attacker, a tester who only used the live site, a product manager who only looked at the pages | More than 70 findings. The serious ones were repeated first, and then became tests |
+| The worst ones | A visitor could set another team's budget to 0. Hanging up made expensive requests nearly free. Fallback failed in the middle of a conversation with tools. One nonsense setting shut Claude for everybody | D96 to D107, with a test for each |
+| Does the real Gemini do what its page says? | Asked it with a few small requests on the live server (₹0.04 in all) | Seven differences to OpenAI's format. 13 of the new tests fail with the old adapter |
+| Shadow traffic, start page, playground, all pages | Three builders at the same time, each in a copy of the project of its own; one lead merged their work | 755 tests, the tour, and a look at every page in light, dark and on a phone |
+| Speed | Keys are remembered, Redis is asked once for everybody | Old and new version by turns on the same machine (D113) |
+| Professional repository | Checks on every push, a demo without keys, new documents | The commands of the README were run as they stand there |
+
+**Wrong turns by AI:**
+
+- A test failed once in a while, and the first idea was "just run it again". The reason was a real mistake: the black marker
+  took digits inside 1.3% of all random ids for a phone number (D106).
+- The breaker learned to recognise a "sick" company, and the test for it passed. But the test described a case that doesn't
+  happen that way: a stream counts as a success when it begins. The gap was found when somebody else explained the code in
+  their own words and tried the example (D101).
+- Three parts of the program that nobody needed were taken out again (D111).

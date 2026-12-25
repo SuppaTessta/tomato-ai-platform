@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 452" width="960" height="452" role="img" aria-labelledby="t d">
+<title id="t">One request on its way through the gateway</title>
+<desc id="d">An app asks. The gateway checks the key and the limits, replaces the phone number by a label and chooses Claude. Claude is down, so Gemini answers in the same request. Only then the record, the dashboard, the cache and the shadow test follow.</desc>
+<style>
+:root{--card:#fff;--room:#f4f2f0;--line:#d9d2cc;--ink:#1f1a17;--plain:#6b615a;--brand:#d23722;--good:#0a6b34;--bad:#a92222;--info:#1a5aa6;--box:#fff}
+@media (prefers-color-scheme:dark){:root{--card:#1b1715;--room:#141110;--line:#3d3631;--ink:#f4eeea;--plain:#b9aea6;--brand:#f0604b;--good:#3fae6b;--bad:#e0625a;--info:#6aabf1;--box:#25201d}}
+text{font:500 14px system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:var(--ink)}
+.mid{text-anchor:middle}.end{text-anchor:end}
+.name{font-weight:650;font-size:15px}.head{font-weight:700;font-size:15px}.small{font-size:12.5px;fill:var(--plain)}
+.card{fill:var(--card);stroke:var(--line)}.room{fill:var(--room);stroke:var(--line)}.dashed{stroke-dasharray:5 5}
+.box{fill:var(--box);stroke:var(--line)}.road{fill:none;stroke:var(--line);stroke-width:3}.late{stroke-dasharray:3 7}
+.ring{fill:none;stroke-width:2.5}.ring.good{stroke:var(--good)}.ring.bad{stroke:var(--bad)}.ring.info{stroke:var(--info)}
+.fill.good{fill:var(--good)}.fill.bad{fill:var(--bad)}.badge{fill:var(--card);font-size:12.5px;font-weight:650}
+.letter{fill:var(--ink)}.letter.answer{fill:var(--good)}.msg{fill:var(--card);font-size:14px;font-weight:600}
+.secret{fill:#ff9c94}.safe{fill:#8fd9a8}
+@media (prefers-color-scheme:dark){.secret{fill:#a92222}.safe{fill:#0a6b34}}
+.say{font-size:17px;font-weight:600}
+@keyframes k1{0%{opacity:0}10%{opacity:0}11.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k1{animation:k1 15s infinite both}
+@keyframes k2{0%{opacity:0}23%{opacity:0}24.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k2{animation:k2 15s infinite both}
+@keyframes k3{0%{opacity:0}35%{opacity:0}36.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k3{animation:k3 15s infinite both}
+@keyframes k4{0%{opacity:0}45%{opacity:0}46.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k4{animation:k4 15s infinite both}
+@keyframes k5{0%{opacity:0}55%{opacity:0}56.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k5{animation:k5 15s infinite both}
+@keyframes k6{0%{opacity:0}45%{opacity:0}46.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k6{animation:k6 15s infinite both}
+@keyframes k7{0%{opacity:0}56%{opacity:0}57.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k7{animation:k7 15s infinite both}
+@keyframes k8{0%{opacity:0}74%{opacity:0}75.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k8{animation:k8 15s infinite both}
+@keyframes k9{0%{opacity:0}79%{opacity:0}80.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k9{animation:k9 15s infinite both}
+@keyframes k10{0%{opacity:0}82%{opacity:0}83.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k10{animation:k10 15s infinite both}
+@keyframes k11{0%{opacity:0}85%{opacity:0}86.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k11{animation:k11 15s infinite both}
+@keyframes k12{0%{opacity:0}88%{opacity:0}89.2%{opacity:1}97%{opacity:1}98.2%{opacity:0}100%{opacity:0}}
+.k12{animation:k12 15s infinite both}
+@keyframes go{0%{transform:translate(100px,190px)}5%{transform:translate(100px,190px)}9%{transform:translate(298px,190px)}17%{transform:translate(298px,190px)}21%{transform:translate(448px,190px)}30%{transform:translate(448px,190px)}34%{transform:translate(595px,190px)}39%{transform:translate(595px,190px)}44%{transform:translate(835px,152px)}49%{transform:translate(835px,152px)}54%{transform:translate(835px,266px)}60%{transform:translate(835px,266px)}65%{transform:translate(595px,230px)}73%{transform:translate(100px,190px)}96.5%{transform:translate(100px,190px)}97.5%{transform:translate(100px,190px)}100%{transform:translate(100px,190px)}}
+.go{animation:go 15s infinite both ease-in-out}
+@keyframes k13{0%{opacity:1}24%{opacity:1}24.8%{opacity:0}100%{opacity:0}}
+.k13{animation:k13 15s infinite both}
+@keyframes k14{0%{opacity:0}24%{opacity:0}24.8%{opacity:1}59%{opacity:1}59.8%{opacity:0}100%{opacity:0}}
+.k14{animation:k14 15s infinite both}
+@keyframes k15{0%{opacity:0}59.5%{opacity:0}60.3%{opacity:1}97%{opacity:1}97.8%{opacity:0}100%{opacity:0}}
+.k15{animation:k15 15s infinite both}
+@keyframes k16{0%{opacity:1}8.5%{opacity:1}9.2%{opacity:0}100%{opacity:0}}
+.k16{animation:k16 15s infinite both}
+@keyframes k17{0%{opacity:0}9.5%{opacity:0}10.2%{opacity:1}21%{opacity:1}21.7%{opacity:0}100%{opacity:0}}
+.k17{animation:k17 15s infinite both}
+@keyframes k18{0%{opacity:0}22%{opacity:0}22.7%{opacity:1}33%{opacity:1}33.7%{opacity:0}100%{opacity:0}}
+.k18{animation:k18 15s infinite both}
+@keyframes k19{0%{opacity:0}34%{opacity:0}34.7%{opacity:1}43.5%{opacity:1}44.2%{opacity:0}100%{opacity:0}}
+.k19{animation:k19 15s infinite both}
+@keyframes k20{0%{opacity:0}44.5%{opacity:0}45.2%{opacity:1}53.5%{opacity:1}54.2%{opacity:0}100%{opacity:0}}
+.k20{animation:k20 15s infinite both}
+@keyframes k21{0%{opacity:0}54.5%{opacity:0}55.2%{opacity:1}77%{opacity:1}77.7%{opacity:0}100%{opacity:0}}
+.k21{animation:k21 15s infinite both}
+@keyframes k22{0%{opacity:0}78%{opacity:0}78.7%{opacity:1}97%{opacity:1}97.7%{opacity:0}100%{opacity:0}}
+.k22{animation:k22 15s infinite both}
+@media (prefers-reduced-motion:reduce){*{animation-play-state:paused!important;animation-delay:-13.2s!important}}</style>
+<rect x="1" y="1" width="958" height="450" rx="14" class="card"/>
+<rect x="214" y="34" width="462" height="232" rx="14" class="room"/>
+<text x="234" y="62" class="head" >The gateway</text>
+<text x="656" y="62" class="small end" >while somebody waits</text>
+<path d="M100 148V190H716M716 190V98H738M716 190V214H738" class="road"/>
+<rect x="28" y="84" width="144" height="64" rx="9" class="box"/>
+<text x="100.0" y="112.0" class="name mid" >A team's app</text>
+<text x="100.0" y="131.0" class="small mid" >OpenAI library</text>
+<rect x="234" y="84" width="128" height="64" rx="9" class="box"/>
+<text x="298.0" y="112.0" class="name mid" >Key and limits</text>
+<text x="298.0" y="131.0" class="small mid" >who, how much</text>
+<rect x="380" y="84" width="136" height="64" rx="9" class="box"/>
+<text x="448.0" y="112.0" class="name mid" >Black marker</text>
+<text x="448.0" y="131.0" class="small mid" >personal details</text>
+<rect x="534" y="84" width="122" height="64" rx="9" class="box"/>
+<text x="595.0" y="112.0" class="name mid" >Model choice</text>
+<text x="595.0" y="131.0" class="small mid" >cheapest first</text>
+<rect x="738" y="66" width="194" height="64" rx="9" class="box"/>
+<text x="835.0" y="94.0" class="name mid" >Claude</text>
+<text x="835.0" y="113.0" class="small mid" >first choice</text>
+<rect x="738" y="182" width="194" height="64" rx="9" class="box"/>
+<text x="835.0" y="210.0" class="name mid" >Gemini</text>
+<text x="835.0" y="229.0" class="small mid" >second choice</text>
+<rect x="234" y="84" width="128" height="64" rx="9" class="k1 ring good"/>
+<rect x="380" y="84" width="136" height="64" rx="9" class="k2 ring good"/>
+<rect x="534" y="84" width="122" height="64" rx="9" class="k3 ring good"/>
+<rect x="738" y="66" width="194" height="64" rx="9" class="k4 ring bad"/>
+<rect x="738" y="182" width="194" height="64" rx="9" class="k5 ring good"/>
+<g class="k6"><rect x="772.75" y="34" width="124.5" height="22" rx="11" class="fill bad"/><text x="835" y="49.5" class="badge mid">down, no answer</text></g>
+<g class="k7"><rect x="801.15" y="152" width="67.7" height="22" rx="11" class="fill good"/><text x="835" y="167.5" class="badge mid">answers</text></g>
+<g class="k8"><rect x="62.6" y="52" width="74.8" height="22" rx="11" class="fill good"/><text x="100" y="67.5" class="badge mid">answered</text></g>
+<path d="M100 212V332H214" class="road late"/>
+<rect x="214" y="290" width="718" height="84" rx="14" class="room dashed"/>
+<text x="234" y="316" class="head" >Afterwards</text>
+<text x="912" y="316" class="small end" >nobody waits for this</text>
+<rect x="234" y="328" width="162" height="32" rx="8" class="box"/>
+<text x="315" y="349" class="name mid" >Record</text>
+<rect x="234" y="328" width="162" height="32" rx="8" class="k9 ring info"/>
+<rect x="406" y="328" width="162" height="32" rx="8" class="box"/>
+<text x="487" y="349" class="name mid" >Dashboard</text>
+<rect x="406" y="328" width="162" height="32" rx="8" class="k10 ring info"/>
+<rect x="578" y="328" width="162" height="32" rx="8" class="box"/>
+<text x="659" y="349" class="name mid" >Cache</text>
+<rect x="578" y="328" width="162" height="32" rx="8" class="k11 ring info"/>
+<rect x="750" y="328" width="162" height="32" rx="8" class="box"/>
+<text x="831" y="349" class="name mid" >Shadow test</text>
+<rect x="750" y="328" width="162" height="32" rx="8" class="k12 ring info"/>
+<g class="go">
+<g class="k13"><rect x="-84" y="-17" width="168" height="34" rx="8" class="letter "/><text y="4.5" class="msg mid">Call me: <tspan class="secret">98765 43210</tspan></text></g>
+<g class="k14"><rect x="-84" y="-17" width="168" height="34" rx="8" class="letter "/><text y="4.5" class="msg mid">Call me: <tspan class="safe">[PHONE_1]</tspan></text></g>
+<g class="k15"><rect x="-84" y="-17" width="168" height="34" rx="8" class="letter answer"/><text y="4.5" class="msg mid">It is on its way!</text></g>
+</g>
+<text x="480.0" y="418" class="say mid k16" >A customer writes to one of our apps, and the app asks the gateway.</text>
+<text x="480.0" y="418" class="say mid k17" >Whose key is this? Is the team still inside its speed limit and its budget?</text>
+<text x="480.0" y="418" class="say mid k18" >The phone number becomes a label. No model and no log ever sees it.</text>
+<text x="480.0" y="418" class="say mid k19" >The team's policy says: cheapest first. So Claude gets the question.</text>
+<text x="480.0" y="418" class="say mid k20" >Claude is down. We don't make the customer wait for it.</text>
+<text x="480.0" y="418" class="say mid k21" >Gemini answers in the same request. The customer notices nothing.</text>
+<text x="480.0" y="418" class="say mid k22" >Only now the rest happens, in other programs. It can't slow anybody down.</text>
+</svg>

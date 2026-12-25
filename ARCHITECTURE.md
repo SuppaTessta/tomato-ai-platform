@@ -2,195 +2,286 @@
 
 > How it is built and why. Every single decision with its alternatives: [docs/DECISIONS.md](docs/DECISIONS.md).
 
-## Diagram
+**The problem.** 40 product teams each called AI companies on their own. The bill was unpredictable, one outage took
+customer support down for three hours, nobody knew which prompt was live, and customers' phone numbers stood in the logs.
+
+**The idea.** One gateway in the middle, like the kitchen counter of a canteen: every order passes the same place, so there
+it can be checked, sent to the right cook, paid from the right account, and written down.
+
+**Three rules that decide almost everything below:**
+
+1. While somebody waits, do only what the answer needs. Everything else happens afterwards, in another program.
+2. If one of our helpers fails (cache, Redis, topic check), the customer still gets an answer. Only checks of *who you are* say
+   no when in doubt.
+3. Money is counted in one place, and every program of ours pays from a budget, too.
+
+## The parts
 
 ```mermaid
 flowchart LR
-    client["Team apps<br/>(OpenAI SDK)"] -->|HTTPS| caddy[Caddy]
+    client["Team apps<br/>(OpenAI library)"] -->|HTTPS| caddy[Front door]
     people["Admins, visitors"] -->|HTTPS| caddy
-    caddy -->|/v1/*| gw["Gateway<br/>(data plane, hot path)"]
-    caddy -->|everything else| cp["Control plane<br/>(control room, teams, keys,<br/>budgets, policies, reports)"]
-    gw -->|translate + route| prov[("LLM providers<br/>Anthropic · Gemini · OpenRouter as spare")]
-    gw -->|keys, cache| pg[(Postgres + pgvector)]
+    ai["AI assistants"] -->|"MCP"| caddy
+    caddy -->|"/v1/*"| gw["Gateway<br/>(hot path)"]
+    caddy -->|"everything else"| cp["Control plane<br/>(control room, admin API,<br/>MCP server)"]
+    caddy -->|"/agent/*"| ag["Refund agent"] -->|like any other app| gw
+    gw --> prov[("Claude · Gemini<br/>OpenRouter as spare")]
+    gw <-->|"limits, budgets, circuits"| redis[(Redis)]
+    gw -->|"keys, cache"| pg[(Postgres<br/>+ pgvector)]
     cp --> pg
-    gw --> redis[(Redis<br/>limits, budgets, breaker)]
-    gw -. "trace, after the answer" .-> q[[Redis Stream]]
-    q -.-> tw[Trace worker] -.-> pg
-    caddy -->|/agent/*| ag["Refund agent<br/>(reference app)"] -->|like any other app| gw
-    er[Eval runner] -->|like any other app| gw
-    ai["AI assistants<br/>(Claude, ...)"] -->|MCP, /mcp| caddy
-    ag -->|"MCP: ask the platform"| cp
+    gw -. "after the answer" .-> trays[["two trays<br/>in Redis"]]
+    trays -.-> tw["Trace worker"] -.-> pg
+    trays -.-> sc["Shadow clerk"] -.->|like any other app| gw
+    er["Eval runner"] -->|like any other app| gw
     er --> pg
 ```
 
+| Part | Job | If it is away |
+|---|---|---|
+| Gateway (`tomato/gateway`) | the OpenAI-compatible address: who are you, limits, guardrails, routing, cache, fallback | nobody gets answers |
+| Control plane (`tomato/control`) | teams, keys, budgets, prompts, reports, web pages, MCP server | no changes and no pictures, but every app keeps working |
+| Trace worker (`workers/traces.py`) | files the records of all requests | the dashboard stands still, records wait |
+| Eval runner (`workers/evals.py`) | compares prompt versions and models | comparisons wait |
+| Shadow clerk (`workers/shadows.py`) | asks a candidate model copies of real requests | shadow tests wait, then drop the oldest copies |
+| Refund agent (`tomato/agent`) | our reference app | only the agent |
+
+Our own programs use the gateway like any other app, with a key and a budget. That is the best proof that it works, and
+their calls show up in the same dashboard.
+
 ## Where the hot path ends
 
-The hot path is everything that runs while somebody waits for an answer. It is one file,
-`tomato/gateway/chat.py`, read from top to bottom:
+The hot path is everything that runs while somebody waits for an answer. It is one file, `tomato/gateway/chat.py`, read from
+top to bottom:
 
 ```
-check_card → check_limits → read_form → fill_prompt → hide_personal_details → check_topic
-           → choose_models → look_in_cache → call the provider → check the JSON → add up the cost
+check_card → check_limits → read_form → fill_prompt → check_size → hide_personal_details → check_topic
+           → choose_models → look_in_cache → call the company → check the JSON → add up the cost
            → last piece sent
 ```
 
-It ends when the last piece of the answer has been sent. Saving the answer in the cache, writing
-traces, updating dashboards and running evals happen after that, in other programs, so they can never slow down or
-break a team's LLM call.
+It ends when the last piece of the answer has been sent. Saving the answer for the cache, the record, the copy for a shadow
+test, dashboards and comparisons come after that. They can't slow down or break anybody's request.
 
-## Services
+What it costs: 3 ms (p50) and 7 ms (p95) with 50 streams at the same time ([load test](README.md#load-test)).
 
-| Service | Job | Status |
-|---|---|---|
-| Gateway | OpenAI-compatible API; auth, routing, fallback, circuit breaker, provider translation, streaming | Running |
-| Control plane | Teams, keys, budgets, policies, reports, test hooks, prompt registry, the control room (web page), MCP server | Running |
-| Trace worker | Takes traces out of the queue, files them in Postgres | Running |
-| Eval runner | Background jobs comparing prompt versions and models | Running |
-| Refund agent | Reference app; talks to LLMs only through the gateway. Also answers "ask the platform" with our MCP server | Running |
-
-## Two ways to run the same code
-
-| | Many containers | One container |
-|---|---|---|
-| Started by | `docker-compose.yml` | `deploy/onebox.sh` |
-| Who sends requests to the right part | Caddy | `doorman()` in `tomato/onebox.py`, same rules |
-| Gateway, control plane, agent, both workers | a program each | one program |
-| Postgres, Redis | a container each | beside it, in the same container |
-| If one part crashes | only that part restarts | everything restarts (6 to 12 seconds) |
-| Memory | about 450 MB | about 180 MB |
-| Made for | real traffic: each part can grow by itself | a small free server |
-
-The path of a request is the same in both, and so is the place where the hot path ends: traces still
-go through the queue. What the one container doesn't have are walls. A part that kept the processor
-busy would slow down the gateway, too.
-
-## Data model (so far)
-
-```
-teams    (id, name, routing_policy, budget_inr, token_budget, blocked_topics[], created_at)
-api_keys (id, team_id → teams, key_hash UNIQUE, key_prefix, name, rpm, revoked_at, created_at)
-```
-Only a SHA-256 hash of each API key is stored.
-
-## Provider translation
-
-Internally everything uses the OpenAI chat format. Each provider adapter
-translates to and from its own API:
-
-- **Gemini, OpenRouter:** already OpenAI-compatible, so mostly pass-through.
-- **Anthropic:** real translation. The system prompt becomes a separate field,
-  tool calls become `tool_use` blocks, tool results become `tool_result` blocks
-  in a user message, same-role messages are merged, and stream events
-  (`message_start`, `content_block_delta`, …) become OpenAI chunks.
-
-What makes each *model* different (price, quality, how it "thinks") is data in
-`tomato/catalog.py`, not special cases in the code:
-
-| Model | Company | $ in / out per 1M tokens | Quality | Thinks |
-|---|---|---|---|---|
-| claude-haiku-5-5 | anthropic | 0.10 / 0.50 (5x above 100k-token prompts) | 3 | off by default |
-| claude-sonnet-5-6 | anthropic | 2.00 / 10.00 | 5 | always |
-| gemini-3.1-flash-lite | gemini | 0.25 / 1.50 | 1 | minimal |
-| gemini-3.5-flash-lite | gemini | 0.30 / 2.50 | 2 | minimal |
-| openrouter/free | openrouter | free, only as a spare | 1 | low |
-
-Token usage is the provider's own count. It is estimated only when that count never
-arrives (the client hung up mid-stream).
-
-## Resilience (M2)
-
-```mermaid
-stateDiagram-v2
-    [*] --> Closed
-    Closed --> Open: 5 failures in a row
-    Open --> HalfOpen: 20 s cooldown passes
-    HalfOpen --> Closed: the single probe succeeds
-    HalfOpen --> Open: the single probe fails
-```
-
-The chain is a list of models, best first for the policy. In the first round each company sends its
-best one, in the second round the others follow. For each one: chaos header → skip; model rests → skip;
-breaker open → skip the company; call it. Then:
-
-| What happened | What we do |
-|---|---|
-| 5xx, network error | wait briefly (jittered backoff), try the same one once more, then move on |
-| 429 "too many per minute" | this model rests as long as it asked; the next one takes over |
-| 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
-| 503, 529 "overloaded" | another model of the same company may still be fine |
-| timeout | move on at once: we have waited long enough |
-| 401, 403, 404 | move on: our key or a model name is wrong |
-| 400, 413, 422 | one second opinion from another company; if it refuses too, tell the client |
-
-If nobody is left, the client gets a 503 with `Retry-After`. Streams can only fall back before their
-first words reach the client (15 s limit). Only health problems count towards the breaker. Bad requests,
-wrong names and used-up allowances don't.
-
-**Three guards that look alike:**
-
-| | Protects against | Per | Lives in | Ends when |
-|---|---|---|---|---|
-| Circuit breaker (`breaker.py`) | a company that is down | company | Redis | one test call succeeds |
-| Rest (`rests.py`) | an allowance per minute that is used up | model | Redis | the time it asked for is over |
-| Queue at the door (`slots.py`) | too many of our calls at the same moment | company | each gateway process | another call has ended |
-
-Breaker state and latency samples live in Redis so every gateway process
-shares them; if Redis is unreachable the breaker lets traffic through.
-
-```
-routes (id, team_id → teams, name, policy, providers[] NULL = all, UNIQUE(team_id, name))
-Redis: cb:<provider>:fails | :open_until | :probe     lat:<company>/<model> (last 50 samples, 10 min)
-       rest:<company>/<model>     deletes itself when the model may be asked again
-```
-
-## Limits and budgets (M3)
-
-Two questions, asked in this order before anything else happens:
-
-1. **Too fast?** Requests per minute, per API key (sliding window in Redis).
-2. **Too much?** Rupees and tokens this month, per team (counters in Redis).
-
-```
-Redis: rl:key:<key_id>            times of this key's requests in the last 60 s
-       spend:<team_id>:<YYYY-MM>  micro_inr, prompt_tokens, completion_tokens, requests
-```
-
-Months follow Indian time. Limits live in Postgres and are read on every request, so
-an admin's change applies to the very next call.
-
-## When 50 requests arrive in the same moment
-
-Before the first call, a request asks Postgres whose key it is, and Redis four small things. Fifty at
-once would run 250 times. So requests of the same moment share their trips (`redis_trips.py`, `auth.py`):
+**One trip for everybody.** Before the first call, a request needs five answers from Redis: too fast? too much? has a key
+changed? which circuits are open? which models rest? Fifty requests in the same instant would make 250 trips. So requests of
+the same instant share one (`redis_trips.py`, `lookout.py`):
 
 ```mermaid
 sequenceDiagram
     participant R as 50 requests
     participant T as SharedTrips
     participant D as Redis
-    R->>T: 50 x "count me", "the budget?", "circuit?", ...
+    R->>T: 50 x "count me", "the budget?", "which circuits?", ...
     Note over T: same turn of the event loop:<br/>one trip, equal questions once
     T->>D: one pipeline
     D->>T: all answers
     T->>R: to everybody his own
 ```
 
-Nobody waits longer for it: the trip starts as soon as the code that is running just now makes a pause.
+**Whose key is this?** Each gateway process remembers the answer of Postgres for up to a minute. But a key that was just
+revoked must stop at once. So every change in the control room counts up one number in Redis, the *edition*. It comes back
+with the trip above. Another number than before: ask Postgres again.
 
-## Guardrails (M5)
+## Resilience
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: 5 failures in a row (it is down),<br/>or at least 5 that are half of all calls in 30 s (it is sick)
+    Open --> HalfOpen: 20 s have passed
+    HalfOpen --> Closed: the single test call works
+    HalfOpen --> Open: the single test call fails
+```
+
+The gateway has a list of models, best first for the team's policy. In the first round each company sends its best one, in
+the second round the others follow. What happens after a failure depends on what the failure means:
+
+| What happened | What we do |
+|---|---|
+| 5xx, network error | wait a moment (longer each time, plus a random bit), try the same one once more, then the next |
+| 429 "too many per minute" | this model rests as long as it asks for, the next one takes over |
+| 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
+| 503, 529 "overloaded" | another model of the same company may still be fine |
+| timeout | the next one, at once: we have waited long enough |
+| 401, 403, 404 | the next one: our key or a model name is wrong |
+| 400, 413, 422 | one second opinion from another company. If it refuses, too, the request is wrong: tell the client |
+
+Nobody left: 503 with `Retry-After` and the list of all attempts. A stream can only change to another company before its first
+words have reached the client. After that, the status is already sent.
+
+**Three guards that look alike:**
+
+| | Protects against | Per | Lives in | Ends when |
+|---|---|---|---|---|
+| Circuit breaker (`breaker.py`) | a company that is down or sick | company | Redis | one test call works |
+| Rest (`rests.py`) | an allowance per minute that is used up | model | Redis | the time it asked for is over |
+| Queue at the door (`slots.py`) | too many of our calls at the same moment | company | each gateway process | another call has ended |
+
+## When something of our own fails
+
+| What is away | What a customer notices | Why |
+|---|---|---|
+| Postgres | nothing for teams that a gateway process has seen, "try again in 5 seconds" for others | keys are remembered, records wait in Redis |
+| Redis | nothing. Limits, budgets and circuits are off meanwhile | rather a few rupees too many than 40 teams without AI. The log says it |
+| The topic check, the embedding, the cache's judge | nothing. The record says "unchecked" | |
+| Trace worker | nothing. The newest 2,000 records wait, older ones are dropped | |
+| Disk (nearly) full | nothing. New records are thrown away before Postgres has no room | |
+| A mistake in our code | a 500 in OpenAI's form with the number of the request. The details stay in our log | |
+
+A worker confirms a note only after its work is saved. If it crashes, the next one gets the note, and filing twice changes
+nothing, because the id is the primary key. "At least once" plus "twice does no harm" is as good as "exactly once".
+
+## Who may do what
+
+| | Look at numbers | Read what was said | Change things | Send requests |
+|---|---|---|---|---|
+| `ADMIN_TOKEN` | all | all | all | |
+| `VIEWER_TOKEN` | all | all | nothing | |
+| A visitor's key | all | their own, and what our demo programs said | what they made themselves | with their budget |
+| A product team's key | their own | their own | nothing | with their budget |
+
+Every team, prompt and dataset has an owner. Nobody is an admin until a real `ADMIN_TOKEN` is set. Of each key we only keep a
+SHA-256 fingerprint, so a stolen database opens nothing.
+
+**Fences around the bill:** a platform budget of ₹2,000 a month, ₹150 a day for all teams of strangers together, at most ₹100
+a month for one of them, answers of at most 4,096 tokens, 10 MB per request, and limits per address for everything that costs
+money.
+
+## Data model
+
+```mermaid
+erDiagram
+    teams ||--o{ api_keys : "opens with"
+    teams ||--o{ routes : "names"
+    teams ||--o{ cache_entries : "saved answers"
+    teams ||--o{ shadow_tests : "is watched by"
+    shadow_tests ||--o{ shadow_results : "pairs"
+    prompts ||--|{ prompt_versions : "never changed"
+    prompts ||--o{ prompt_history : "what was live when"
+    eval_runs ||--o{ eval_results : "one per answer"
+    teams {
+        text name
+        text routing_policy
+        numeric budget_inr
+        bigint token_budget
+        text[] blocked_topics
+        text owner
+    }
+    api_keys {
+        text key_hash
+        int rpm
+        timestamp revoked_at
+    }
+    traces {
+        uuid id "made by the gateway"
+        text team_name "copied: history survives"
+        jsonb attempts
+        jsonb guardrails
+        numeric cost_inr
+        real overhead_ms
+    }
+    prompts {
+        int live_version "promote = move this"
+        int test_version
+        int test_percent
+    }
+    cache_entries {
+        text context "fingerprint of everything around"
+        vector embedding "768 numbers"
+        jsonb answer
+    }
+```
+
+Also: `datasets` (example questions with right answers), `feedback` (thumbs), and the agent's pretend shop (`db/agent.sql`).
+`traces` has no foreign key on purpose: a record must be storable whatever happened to its team. Everything is in
+[`db/schema.sql`](db/schema.sql), with a comment on every table.
+
+| In Redis | What | How long |
+|---|---|---|
+| `rl:key:<key>` | times of this key's requests | 60 s |
+| `spend:<team>:<month>` | rupees (in millionths), tokens, requests, cache hits | the month, Indian time |
+| `cb:<company>:calls`, `:open_until`, `:probe` | the circuit | seconds |
+| `rest:<model>`, `lat:<model>` | seconds to rest, the last 50 response times | minutes |
+| `topic:<fingerprint>` | verdict of the topic check | 10 min |
+| `teams:edition` | counts every change of a team, key or route | |
+| `traces`, `shadows` | the two trays | until filed |
+
+## Translating between companies
+
+Inside, everything speaks OpenAI's format. One adapter per company translates:
+
+- **Anthropic** (`providers/anthropic.py`): a real translation. The system prompt becomes a field of its own, tool calls and their
+  results become blocks, neighbours with the same role are merged, stream events become OpenAI's pieces.
+- **Gemini** (`providers/openai_compat.py`): has an address that understands OpenAI's format, but not all of it. It refuses fields
+  that it doesn't know, wants a stamp of its own on tool calls, and ends streams in its own way. We know this from asking the
+  real one, and tests with OpenAI's own library guard it.
+
+What makes each *model* different is data in `tomato/catalog.py`, not special cases in the code:
+
+| Model | $ in / out per 1M tokens | Quality | Thinks |
+|---|---|---|---|
+| claude-haiku-5-5 | 0.10 / 0.50 (5x above 100k-token prompts) | 3 | off by default |
+| claude-sonnet-5-6 | 2.00 / 10.00 | 5 | always |
+| gemini-3.1-flash-lite | 0.25 / 1.50 | 1 | minimal |
+| gemini-3.5-flash-lite | 0.30 / 2.50 | 2 | minimal |
+| openrouter/free | free, only as a spare | 1 | low |
+
+Tokens are counted by the company itself. We estimate only if its count never arrives, because the client hung up.
+
+## Semantic cache
+
+```mermaid
+flowchart TD
+    q[question] --> s{"tools, personal details,<br/>pictures, long, chaos?"}
+    s -->|yes| ask[ask the model]
+    s -->|no| w{"same team, same context,<br/>same words?"}
+    w -->|yes| hit[saved answer]
+    w -->|no| c{"anything saved with<br/>this context?"}
+    c -->|no| ask
+    c -->|yes| e["embedding: nearest questions"] --> t{"similar enough, same numbers,<br/>same 'not'?"}
+    t -->|no| ask
+    t -->|yes| j{"small model: does one<br/>answer fit both?"}
+    j -->|yes| hit
+    j -->|"no / unsure / too slow"| ask
+    ask -.->|after the answer| save[(save)]
+```
+
+"Similar" is not "the same": *How long does a refund take?* and *How long does a delivery take?* lie close together. That is why
+a small model has the last word. With real AI and 36 pairs in English and Hindi: no wrong answer, 13 of 16 shortcuts found.
+Teams never share answers.
+
+## Guardrails
 
 | Guard | Where | If it fails itself |
 |---|---|---|
-| Personal details → `[PHONE_1]`, `[EMAIL_1]`, … | before the topic check, the providers, the trace and every log line | can't fail separately: it is plain code in the request |
-| Banned topics | word match, then the cheapest model picks a topic from the team's list | the message passes, the trace says "unchecked" |
-| JSON that fits the client's schema | after the answer; one repair with the list of mistakes | 502 with the list, never broken data |
+| Personal details → `[PHONE_1]`, `[EMAIL_1]`, … | before the topic check, the companies, the record and every log line | it can't fail separately: it is plain code in the request |
+| Banned topics | first the words, then the cheapest model picks a topic from the team's list | the message passes, the record says "unchecked" |
+| JSON that fits the client's schema | after the answer: one repair with the list of mistakes | 502 with the list, never broken data |
 
-```
-Redis: topic:<fingerprint of list + message>    verdict, 10 min
-```
-Known gaps: names, street addresses, and text inside pictures are not recognised.
+## Prompts and comparisons
 
-## Refund agent (M8)
+```mermaid
+flowchart LR
+    w[write version 2] --> c["compare with version 1<br/>on examples, 2 models"]
+    c --> t["A/B test:<br/>10% of conversations"] --> l["make it live<br/>(one pointer moves)"]
+    l -. "something wrong?" .-> b[go back: same step]
+```
+
+A version is never changed after it was saved. Which one is live is one number, so promoting and going back take one click and no
+deployment. A comparison asks every example with every version on every model, through the gateway, and says who won. Because
+both versions answered the same questions, only the questions count on which they differ: if a coin could easily have produced
+the same result, the page says "not sure" (`tomato/evals.py`).
+
+## Shadow tests
+
+"What if this team used the other model?" The gateway puts copies of some requests with their answers into a tray, *after* the
+customer has got his. A clerk asks the candidate, and a third model judges which answer is better, without knowing the names, and
+with a coin deciding which one it reads first. If the candidate wants to use a tool, that is only written down: nobody gets a
+refund twice. The report compares quality, time and price, and says "too little to decide" below 20 judged pairs.
+
+## Refund agent
 
 ```mermaid
 sequenceDiagram
@@ -213,118 +304,42 @@ sequenceDiagram
     A->>C: answer
 ```
 
-```
-agent_chats (id, customer, messages JSON, created_at)
-agent_orders (chat_id → agent_chats, id, customer, restaurant, items JSON, delivery_inr, status, promised_at, delivered_at)
-agent_refunds (chat_id, call_id, order_id, amount_inr, reason)      PRIMARY KEY (chat_id, call_id)
-agent_tickets (id, chat_id, summary)
-```
+A model can be talked into anything. So the prompt decides how the agent *speaks*, and the code decides what it may *do*. The same
+call can't pay twice: conversation and call number are the primary key of `agent_refunds`.
 
-## Prompt registry and evals (M6)
+## Two ways to run the same code
 
-```mermaid
-flowchart LR
-    w[write version 2] --> c["compare with version 1<br/>on examples, 2 models"]
-    c --> t["A/B test:<br/>10% of conversations"] --> l["make it live<br/>(one pointer moves)"]
-    l -. "something wrong?" .-> b[go back: same step]
-```
+| | Many containers | One container |
+|---|---|---|
+| Started by | `docker-compose.yml` | `deploy/onebox.sh` |
+| Who sends requests to the right part | Caddy | `doorman()` in `tomato/onebox.py`, same rules |
+| Our programs | one container each | one program |
+| Postgres, Redis | a container each | beside it, in the same container |
+| If one part crashes | only that part restarts | everything restarts (6 to 12 seconds) |
+| Memory | about 450 MB | about 180 MB |
+| Made for | real traffic: each part can grow by itself | a small free server |
 
-- **In a request:** `prompt.id` → live version (or the test version for some conversations) →
-  variables filled in → an ordinary system message. From there on it is a normal request, so the
-  black marker, the cache and the traces work as always. A new version changes the cache's
-  fingerprint, so old answers are never used for it.
-- **A comparison:** examples × versions × models, 4 questions at a time, each through the gateway.
-
-```
-prompts (name, description, live_version, test_version, test_percent)
-prompt_versions (prompt → prompts, version, template, note, created_at)      never changed
-prompt_history (prompt, version, live_at)
-feedback (trace_id, team_id, good)
-datasets (name, description, examples JSON)
-eval_runs (id, prompt, dataset, versions[], models[], examples JSON (copy), status, alive_at)
-eval_results (run_id → eval_runs, example, version, model, passed, why, answer, latency_ms, cost_inr, trace_id)
-```
-
-## Semantic cache (M4)
-
-```mermaid
-flowchart TD
-    q[question] --> s{"tools, personal details,<br/>pictures, long, chaos?"}
-    s -->|yes| ask[ask the model]
-    s -->|no| w{"same team, same context,<br/>same words?"}
-    w -->|yes| hit[saved answer]
-    w -->|no| c{"anything saved with<br/>this context?"}
-    c -->|no| ask
-    c -->|yes| e["embedding: nearest questions"] --> t{"similar enough, same numbers,<br/>same 'not'?"}
-    t -->|no| ask
-    t -->|yes| j{"small model: does one<br/>answer fit both?"}
-    j -->|yes| hit
-    j -->|no / unsure / too slow| ask
-    ask -.->|after the answer| save[(save)]
-```
-
-If anything in this picture breaks, the customer still gets a normal answer from the model.
-
-```
-teams + (cache_enabled, cache_threshold, cache_ttl_s)
-cache_entries (team_id → teams, context, words, question, embedding vector(768), answer JSON,
-               cost_inr, created_at)   PRIMARY KEY (team_id, context, words)
-```
-
-## Traces and dashboard (M7)
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant G as Gateway
-    participant R as Redis Stream
-    participant W as Trace worker
-    participant P as Postgres
-    C->>G: question
-    G->>C: answer (here the hot path ends)
-    G-)R: trace (nobody waits for this)
-    W->>R: anything new?
-    R->>W: up to 200 traces
-    W->>P: file them (same id twice changes nothing)
-    W->>R: confirm and remove
-```
-
-- **Worker crashes before confirming:** the next worker gets its notes after 30 seconds.
-- **Postgres is down:** traces wait in Redis, nothing is confirmed, the gateway doesn't notice.
-- **Worker is down for long:** the newest 10,000 traces are kept, the oldest are dropped.
-- **Redis is down:** that trace is lost, the customer still gets the answer.
-
-```
-traces (id from the gateway, created_at, team_id, team_name, key_id, session_id, route, policy,
-        requested_model, stream, provider, model, status, error_code, prompt_tokens,
-        completion_tokens, cost_inr, latency_ms, first_words_ms, overhead_ms, cache, fallback,
-        attempts JSON, guardrails JSON, request JSON, response JSON)
-        indexes: (created_at), (team_id, created_at), (session_id)
-Redis:  traces    the queue; consumer group "filers"
-```
+The path of a request is the same in both, and so is the place where the hot path ends. What the one container doesn't have are
+walls: a part that kept the processor busy would slow down the gateway, too.
 
 ## What breaks first at ten times the traffic
 
-1. **What the AI companies allow us.** Our Claude account answers 25 calls in the same moment. At 1.5
-   seconds each, that is about 16 answers per second. Then the queue at the door grows, after 10
-   seconds it sends customers on to Gemini, and its free allowance is gone after 30 of them. Cure: a
-   higher tier, more companies, and the cache.
-2. **One program on one core.** An answer costs us about 8 ms of computing, so one gateway process ends
-   at about 100 answers per second. Cure: more processes side by side. They keep nothing in their own
-   memory that must be shared (limits, budgets and breakers live in Redis).
-3. **Long reports.** With 1 million traces the 30-day view takes 13 s on a 2-core machine.
-   Cure: a table of hourly sums, filled by the worker.
+1. **What the AI companies allow us.** Our Claude account answers 25 calls in the same moment. At 1.5 seconds each, that is
+   about 16 answers per second. Then the queue at the door grows, after 10 seconds it sends customers on to Gemini, and its
+   free allowance is gone after 30 of them. Cure: a higher tier, more companies, and the cache.
+2. **One program on one core.** An answer costs us about 8 ms of computing, so one gateway process ends at about 100 answers per
+   second. Cure: more processes side by side. What they must share (limits, budgets, circuits) already lives in Redis.
+3. **Long reports.** With 1 million records the 30-day view takes 13 s on a 2-core machine. Cure: a table of hourly sums, filled
+   by the worker.
 
-## Trade-offs (so far)
+## Trade-offs
 
-- **One codebase, several services.** Shared code (adapters, config) lives once;
-  each service is its own process and container. Simpler than separate repos,
-  but still lets the gateway scale separately from the control plane.
-- **Raw SQL with asyncpg instead of an ORM.** Fewer layers on the hot path and
-  every query is visible. The cost is writing SQL by hand.
-- **Schema applied at startup** (`CREATE … IF NOT EXISTS`) instead of a
-  migration tool. Fine for a 5-day build; a real team would use Alembic.
-- **Streaming: wait for the first chunk before replying.** Lets us return a
-  proper error (and fall back) if the provider fails immediately. Once the
-  first byte is sent, the status is fixed at 200 and errors become an SSE
-  error event.
+| We chose | Instead of | The price |
+|---|---|---|
+| One codebase, several programs | one repository per service | everybody must agree on the shared parts |
+| Raw SQL | an ORM | more typing. But every query on the hot path is visible |
+| Redis Streams as queue | Kafka | not for millions of notes per second. But it was there already |
+| A schema file that can run twice | a migration tool | big changes of tables need care. A real team would use Alembic |
+| Web pages in plain JavaScript | React and a build step | we draw our own charts. But there is nothing to install, and nothing goes out of date |
+| Waiting for the first piece of a stream before we reply | replying at once | the client gets the "200" a little later. But we can still change to another company |
+| Fixed prices in `catalog.py` | asking the companies | somebody must update them |
