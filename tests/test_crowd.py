@@ -160,8 +160,25 @@ async def test_it_tries_one_more_table_from_time_to_time():
     slots.taken = 26
     slots.sent_away()                                 # number 26 was refused ...
     assert slots.taken == 25 and slots.places() == 25     # ... so there are 25 tables
-    slots.refused_at = now - 65                       # a minute later: maybe the account has grown
+    slots.refused_at = now - 6.5                      # a little later: maybe strangers had taken places
     assert slots.places() == 27
+
+
+async def test_the_queue_does_not_stay_shut_when_strangers_have_left(gateway, api_key, real_adapters, monkeypatch):  # noqa: F811
+    """For a while, strangers with the same account take all the tables. Our guests knock, are refused, lose
+    patience and leave. Whoever leaves must let the next one try, or the queue stands still for ever."""
+    monkeypatch.setattr(base, "QUEUE_S", 0.2)
+    place = Restaurant(tables=0, meal_s=0.01)
+    real_adapters(anthropic=place, gemini=GEMINI_OK)
+
+    async def guest(i: int) -> str:
+        await asyncio.sleep(i * 0.02)
+        if i == 20:
+            place.tables = 5                          # the strangers go home
+        return (await crowd(gateway, api_key, 1))[0].headers["x-tomato-provider"]
+
+    served = await asyncio.gather(*(guest(i) for i in range(50)))
+    assert served[:5] == ["gemini"] * 5 and served[-10:] == ["anthropic"] * 10
 
 
 @pytest.mark.parametrize("text, crowded", [

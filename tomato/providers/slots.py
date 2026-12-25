@@ -6,7 +6,8 @@ a place becomes free moments later.
 
 So we do what a full restaurant does: who finds no free table waits at the door, first come, first
 served. Nobody tells us how many tables there are, so we learn it: when number 26 is sent away, there
-are 25. From time to time we let one more in, in case the account has grown.
+are 25. Every few seconds we let one more in, in case we learned too small a number: a stranger with the
+same account may have occupied places.
 
 Each gateway process learns on its own. That needs no shared memory: if two of them are too many
 together, both are refused now and then, and both shrink.
@@ -19,7 +20,7 @@ import math
 import time
 from collections import deque
 
-ONE_MORE_EVERY_S = 30.0
+ONE_MORE_EVERY_S = 3.0
 
 
 class Slots:
@@ -42,7 +43,7 @@ class Slots:
         me = asyncio.get_running_loop().create_future()
         self.queue.appendleft(me) if at_the_front else self.queue.append(me)
         try:
-            await me                           # _invite() occupies the place for us
+            await me                           # invite() occupies the place for us
         except asyncio.CancelledError:
             if me.done() and not me.cancelled():
                 self.give_back()               # invited at the very moment we lost patience
@@ -52,14 +53,15 @@ class Slots:
 
     def give_back(self) -> None:
         self.taken -= 1
-        self._invite()
+        self.invite()
 
     def sent_away(self) -> None:
         """The company refused one of ours: it was full with all the others."""
         self.taken -= 1
         self.learned, self.refused_at = max(1, self.taken), time.monotonic()
 
-    def _invite(self) -> None:
+    def invite(self) -> None:
+        """Whoever is first in the queue may go in, as long as there are free places."""
         while self.queue and self.taken < self.places():
             guest = self.queue.popleft()
             if not guest.done():

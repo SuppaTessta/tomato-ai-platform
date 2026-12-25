@@ -6,10 +6,11 @@ patience) on a provider that is down.
 
 The three states, per provider:
 
-  CLOSED     normal. Every request may use the provider. We count failures IN A
-             ROW: any success sets the count back to 0, and so does a quiet
-             spell of cb_window_s without a failure.
-     |  cb_failure_threshold failures in a row
+  CLOSED     normal. Every request may use the provider. We count its successes
+             and failures, and start counting anew every cb_window_s (30 s).
+     |  5 failures in a row: it is down.
+     |  Or 5 failures that are at least half of all calls: it is not down, but
+     |  so sick that asking it does more harm than good.
      v
   OPEN       provider skipped instantly (no waiting for a timeout) until the
              cooldown (cb_cooldown_ms) passes.
@@ -48,7 +49,7 @@ class CircuitBreaker:
     @staticmethod
     def _keys(provider: str) -> tuple[str, str, str]:
         base = f"cb:{provider}"
-        return f"{base}:fails", CircuitBreaker.open_key(provider), f"{base}:probe"
+        return f"{base}:calls", CircuitBreaker.open_key(provider), f"{base}:probe"
 
     @staticmethod
     def open_key(provider: str) -> str:
@@ -83,9 +84,22 @@ class CircuitBreaker:
             log.warning("breaker admit() failed open for %s: %r", provider, e)
             return True
 
+    async def _count(self, key: str, ok: bool) -> tuple[int, int, int]:
+        """Notes how a call ended. Returns (failures in a row, all failures, all successes)."""
+        pipe = self.redis.pipeline()
+        pipe.hincrby(key, "good" if ok else "bad", 1)
+        pipe.hset(key, "row", 0) if ok else pipe.hincrby(key, "row", 1)
+        pipe.expire(key, self.window_s, nx=True)               # nx: the 30 s begin with the first call
+        pipe.hmget(key, "row", "bad", "good")
+        row, bad, good = (await pipe.execute())[-1]
+        return int(row or 0), int(bad or 0), int(good or 0)
+
     async def record_success(self, provider: str) -> None:
+        calls_key, open_key, probe_key = self._keys(provider)
         try:
-            await self.redis.delete(*self._keys(provider))     # back to CLOSED
+            if await self.redis.delete(open_key, probe_key):   # the probe worked: back to CLOSED,
+                await self.redis.delete(calls_key)             # and yesterday's failures are forgotten
+            await self._count(calls_key, ok=True)
         except Exception as e:  # noqa: BLE001
             log.warning("breaker record_success failed for %s: %r", provider, e)
 
@@ -99,14 +113,12 @@ class CircuitBreaker:
 
     async def record_failure(self, provider: str) -> bool:
         """Count a failure. Returns True if the breaker is now OPEN."""
-        fails_key, open_key, probe_key = self._keys(provider)
+        calls_key, open_key, probe_key = self._keys(provider)
         try:
             was_probing = await self.redis.get(open_key) is not None
-            pipe = self.redis.pipeline()
-            pipe.incr(fails_key)
-            pipe.expire(fails_key, self.window_s)   # forgotten after a quiet spell
-            fails, _ = await pipe.execute()
-            if was_probing or fails >= self.threshold:
+            row, bad, good = await self._count(calls_key, ok=False)
+            down, sick = row >= self.threshold, bad >= self.threshold and bad >= good
+            if was_probing or down or sick:
                 open_until = time.time() * 1000 + self.cooldown_ms
                 pipe = self.redis.pipeline()
                 # Keep the key a while after the cooldown so we can tell
@@ -114,7 +126,7 @@ class CircuitBreaker:
                 pipe.set(open_key, str(open_until), px=self.cooldown_ms + 300_000)
                 pipe.delete(probe_key)
                 await pipe.execute()
-                log.warning("circuit OPEN for %s (%s failures)", provider, fails)
+                log.warning("circuit OPEN for %s (%d failures, %d successes)", provider, bad, good)
                 return True
             return False
         except Exception as e:  # noqa: BLE001

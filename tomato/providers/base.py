@@ -165,9 +165,13 @@ class HttpProvider(Provider):
         happens again and again, strangers fill the place, and we knock less and less often."""
         try:
             async with asyncio.timeout_at(deadline):
-                if refused > 1:
-                    await asyncio.sleep(0.1 * 2 ** (refused - 2))
-                await self.slots.take(at_the_front=refused > 0)
+                try:
+                    if refused > 1:
+                        await asyncio.sleep(0.1 * 2 ** (refused - 2))
+                    await self.slots.take(at_the_front=refused > 0)
+                except asyncio.CancelledError:
+                    self.slots.invite()          # we give up. Now it is the turn of the next one in the queue
+                    raise
         except TimeoutError:
             raise ProviderError(self.name, f"no free place within {QUEUE_S:g} s", status=429,
                                 retry_same=False, is_crowded=True) from None

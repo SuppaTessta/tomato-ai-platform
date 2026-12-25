@@ -31,11 +31,26 @@ async def test_opens_after_threshold(breaker):
     assert await breaker.allow("p") is False
 
 
-async def test_success_resets_failure_count(breaker):
-    await breaker.record_failure("p")
-    await breaker.record_failure("p")
-    await breaker.record_success("p")
-    assert await breaker.record_failure("p") is False      # count started again
+async def report(breaker, calls: str) -> list[bool]:
+    """"+" is a good answer, "-" a failure. Says for every failure whether the circuit is open now."""
+    return [await breaker.record_failure("p") for c in calls if c == "-" or await breaker.record_success("p")]
+
+
+async def test_a_healthy_provider_may_fail_now_and_then(breaker):
+    assert True not in await report(breaker, "++++-+-++-+-")          # 4 of 12: annoying, but it works
+
+
+async def test_a_sick_provider_is_shut_too(breaker):
+    """It accepts every call and then dies in the middle of every second answer. There are never three
+    failures in a row, but asking it does more harm than good."""
+    assert await report(breaker, "+-+-") == [False, False]
+    assert await report(breaker, "+-") == [True]
+
+
+async def test_after_an_outage_everything_is_forgotten(breaker):
+    await report(breaker, "---")
+    await breaker.record_success("p")                      # the probe worked
+    assert await report(breaker, "--") == [False, False]   # needs three again
 
 
 async def test_half_open_allows_exactly_one_probe(breaker):
