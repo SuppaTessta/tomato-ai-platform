@@ -20,7 +20,7 @@ Built solo for India AI Open 2026, Round 2 (AI Engineer, Scale), 21 to 26 Decemb
    "fails", another one answers in the same request. Under the answer you see every step and what it cost.
 2. **[Hide a phone number](https://tomato-ai-platform-production.up.railway.app/#playground/phone)**, also in Hindi. The
    model never sees it, and neither does the log.
-3. **[Ask for a refund](https://tomato-ai-platform-production.up.railway.app/#agent/refund-agent/1).** An agent looks up the
+3. **[Ask for a refund](https://tomato-ai-platform-production.up.railway.app/#agent).** An agent looks up the
    order and decides. Try to trick it: the money rules are in the code, not in the prompt.
 4. **[Open the overview](https://tomato-ai-platform-production.up.railway.app/#overview).** Is everything healthy? What will
    this month cost? Who is close to a limit?
