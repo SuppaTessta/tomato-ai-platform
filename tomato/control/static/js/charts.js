@@ -7,7 +7,7 @@ const tip = document.getElementById("tip");
 export const hideTip = () => { tip.hidden = true; };
 
 // rows: [[colour, value, name], ...]
-function showTip({ clientX, clientY }, title, rows) {
+export function showTip({ clientX, clientY }, title, rows) {
   const lines = rows.map(([colour, value, name]) => {
     const dash = colour && h("i", { class: "line", style: { background: colour } });
     return h("div", { class: "key" }, dash, h("b", {}, value), name);

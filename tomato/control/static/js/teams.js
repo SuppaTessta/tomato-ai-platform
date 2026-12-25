@@ -1,5 +1,5 @@
 // Teams: their budgets, their rules, and their keys.
-import { api, count, h, percent, repeat, rupees, session } from "./dom.js";
+import { api, count, day, h, percent, repeat, rupees, session } from "./dom.js";
 import { card, closePanel, form, input, menu, note, openPanel, problem, sureButton, table, tag, topBar } from "./ui.js";
 
 const POLICIES = [["cheapest", "Cheapest"], ["fastest", "Fastest"], ["best_quality", "Best quality"]];
@@ -151,6 +151,14 @@ export function teams(page) {
 }
 
 // ---------- small parts ----------
+
+// "2026-12-27" -> "27 Dec". Noon, so that it is the same day in every time zone.
+export const onDay = date => day(`${date}T12:00`);
+// A team can have two limits, for money and for tokens. This is about the one that it reaches first (summary.py).
+export function limitInWords(t) {
+  const what = `${percent(t.share)} of its ${t.limit}`;
+  return t.share >= 1 ? `${what}, nothing left` : t.runs_out ? `${what}, used up on ${onDay(t.runs_out)}` : `${what}, enough for this month`;
+}
 
 const policyMenu = chosen => menu("", POLICIES, null, chosen);
 const money = value => input("", value, { type: "number", min: 0, step: "any" });

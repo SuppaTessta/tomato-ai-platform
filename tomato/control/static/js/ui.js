@@ -43,12 +43,13 @@ export function choice(label, list, chosen, onchange) {
 // names in two lists: words first, then numbers.
 //
 // Each row is a list of cells. With `open`, a click (or Enter) on a row calls open(row).
+// data-name: on a phone a row becomes a block, and every value needs its name next to it (.blocks in app.css).
 export function table({ words = [], numbers = [] }, rows, open) {
   const names = [...words, ...numbers];
   const side = i => (i >= words.length ? "num" : "");
   const head = h("tr", {}, names.map((name, i) => h("th", { class: side(i) }, name)));
   const body = rows.map(row => {
-    const cells = row.map((cell, i) => h("td", { class: side(i) }, cell));
+    const cells = row.map((cell, i) => h("td", { class: side(i), "data-name": names[i] }, cell));
     if (!open) return h("tr", {}, cells);
     const onkeydown = e => { if (e.key === "Enter" && e.target === e.currentTarget) open(row); };
     return h("tr", { class: "open", tabindex: 0, "data-id": row.id, onclick: () => open(row), onkeydown }, cells);
@@ -141,4 +142,18 @@ export function sureButton(text, question, act, look = "danger") {
     act().catch(error => { button.textContent = error.message; });
   }, onblur: () => { button.textContent = text; } }, text);
   return button;
+}
+
+// ---------- used by pages that refresh themselves ----------
+
+// How full is something? The number itself always stands next to it as a text.
+export const meter = (share, high) => h("div", { class: "meter" }, h("i", { class: high ? "high" : "", style: { width: `${Math.min(1, share) * 100}%` } }));
+
+// Puts new content in the place of the old one. Was the keyboard on the third button in there? Then it is on the third
+// button afterwards, too. Otherwise people without a mouse would lose their place every few seconds.
+export function redraw(place, ...content) {
+  const stops = () => [...place.querySelectorAll("a, button, input, select, summary, [tabindex]")];
+  const at = stops().indexOf(document.activeElement);
+  place.replaceChildren(...content.flat(Infinity).filter(Boolean));
+  if (at >= 0) stops()[at]?.focus({ preventScroll: true });
 }
