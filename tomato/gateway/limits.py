@@ -24,6 +24,8 @@ log = logging.getLogger("tomato.limits")
 #   1. throw away entries older than 60 s
 #   2. count what's left
 #   3. if under the limit, add this request's time and allow it
+# Every request has a name (its trace id). If the same one is counted again, because an admin has
+# changed the key in the meantime, its first entry goes away: one request is one request.
 #
 # This runs as a Lua script INSIDE Redis. Redis runs a script all at once,
 # with nothing else in between, so two requests arriving together can't
@@ -38,6 +40,7 @@ local limit  = tonumber(ARGV[2])
 local t      = redis.call('TIME')
 local now    = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', key, 0, now - window)
+redis.call('ZREM', key, ARGV[3])
 local count = redis.call('ZCARD', key)
 if count < limit then
   redis.call('ZADD', key, now, ARGV[3])
@@ -63,11 +66,11 @@ class RateLimiter:
         self.window_ms = window_ms
         self._script = redis.register_script(_SLIDING_WINDOW)
 
-    async def hit(self, key_id: str, limit: int) -> RateDecision:
+    async def hit(self, key_id: str, limit: int, request_id: str | None = None) -> RateDecision:
         try:
             allowed, remaining, retry_ms = await self._script(
                 keys=[f"rl:key:{key_id}"],
-                args=[self.window_ms, limit, uuid.uuid4().hex])
+                args=[self.window_ms, limit, request_id or uuid.uuid4().hex])
         except Exception as e:  # noqa: BLE001
             log.warning("rate limiter failed open: %r", e)
             return RateDecision(True, limit, limit, 0)

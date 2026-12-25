@@ -38,12 +38,16 @@ from tomato.config import Settings
 from tomato.gateway.background import start_task
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.latency import LatencyTracker
+from tomato.gateway.lookout import Look, Lookout
 from tomato.gateway.rests import RestingModels
 from tomato.gateway.routing import Target
 from tomato.providers import ProviderError
 from tomato.providers.base import queue_time_s
 
 T = TypeVar("T")
+
+# What we saw at the kitchens is good for the first call. After a failed one, we look again.
+LOOK_AGAIN_S = 0.1
 
 # A model asked to think hard may stay silent for a while without being broken.
 THINKING_PATIENCE = 4
@@ -118,16 +122,26 @@ def _has_words(chunk: dict[str, Any]) -> bool:
 
 
 class Executor:
-    def __init__(self, settings: Settings, breaker: CircuitBreaker, rests: RestingModels, latency: LatencyTracker,
-                 background: set[asyncio.Task]):
-        self.settings = settings
-        self.breaker = breaker
-        self.rests = rests
-        self.latency = latency
-        self.background = background
+    def __init__(self, state: Any):               # app.state, see gateway/app.py
+        self.settings: Settings = state.settings
+        self.breaker: CircuitBreaker = state.breaker
+        self.rests: RestingModels = state.rests
+        self.lookout: Lookout = state.lookout
+        self.latency: LatencyTracker = state.latency
+        self.background: set[asyncio.Task] = state.background
+        self.last_look: Look | None = None
         # Seconds this request has spent waiting for others (providers, and pauses before a
         # retry). The rest of its time is our own overhead. One Executor serves one request.
         self.outside_s = 0.0
+
+    async def look_around(self) -> Look:
+        self.last_look = await self.lookout.look()
+        return self.last_look
+
+    async def _what_we_know(self) -> Look:
+        if self.last_look and time.monotonic() - self.last_look.at < LOOK_AGAIN_S:
+            return self.last_look
+        return await self.look_around()
 
     async def _run(self, targets: list[Target], chaos: set[str],
                    call: Callable[[Target], Awaitable[T]]) -> tuple[Target, T, list[Attempt]]:
@@ -148,7 +162,7 @@ class Executor:
                         raise ClientRequestError(refused, attempts) from e
                     refused = e
                 if e.is_busy:
-                    resting.append((await self.rests.seconds_left(target.label), target))
+                    resting.append((e.rests_s, target))
                 if not e.only_this_model:
                     given_up.add(target.provider.name)
                 return None
@@ -164,11 +178,11 @@ class Executor:
                 if self.settings.chaos_trips_breaker:
                     await self.breaker.record_failure(name)
                 continue
-            left, allowed = await self._may_ask(target)
-            if left:
+            look = await self._what_we_know()
+            if left := look.seconds_to_rest(target.label):
                 attempts.append(Attempt(name, target.model, ok=False, reason="resting"))
                 resting.append((left, target))
-            elif not allowed:
+            elif not await self.breaker.admit(name, look.open_until.get(name)):
                 attempts.append(Attempt(name, target.model, ok=False, reason="circuit_open"))
                 skipped.append(target)
                 given_up.add(name)
@@ -220,7 +234,7 @@ class Executor:
                 too_long = (err.retry_after_s or 0) > self.settings.backoff_max_ms / 1000
                 if not err.retry_same or err.is_client_error or now_open or last_try or too_long:
                     if err.is_busy:
-                        await self.rests.rest(target.label, err.retry_after_s)
+                        err.rests_s = await self.rests.rest(target.label, err.retry_after_s)
                     raise err from (None if err is e else e)
                 pause = backoff_seconds(attempt_no, self.settings, err.retry_after_s)
                 attempts[-1].then_waited_ms = int(pause * 1000)
@@ -239,14 +253,6 @@ class Executor:
     async def _note_success(self, target: Target, ms: int) -> None:
         """The answer doesn't have to wait until this is written down."""
         await asyncio.gather(self.breaker.record_success(target.provider.name), self.latency.record(target.label, ms))
-
-    async def _may_ask(self, target: Target) -> tuple[float, bool]:
-        """How long does this model still rest, and is its company's circuit closed? One trip for both."""
-        name = target.provider.name
-        left, allowed = await asyncio.gather(self.rests.seconds_left(target.label), self.breaker.allow(name))
-        if left and allowed:
-            await self.breaker.release_probe(name)    # we won't call: if we were the probe, let somebody else be it
-        return left, allowed
 
     # ---- the two kinds of call ----
 

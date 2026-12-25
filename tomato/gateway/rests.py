@@ -11,6 +11,7 @@ the time is over. If Redis is down, nobody rests: asking once too often is bette
 from __future__ import annotations
 
 import logging
+import time
 
 import redis.asyncio as aioredis
 
@@ -24,18 +25,17 @@ class RestingModels:
     def __init__(self, redis: aioredis.Redis):
         self.redis = redis
 
-    async def rest(self, label: str, seconds: float | None) -> None:
+    @staticmethod
+    def key(label: str) -> str:
+        return f"rest:{label}"
+
+    async def rest(self, label: str, seconds: float | None) -> float:
+        """Leaves a note with the time when the model may be asked again. Who reads it: lookout.py.
+        Returns how long it rests."""
         wait = min(UNKNOWN_S if seconds is None else seconds, LONGEST_S)
         try:
             if wait > 0:
-                await self.redis.set(f"rest:{label}", "1", px=max(1, int(wait * 1000)))
+                await self.redis.set(self.key(label), time.time() * 1000 + wait * 1000, px=max(1, int(wait * 1000)))
         except Exception as e:  # noqa: BLE001
             log.warning("could not note that %s rests: %r", label, e)
-
-    async def seconds_left(self, label: str) -> float:
-        """0 = awake."""
-        try:
-            return max(0, await self.redis.pttl(f"rest:{label}")) / 1000
-        except Exception as e:  # noqa: BLE001
-            log.warning("could not see whether %s rests: %r", label, e)
-            return 0.0
+        return wait

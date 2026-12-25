@@ -51,6 +51,7 @@ class ProviderError(Exception):
         self.retry_after_s = retry_after_s
         # Too many of our questions at the same MOMENT (see slots.py), not too many per minute.
         self.is_crowded = is_crowded
+        self.rests_s = 0.0                        # set by the executor: how long we leave this model alone
 
     @property
     def is_client_error(self) -> bool:

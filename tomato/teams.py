@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
 import asyncpg
+import redis.asyncio as aioredis
 
 from tomato.security import hash_key, key_prefix, new_api_key
+
+log = logging.getLogger("tomato.teams")
+
+EDITION = "teams:edition"      # a number in Redis that goes up with every change of a team, key or route
+
+
+async def announce_change(redis: aioredis.Redis) -> None:
+    """Tells all gateways to forget what they remember about teams and keys (gateway/auth.py). If Redis
+    can't be reached, the gateways can't read the number either, and ask Postgres for every request."""
+    try:
+        await redis.incr(EDITION)
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not announce a change: %r", e)
 
 
 async def create_team_with_key(pool: asyncpg.Pool, name: str, *, rpm: int | None = None,

@@ -25,6 +25,10 @@ class Target:
         return f"{self.provider.name}/{self.model}"
 
 
+def all_models(providers: dict[str, Provider]) -> list[str]:
+    return [f"{n}/{m.name}" for n, p in providers.items() for m in p.config.models]
+
+
 def _rank(policy: str, provider: Provider, model: Model, latency_ms: dict[str, float]) -> tuple:
     """A sort key: the smallest comes first. Ties are broken by price. Spares go to the very end:
     a free model would win "cheapest" every time, and use up its small allowance in a minute."""

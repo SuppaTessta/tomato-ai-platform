@@ -33,7 +33,6 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from tomato import prompts
 from tomato.catalog import cost_inr, embedding_cost_inr
-from tomato.gateway.auth import authenticate
 from tomato.gateway.background import start_task
 from tomato.gateway.cache import MAX_ANSWER, Found, Question, read_question
 from tomato.gateway.executor import (
@@ -45,21 +44,16 @@ from tomato.gateway.executor import (
 )
 from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal
-from tomato.gateway.routing import Target, candidates
+from tomato.gateway.routing import Target, all_models, candidates
 from tomato.gateway.trace import ReplyCollector, Trace
 from tomato.gateway.usage import count_tokens, text_length
 from tomato.guardrails.pii import Redactor, redact_request
 from tomato.guardrails.structured import BadFormat, OutputFormat
 from tomato.guardrails.topics import latest_user_text
-from tomato.providers import Provider
 
 log = logging.getLogger("tomato.gateway")
 
 MAX_BODY_BYTES = 10 * 1024 * 1024
-
-
-def all_models(providers: dict[str, Provider]) -> list[str]:
-    return [f"{n}/{m.name}" for n, p in providers.items() for m in p.config.models]
 
 
 def _parse(raw: bytes) -> Any:
@@ -84,11 +78,11 @@ class ChatCall:
         self.state = request.app.state
         self.trace = Trace()
         self.redactor = Redactor()
-        self.executor = Executor(self.state.settings, self.state.breaker, self.state.rests, self.state.latency,
-                                 self.state.background)
+        self.executor = Executor(self.state)
         self.chaos = parse_chaos(request.headers.get("x-tomato-chaos"))
         self.rate: RateDecision | None = None
         self.team: dict[str, Any] = {}
+        self.edition: str | None = None           # set if we know the team from memory (auth.py)
         self.body: dict[str, Any] = {}            # what we send to providers
         self.format: OutputFormat | None = None
         self.targets: list[Target] = []
@@ -122,16 +116,22 @@ class ChatCall:
 
     # ---------- the steps ----------
 
-    async def check_card(self) -> None:
-        team = await authenticate(self.request)
+    async def check_card(self, fresh: bool = False) -> None:
+        team, self.edition = await self.state.cards.find(self.request, fresh)
         if team is None:
             raise Refusal(401, "Missing or invalid API key.", code="invalid_api_key")
         self.team = self.trace.team = team
         self.trace.session_id = (self.request.headers.get("x-tomato-session") or "")[:100] or None
 
     async def check_limits(self) -> None:
-        """Both questions at once, so that they share a trip to Redis (see redis_trips.py)."""
-        self.rate, over = await asyncio.gather(self._count_this_request(), self.state.budgets.over_budget(self.team))
+        """Everything that we need from Redis before the first call, in one trip (redis_trips.py): the
+        counting, the budgets, a look at all kitchens, and whether we still know the team rightly."""
+        self.rate, over, edition, _ = await asyncio.gather(
+            self._count_this_request(), self.state.budgets.over_budget(self.team),
+            self.state.cards.edition(), self.executor.look_around())
+        if self.edition is not None and self.edition != edition:
+            await self.check_card(fresh=True)     # an admin has changed something a moment ago
+            return await self.check_limits()
         if self.rate and not self.rate.allowed:
             raise Refusal(429, f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
                                f"Try again in {self.rate.retry_after_s} s.",
@@ -143,7 +143,7 @@ class ChatCall:
     async def _count_this_request(self) -> RateDecision | None:
         if self.team["rpm"] is None:
             return None
-        return await self.state.limiter.hit(str(self.team["key_id"]), self.team["rpm"])
+        return await self.state.limiter.hit(str(self.team["key_id"]), self.team["rpm"], str(self.trace.id))
 
     async def read_form(self) -> None:
         raw = await self.request.body()
@@ -218,12 +218,9 @@ class ChatCall:
         self.trace.route = name[:100]
         route: dict[str, Any] = {"policy": self.team["routing_policy"], "providers": None}
         if name != "default":
-            row = await self.state.pool.fetchrow(
-                "SELECT policy, providers FROM routes WHERE team_id = $1 AND name = $2",
-                self.team["team_id"], name)
-            if row is None:
+            if name not in self.team["routes"]:
                 raise Refusal(400, "Unknown route in X-Tomato-Route.", code="unknown_route")
-            route = dict(row)
+            route = self.team["routes"][name]
         self.trace.policy = route["policy"]
         # Latency numbers only matter for the "fastest" policy; skip the Redis round trip otherwise.
         latency_ms = (await self.state.latency.medians(all_models(self.state.providers))

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from tomato.control.access import OWN_TEAMS, check_access, hands_off, is_locked
 from tomato.security import hash_key, key_prefix, new_api_key
-from tomato.teams import create_team_with_key
+from tomato.teams import announce_change, create_team_with_key
 
 Policy = Literal["cheapest", "fastest", "best_quality"]
 
@@ -148,6 +148,7 @@ async def delete_team(request: Request, team_id: UUID):
     """With its keys, routes and saved answers. Its traces stay: history doesn't change."""
     await _team_or_404(request, team_id)
     await request.app.state.pool.execute("DELETE FROM teams WHERE id = $1", team_id)
+    await announce_change(request.app.state.redis)
     return {"deleted": str(team_id)}
 
 
@@ -165,6 +166,7 @@ async def update_team(request: Request, team_id: UUID, body: TeamPatch):
     # The column names come from our own list above, never from the request.
     columns = ", ".join(f"{field} = ${i}" for i, field in enumerate(EDITABLE, 2))
     row = await pool.fetchrow(f"UPDATE teams SET {columns} WHERE id = $1 RETURNING *", team_id, *new)
+    await announce_change(request.app.state.redis)
     return await _team_view(request, row)
 
 
@@ -197,6 +199,7 @@ async def update_key(request: Request, key_id: UUID, body: KeyPatch):
         raise HTTPException(422, "Nothing to change: send rpm.")
     await _guard_key(request, key_id)
     await request.app.state.pool.execute("UPDATE api_keys SET rpm = $2 WHERE id = $1", key_id, body.rpm)
+    await announce_change(request.app.state.redis)
     return {"id": str(key_id), "rpm": body.rpm}
 
 
@@ -205,6 +208,7 @@ async def revoke_key(request: Request, key_id: UUID):
     """Revoke, don't delete: the row stays, so old usage can still be traced to it."""
     await _guard_key(request, key_id)
     await request.app.state.pool.execute("UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1", key_id)
+    await announce_change(request.app.state.redis)
     return {"id": str(key_id), "revoked": True}
 
 
@@ -225,6 +229,7 @@ async def save_route(request: Request, team_id: UUID, name: str, body: RouteIn):
            ON CONFLICT (team_id, name) DO UPDATE SET policy = $3, providers = $4
            RETURNING name, policy, providers""",
         team_id, name, body.policy, body.providers or None)
+    await announce_change(request.app.state.redis)
     return dict(row)
 
 
@@ -235,4 +240,5 @@ async def delete_route(request: Request, team_id: UUID, name: str):
         "DELETE FROM routes WHERE team_id = $1 AND name = $2 RETURNING name", team_id, name)
     if done is None:
         raise HTTPException(404, "No such route.")
+    await announce_change(request.app.state.redis)
     return {"deleted": name}

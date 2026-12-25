@@ -38,14 +38,16 @@ from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.embeddings import build_embedder
-from tomato.gateway.auth import authenticate
+from tomato.gateway.auth import Cards
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.cache import SemanticCache
-from tomato.gateway.chat import ChatCall, all_models
+from tomato.gateway.chat import ChatCall
 from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.limits import RateLimiter
+from tomato.gateway.lookout import Lookout
 from tomato.gateway.replies import openai_error
 from tomato.gateway.rests import RestingModels
+from tomato.gateway.routing import all_models
 from tomato.gateway.trace import TraceSink
 from tomato.guardrails.topics import TopicGuard
 from tomato.logs import hide_personal_details_in_logs
@@ -70,6 +72,8 @@ async def lifespan(app: FastAPI):
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
     app.state.rests = RestingModels(app.state.redis)
+    app.state.lookout = Lookout(app.state.redis, app.state.providers)
+    app.state.cards = Cards(app.state.pool, app.state.redis)
     app.state.latency = LatencyTracker(app.state.redis)
     app.state.limiter = RateLimiter(app.state.redis)
     app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
@@ -108,7 +112,7 @@ async def healthz():
 @app.get("/v1/usage")
 async def usage(request: Request):
     """What this team has used so far this month, and its limits."""
-    team = await authenticate(request)
+    team, _ = await request.app.state.cards.find(request, fresh=True)
     if team is None:
         return openai_error(401, "Missing or invalid API key.", "invalid_request_error",
                             "invalid_api_key")
@@ -131,7 +135,7 @@ async def usage(request: Request):
 async def feedback(request: Request):
     """{"trace_id": "...", "good": true}. The trace id is in the X-Tomato-Trace-Id header of every answer.
     With it we can compare prompt versions on real users (see control/registry.py)."""
-    team = await authenticate(request)
+    team, _ = await request.app.state.cards.find(request, fresh=True)
     if team is None:
         return openai_error(401, "Missing or invalid API key.", "invalid_request_error", "invalid_api_key")
     try:
@@ -160,15 +164,13 @@ async def list_models(request: Request):
 
 @app.get("/v1/providers/health")
 async def providers_health(request: Request):
-    breaker: CircuitBreaker = request.app.state.breaker
-    latency: LatencyTracker = request.app.state.latency
-    rests: RestingModels = request.app.state.rests
     providers = request.app.state.providers
-    medians = await latency.medians(all_models(providers))
+    look, medians = await asyncio.gather(request.app.state.lookout.look(),
+                                         request.app.state.latency.medians(all_models(providers)))
     return {"providers": [
-        {"name": n, "circuit": await breaker.state(n),
+        {"name": n, "circuit": CircuitBreaker.state(look.open_until.get(n)),
          "models": [{"name": m.name, "median_latency_ms": medians.get(f"{n}/{m.name}"),
-                     "resting_s": math.ceil(await rests.seconds_left(f"{n}/{m.name}"))}
+                     "resting_s": math.ceil(look.seconds_to_rest(f"{n}/{m.name}"))}
                     for m in p.config.models]}
         for n, p in providers.items()]}
 

@@ -10,6 +10,7 @@ import json
 
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.executor import backoff_seconds, parse_chaos
+from tomato.teams import announce_change
 
 from .test_gateway_basic import auth, parse_sse
 
@@ -158,6 +159,7 @@ async def test_named_route_policy_and_allowlist(gateway, api_key):
     await pool.execute(
         "INSERT INTO routes (team_id, name, policy, providers) VALUES ($1, 'quality', 'best_quality', NULL), "
         "($1, 'only-a', 'best_quality', ARRAY['mock-a'])", team_id)
+    await announce_change(gateway_app.state.redis)
 
     r = await gateway.post("/v1/chat/completions", json=chat("hi"),
                            headers={**auth(api_key), "X-Tomato-Route": "quality"})
@@ -182,6 +184,7 @@ async def test_fastest_policy_uses_measured_latency(gateway, api_key):
     await pool.execute(
         "UPDATE teams SET routing_policy = 'fastest' WHERE id = "
         "(SELECT team_id FROM api_keys ORDER BY created_at DESC LIMIT 1)")
+    await announce_change(redis)
     # mock-b-pro has never been measured, so it gets its chance first...
     r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
     assert r.headers["x-tomato-model"] == "mock-b-pro"

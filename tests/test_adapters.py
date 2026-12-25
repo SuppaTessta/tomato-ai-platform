@@ -13,6 +13,7 @@ import pytest
 from tomato.catalog import CATALOG
 from tomato.config import ProviderConfig
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.lookout import Lookout
 from tomato.providers import ADAPTERS, ProviderError
 
 from .test_gateway_basic import auth, parse_sse
@@ -180,14 +181,12 @@ async def test_error_hidden_inside_a_200_reply_is_noticed():
 @pytest.fixture
 def real_adapters(gateway):
     """Swap the gateway's mock providers for real adapters on the fake network."""
-    saved = gateway_app.state.providers
-
     def install(**answers):
         gateway_app.state.providers = {n: make_provider(n, a) for n, a in answers.items()}
+        gateway_app.state.lookout = Lookout(gateway_app.state.redis, gateway_app.state.providers)
         return gateway_app.state.providers
 
-    yield install
-    gateway_app.state.providers = saved
+    return install                        # the next test starts the gateway anew, with its mocks
 
 
 GEMINI_OK = openai_reply("Hello from Gemini", {

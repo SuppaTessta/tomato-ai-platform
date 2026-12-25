@@ -14,6 +14,7 @@ from tomato.budgets import BudgetTracker, rupees
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.limits import RateLimiter
 from tomato.security import hash_key
+from tomato.teams import announce_change
 
 from .test_gateway_basic import auth, parse_sse
 from .test_resilience import chat
@@ -124,6 +125,7 @@ async def test_token_budget_blocks_once_used(gateway, control):
     await gateway_app.state.pool.execute(
         "UPDATE teams SET token_budget = 1 WHERE id = "
         "(SELECT team_id FROM api_keys WHERE key_hash = $1)", hash_key(key))
+    await announce_change(gateway_app.state.redis)
     assert (await ask(gateway, key)).status_code == 200
     blocked = await ask(gateway, key)
     assert blocked.status_code == 429 and "token budget" in blocked.json()["error"]["message"]

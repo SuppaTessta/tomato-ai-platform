@@ -29,7 +29,7 @@ from typing import Any
 import redis.asyncio as aioredis
 
 # These only look and change nothing, so one answer is good for everybody who asks the same.
-READING = {"GET", "HMGET", "PTTL"}
+READING = {"GET", "MGET", "HMGET"}
 
 
 @dataclass

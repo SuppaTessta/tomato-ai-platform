@@ -74,7 +74,7 @@ async def test_the_wait_is_part_of_the_request_s_story(gateway, real_adapters): 
     p, state = real_adapters(anthropic=Restaurant(tables=1, meal_s=0.1)), gateway_app.state
 
     async def one():
-        executor = Executor(state.settings, state.breaker, state.rests, state.latency, state.background)
+        executor = Executor(state)
         body = {"messages": [{"role": "user", "content": "hi"}]}
         _, _, attempts = await executor.chat([Target(p["anthropic"], "claude-haiku-5-5")], set(), body)
         return attempts[-1].queued_ms or 0

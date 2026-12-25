@@ -48,35 +48,39 @@ class CircuitBreaker:
     @staticmethod
     def _keys(provider: str) -> tuple[str, str, str]:
         base = f"cb:{provider}"
-        return f"{base}:fails", f"{base}:open_until", f"{base}:probe"
+        return f"{base}:fails", CircuitBreaker.open_key(provider), f"{base}:probe"
 
-    async def state(self, provider: str) -> str:
-        """'closed', 'open' or 'half_open' (for dashboards and tests)."""
-        _, open_key, _ = self._keys(provider)
-        try:
-            open_until = await self.redis.get(open_key)
-        except Exception:  # noqa: BLE001
-            return "closed"
+    @staticmethod
+    def open_key(provider: str) -> str:
+        """The note that says until when a circuit is open. No note: it is closed."""
+        return f"cb:{provider}:open_until"
+
+    @staticmethod
+    def state(open_until: float | None) -> str:
         if open_until is None:
             return "closed"
-        return "open" if time.time() * 1000 < float(open_until) else "half_open"
+        return "open" if time.time() * 1000 < open_until else "half_open"
 
     async def allow(self, provider: str) -> bool:
         """May a request use this provider right now?"""
-        _, open_key, probe_key = self._keys(provider)
         try:
-            open_until = await self.redis.get(open_key)
-            if open_until is None:
-                return True                                   # CLOSED
-            if time.time() * 1000 < float(open_until):
-                return False                                  # OPEN
-            # HALF-OPEN: SET ... NX only succeeds for the first caller, so
-            # exactly one request becomes the probe. The probe slot expires on
-            # its own in case that request dies without reporting back.
-            return bool(await self.redis.set(probe_key, "1", nx=True,
-                                             px=max(self.cooldown_ms, 5000)))
+            note = await self.redis.get(self.open_key(provider))
         except Exception as e:  # noqa: BLE001
             log.warning("breaker allow() failed open for %s: %r", provider, e)
+            return True
+        return await self.admit(provider, float(note) if note else None)
+
+    async def admit(self, provider: str, open_until: float | None) -> bool:
+        """The same for somebody who has already read the note (lookout.py)."""
+        state = self.state(open_until)
+        if state != "half_open":
+            return state == "closed"
+        try:
+            # SET ... NX only succeeds for the first caller, so exactly one request becomes the probe.
+            # The probe slot expires on its own in case that request dies without reporting back.
+            return bool(await self.redis.set(self._keys(provider)[2], "1", nx=True, px=max(self.cooldown_ms, 5000)))
+        except Exception as e:  # noqa: BLE001
+            log.warning("breaker admit() failed open for %s: %r", provider, e)
             return True
 
     async def record_success(self, provider: str) -> None:
