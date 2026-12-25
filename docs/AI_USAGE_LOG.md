@@ -154,6 +154,7 @@ several specialists at once.
 | Shadow traffic, start page, playground, all pages | Three builders at the same time, each in a copy of the project of its own; one lead merged their work | 763 tests, the tour, and a look at every page in light, dark and on a phone |
 | Speed | Keys are remembered, Redis is asked once for everybody | Old and new version by turns on the same machine (D113) |
 | Professional repository | Checks on every push, a demo without keys, new documents | A reader who had never seen the project compared every sentence with the code: more than 50 corrections. One was a real gap in the program: the refund agent kept phone numbers in its own memory (D106) |
+| A look at the live site in the evening, like a judge | Clicked every experiment, with the real companies behind it | Two things that no test had shown. One request waited 68 seconds for a company that said nothing (D114). And the page about the cache said "0 of 4", because the real answers were long, were cut off, and so were never saved (D109). Both are repaired, and tried again with the real companies |
 
 **Wrong turns by AI:**
 
