@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import time
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple, cast
 from uuid import UUID
@@ -28,6 +29,7 @@ public = APIRouter()
 SLOT = timedelta(minutes=30)
 NEAR = 0.7                       # from this share of a limit on, a team is "close to its limit"
 PACE_DAYS = 7
+PROTECTED_DAYS = 30
 
 
 # ---------- is everything healthy? ----------
@@ -42,7 +44,10 @@ async def providers_now(state: Any) -> list[dict[str, Any]]:
     companies = state.settings.providers()
     look = await Lookout(state.redis, cast("dict[str, Provider]", {p.name: _Company(p) for p in companies})).look()
     medians = await LatencyTracker(state.redis).medians([f"{p.name}/{m.name}" for p in companies for m in p.models])
-    return [{"name": p.name, "circuit": CircuitBreaker.state(look.open_until.get(p.name)), "models": [
+
+    def retry_s(company: str) -> int:             # an open circuit: in how many seconds may somebody try again?
+        return max(0, math.ceil(look.open_until.get(company, 0) / 1000 - time.time()))
+    return [{"name": p.name, "circuit": CircuitBreaker.state(look.open_until.get(p.name)), "retry_s": retry_s(p.name), "models": [
         {"name": m.name, "spare": m.spare, "median_ms": medians.get(f"{p.name}/{m.name}"),
          "resting_s": math.ceil(look.seconds_to_rest(f"{p.name}/{m.name}"))} for m in p.models]} for p in companies]
 
@@ -59,6 +64,10 @@ async def health(request: Request):
                       count(*) FILTER (WHERE NOT (a->>'ok')::boolean) AS failed
                FROM traces x, jsonb_array_elements(x.attempts) a
                WHERE x.created_at > now() - interval '24 hours' AND a->>'reason' IS NULL GROUP BY 1, 2""", SLOT)
+        typical = dict(await state.pool.fetch(
+            """SELECT a->>'provider', percentile_cont(0.5) WITHIN GROUP (ORDER BY (a->>'latency_ms')::float8)
+               FROM traces x, jsonb_array_elements(x.attempts) a
+               WHERE x.created_at > now() - interval '24 hours' AND (a->>'ok')::boolean GROUP BY 1"""))
         found = {(r["provider"], r["slot"]): (r["calls"], r["failed"]) for r in rows}
         newest = await state.pool.fetchval("SELECT date_bin($1::interval, now(), 'epoch')", SLOT)
         providers = await providers_now(state)
@@ -68,6 +77,7 @@ async def health(request: Request):
                 calls, failed = found.get((p["name"], newest - SLOT * i), (0, 0))
                 p["slots"].append({"t": (newest - SLOT * i).isoformat(), "calls": calls, "failed": failed})
             p["calls"], p["failed"] = (sum(s[name] for s in p["slots"]) for name in ("calls", "failed"))
+            p["p50_ms"] = typical.get(p["name"])
         return {"providers": providers}
     return await state.reports.get("health", work)
 
@@ -125,7 +135,7 @@ async def month(request: Request):
     People of a team get the same about their own team only."""
     state, name = request.app.state, request.state.caller.name
     only, now = visible_team(request, None), datetime.now(IST)
-    days, pace = await state.reports.get(("spending", only), lambda: _spending(state, only))
+    days, pace = await state.slow_reports.get(("spending", only), lambda: _spending(state, only))
     rows = await state.pool.fetch(
         """SELECT id, name, owner, budget_inr::float8 AS budget_inr, token_budget FROM teams
            WHERE id = $1 OR ($1::uuid IS NULL AND owner IN ($2, $3, $4)) ORDER BY name LIMIT 200""", only, ADMINS, PLATFORM, name)
@@ -163,6 +173,14 @@ async def protected(conn: Any, window: timedelta, team: UUID | None = None) -> d
     return {**dict(row), "hidden": {r["kind"]: r["n"] for r in hidden}}
 
 
+@router.get("/protected")
+async def protected_lately(request: Request):
+    """For the overview: the last 30 days, all teams together. People of a team see what was done for them."""
+    state, only = request.app.state, visible_team(request, None)
+    window = timedelta(days=PROTECTED_DAYS)
+    return {"days": PROTECTED_DAYS, **await state.slow_reports.get(("protected", only), lambda: protected(state.pool, window, only))}
+
+
 # ---------- the public start page ----------
 
 @public.get("/api/live")
@@ -177,7 +195,7 @@ async def live(request: Request):
                 """SELECT count(*) AS requests, count(DISTINCT team_id) AS teams,
                           percentile_cont(0.95) WITHIN GROUP (ORDER BY overhead_ms) FILTER (WHERE status < 400) AS overhead_p95_ms
                    FROM traces WHERE created_at > now() - interval '24 hours'""")
-            saved = await protected(conn, timedelta(days=30))
+            saved = await protected(conn, timedelta(days=PROTECTED_DAYS))
             prompt = await conn.fetchrow(
                 """SELECT name, live_version, (SELECT max(live_at) FROM prompt_history h WHERE h.prompt = p.name) AS live_since
                    FROM prompts p WHERE name = 'refund-agent'""")

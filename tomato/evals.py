@@ -23,6 +23,7 @@ name "none" means: it should answer in words and not use a tool.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -151,3 +152,35 @@ def _equal(got: Any, wanted: Any) -> bool:
     if isinstance(got, str) and isinstance(wanted, str):
         return _plain(got) == _plain(wanted)
     return got == wanted
+
+
+# ---------- which version is better? ----------
+
+def luck(only_one: int, only_the_other: int) -> float:
+    """How often would two EQUALLY good versions show such a difference, just by luck? 0.02 = in 2 of 100 comparisons.
+
+    Questions that both got right, or both got wrong, tell us nothing. What is left is like tossing a coin: whose
+    turn is it to be right this time? With equally good versions, both sides of the coin are as likely. So we count
+    how often a coin gives a result at least as one-sided. 3 to 1 happens all the time (0.62), 9 to 1 rarely (0.02).
+    (The books call it a sign test, or McNemar's test.)"""
+    tosses, most = only_one + only_the_other, max(only_one, only_the_other)
+    as_one_sided = sum(math.comb(tosses, k) for k in range(most, tosses + 1))
+    return min(1.0, 2 * as_one_sided / 2**tosses)
+
+
+def verdict(scores: list[dict[str, Any]], duels: dict[tuple[int, int], int]) -> dict[str, Any] | None:
+    """The best version against the second best. `duels[2, 1]`: how many questions version 2 got right and version 1
+    got wrong, on the same model. None: there are no two versions with answers."""
+    versions = sorted({s["version"] for s in scores})
+    ranking = []
+    for version in versions:
+        mine = [s for s in scores if s["version"] == version]
+        answered, passed = sum(s["answered"] for s in mine), sum(s["passed"] for s in mine)
+        if answered:
+            ranking.append((passed / answered, version))
+    if len(ranking) < 2:
+        return None
+    (second_share, second), (best_share, best) = sorted(ranking)[-2:]
+    only_best, only_second = duels.get((best, second), 0), duels.get((second, best), 0)
+    return {"best": best, "best_share": best_share, "second": second, "second_share": second_share,
+            "only_best": only_best, "only_second": only_second, "luck": round(luck(only_best, only_second), 4)}

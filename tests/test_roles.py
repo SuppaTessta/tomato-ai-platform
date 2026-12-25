@@ -103,6 +103,30 @@ async def test_a_visitor_can_copy_a_prompt_and_change_the_copy(call, visitors, a
     assert (await call(visitors[1], "POST", "/prompts/not-there/copy", name="x")).status_code == 404
 
 
+async def test_the_history_says_who_made_a_version_live(call, visitors, agent):  # noqa: F811
+    me = (await call(visitors[0], "GET", "/me")).json()["team"]
+    name = f"copy-{uuid.uuid4().hex[:8]}"
+    await call(visitors[0], "POST", "/prompts/refund-agent/copy", name=name)
+    await call(visitors[0], "POST", f"/prompts/{name}/live", version=1)
+    after = (await call(ADMIN, "POST", f"/prompts/{name}/live", version=2)).json()
+    assert [(h["version"], h["who"]) for h in after["history"]] == [(2, "admin"), (1, me), (2, me)]
+
+
+async def test_things_of_other_visitors_are_not_in_the_lists(call, visitors, agent):  # noqa: F811
+    me, somebody_else = visitors
+    name, _ = await belongings(call, me)
+    run = (await call(me, "POST", "/evals", prompt=name, dataset=name, versions=[1, 2], models=["mock-a/mock-a-model"])).json()
+    for path, field, key, wanted in (("/prompts", "prompts", "name", name), ("/datasets", "datasets", "name", name), ("/evals", "runs", "id", run["id"])):
+        async def found(who, more="", path=path, field=field, key=key, wanted=wanted):
+            return next((x for x in (await call(who, "GET", path + more)).json()[field] if x[key] == wanted), None)
+        assert (await found(me))["locked"] is False
+        assert await found(somebody_else) is None and await found(ADMIN) is None                # they would bury the real ones
+        assert (await found(somebody_else, "?strangers=true"))["locked"] is True                # but it is no secret
+        assert (await found(ADMIN, "?strangers=true"))["locked"] is False
+    assert "refund-agent" in {p["name"] for p in (await call(somebody_else, "GET", "/prompts")).json()["prompts"]}
+    assert [r["id"] for r in (await call(me, "GET", f"/evals?prompt={name}")).json()["runs"]] == [run["id"]]
+
+
 async def test_one_key_opens_both_doors(control, gateway, call):
     """The gateway and the control room, for visitors and for teams made by the test hook."""
     for path, field in (("/api/guest", "key"), ("/api/eval/team", "api_key")):

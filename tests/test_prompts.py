@@ -94,7 +94,7 @@ async def test_after_a_promotion_the_cache_forgets_the_old_answers(registry):
 async def test_a_version_with_a_new_variable_needs_a_second_thought(registry):
     await registry.create("Hello", "Hello {{name}}")
     no = await registry.admin("POST", f"/{registry.name}/live", expect=409, version=2)
-    assert "name" in no["detail"]
+    assert "name" in no["detail"] and "force" not in no["detail"]
     await registry.admin("POST", f"/{registry.name}/test", expect=409, version=2, percent=10)
     await registry.admin("POST", f"/{registry.name}/live", version=2, force=True)
     r = await registry.ask(expect=400)

@@ -86,7 +86,7 @@ async def _bring_prompt(conn: asyncpg.Connection, name: str, description: str, *
                            name, description, len(versions)):
         for number, (text, note) in enumerate(versions, 1):
             await conn.execute("INSERT INTO prompt_versions (prompt, version, template, note) VALUES ($1, $2, $3, $4)", name, number, text, note)
-            await conn.execute("INSERT INTO prompt_history (prompt, version) VALUES ($1, $2)", name, number)
+            await conn.execute("INSERT INTO prompt_history (prompt, version, who) VALUES ($1, $2, 'platform')", name, number)
 
 
 async def seed(pool: asyncpg.Pool) -> None:

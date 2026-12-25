@@ -23,7 +23,6 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from tomato.control.access import ADMINS, PLATFORM, Caller, check_access, may_read, visible_team
-from tomato.control.summary import protected
 from tomato.gateway.trace import STREAM
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
@@ -113,7 +112,6 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
             teams = await conn.fetch(
                 f"SELECT {_TEAM}, {_STATS} FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE {_WHERE} "
                 "GROUP BY 1, 2 ORDER BY cost_inr DESC, requests DESC LIMIT 100", window, team)
-            done = await protected(conn, window, team)
             models = await conn.fetch(
                 f"SELECT x.provider, x.model, {_STATS} FROM traces x WHERE {_WHERE} AND x.model IS NOT NULL "
                 "GROUP BY x.provider, x.model ORDER BY requests DESC", window, team)
@@ -138,7 +136,6 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
     return {
         "hours": hours, "step_seconds": int(step.total_seconds()), "totals": _numbers(totals),
         "teams": [{**_numbers(r), "team_id": r["team_id"] and str(r["team_id"])} for r in teams],
-        "protected": done,                       # what the platform did for the teams
         "models": [_numbers(r) for r in models],
         "timeline": [{**_numbers(r), "t": r["t"].isoformat()} for r in timeline],
         "provider_troubles": [dict(r) for r in troubles],

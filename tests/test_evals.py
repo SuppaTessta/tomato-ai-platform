@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from tomato.control.app import app as control_app
-from tomato.evals import grade, in_words, problems_in
+from tomato.evals import grade, in_words, luck, problems_in, verdict
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.background import all_done
 from tomato.teams import service_key
@@ -85,6 +85,29 @@ def test_usable_examples():
     assert problems_in([{"input": "x", "expected": "y"}, {"input": "x", "check": "json", "expected": {"a": 1}, "variables": {"b": 2}}]) == []
 
 
+# ---------- which version is better? ----------
+
+@pytest.mark.parametrize("only_one, only_the_other, share", [
+    (0, 0, 1), (1, 0, 1), (3, 1, 0.625), (5, 0, 0.0625), (6, 0, 0.0313), (9, 1, 0.0215), (1, 9, 0.0215), (300, 200, 0.0),
+])
+def test_how_often_would_a_coin_do_this(only_one, only_the_other, share):
+    assert luck(only_one, only_the_other) == pytest.approx(share, abs=0.0001)
+
+
+def score(version, model, answered, passed):
+    return {"version": version, "model": model, "answered": answered, "passed": passed}
+
+
+def test_the_best_version_is_compared_with_the_second_best():
+    scores = [score(1, A, 10, 2), score(1, B, 10, 4), score(2, A, 10, 9), score(2, B, 10, 9), score(3, A, 10, 5), score(3, B, 0, 0)]
+    v = verdict(scores, {(2, 3): 6, (2, 1): 12})
+    assert (v["best"], v["best_share"], v["second"], v["second_share"]) == (2, 0.9, 3, 0.5)
+    assert (v["only_best"], v["only_second"], v["luck"]) == (6, 0, 0.0312)
+    assert verdict([score(1, A, 4, 2), score(2, A, 4, 2)], {(1, 2): 1, (2, 1): 1})["best"] == 2          # a tie: the newer one
+    assert verdict([score(1, A, 4, 2), score(1, B, 4, 3)], {}) is None                                   # one version alone
+    assert verdict([score(1, A, 4, 2), score(2, A, 0, 0)], {}) is None                                   # the other one never answered
+
+
 # ---------- whole runs ----------
 
 class Lab:
@@ -145,6 +168,8 @@ async def test_two_versions_on_two_models(lab):
     scores = {(s["version"], s["model"]): (s["passed"], s["answered"]) for s in run["scores"]}
     assert scores == {(1, A): (0, 2), (1, B): (2, 2), (2, A): (2, 2), (2, B): (2, 2)}
     assert all(s["p50_ms"] > 0 and s["cost_inr"] > 0 for s in run["scores"])
+    assert (run["verdict"]["best"], run["verdict"]["only_best"], run["verdict"]["only_second"], run["verdict"]["luck"]) == (2, 2, 0, 0.5)
+    assert (await lab.admin("GET", "/evals"))["runs"][0]["verdict"] == run["verdict"]                    # the list says the same
     bad = next(r for r in run["results"] if r["version"] == 1 and r["model"] == A)
     assert bad["answer"] == BAD and bad["why"].startswith("missing: sorry") and bad["trace_id"]
 
