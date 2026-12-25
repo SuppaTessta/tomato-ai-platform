@@ -12,6 +12,7 @@ from tomato.evals import grade, in_words, problems_in
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.background import all_done
 from tomato.teams import service_key
+from tomato.workers import evals as worker
 from tomato.workers.evals import Runner
 
 ADMIN = {"Authorization": "Bearer test-admin-token"}
@@ -169,6 +170,16 @@ async def test_a_busy_model_is_not_called_wrong(lab):
     run = await lab.finish(await lab.order())
     assert run["results"][0]["passed"] is None and "mock-b" in run["results"][0]["why"]
     assert (run["scores"][0]["asked"], run["scores"][0]["answered"]) == (1, 0)
+
+
+async def test_a_question_that_nobody_can_grade_does_not_stop_the_others(lab, monkeypatch):
+    """Our own mistake in grading one answer used to end the whole run. After three minutes it was taken
+    again, and ended at the same place again."""
+    await lab.setup([f"[mock-a:reply]{GOOD}[/reply]"], [{"input": "odd", "expected": "sorry"}, {"input": "x", "expected": "sorry"}])
+    monkeypatch.setattr(worker, "grade", lambda example, message: {}["oops"] if example["input"] == "odd" else grade(example, message))
+    run = await lab.finish(await lab.order())
+    assert run["status"] == "done"
+    assert [(r["passed"], "could not be graded" in r["why"]) for r in run["results"]] == [(None, True), (True, False)]
 
 
 async def test_somebody_presses_stop(lab):

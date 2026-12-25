@@ -62,6 +62,7 @@ start_postgres() {
   # Only Postgres' own administrator may add these two. Afterwards our program finds them there.
   sql -d tomato -c "CREATE EXTENSION IF NOT EXISTS vector" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto"
   export DATABASE_URL="postgresql://tomato@/tomato?host=/run/postgresql"
+  export DATA_DISK="$DISK" TRACES_MAX="${TRACES_MAX:-50000}"      # half a gigabyte is not much
 }
 
 stop() {                                    # our program first: it finishes the answers it is giving

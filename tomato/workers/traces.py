@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import signal
 import socket
 import time
@@ -38,6 +39,8 @@ log = logging.getLogger("tomato.workers.traces")
 GROUP = "filers"
 BATCH = 200                      # filing 200 notes in one go is far quicker than 200 single trips
 TAKE_OVER_AFTER_MS = 30_000
+TIDY_UP_EVERY_S = 300
+KEEP_FREE_BYTES = 80 * 1024 * 1024
 
 COLUMNS = ("id", "created_at", "team_id", "team_name", "key_id", "session_id", "route", "policy",
            "requested_model", "prompt", "prompt_version", "stream", "provider", "model", "status", "error_code", "prompt_tokens",
@@ -65,15 +68,19 @@ def _row(fields: dict[str, str]) -> list[Any]:
 
 
 class TraceFiler(Tray):
-    def __init__(self, redis: aioredis.Redis, pool: asyncpg.Pool, name: str):
+    def __init__(self, redis: aioredis.Redis, pool: asyncpg.Pool, name: str, disk: str = "/"):
         super().__init__(redis, STREAM, GROUP, name)
-        self.pool = pool
+        self.pool, self.disk = pool, disk
 
     async def run_once(self, wait_ms: int = 5000) -> int:
         """Take one handful of notes, file them, confirm them. Returns how many."""
         notes = await self.take(BATCH, wait_ms, TAKE_OVER_AFTER_MS)
         if notes:
-            await self._file(notes)
+            if shutil.disk_usage(self.disk).free < KEEP_FREE_BYTES:
+                # A full disk would stop Postgres, and with it everything. So the paperwork gives way first.
+                log.error("the disk is nearly full: %d traces are thrown away", len(notes))
+            else:
+                await self._file(notes)
             await self.confirm(notes)
         return len(notes)
 
@@ -89,8 +96,10 @@ class TraceFiler(Tray):
                 except UNUSABLE as e:
                     log.error("dropping a trace that can't be stored (%s): %r", note_id, e)
 
-    async def tidy_up(self, keep_days: int) -> None:
+    async def tidy_up(self, keep_days: int, keep_newest: int = 1_000_000) -> None:
         await self.pool.execute("DELETE FROM traces WHERE created_at < now() - make_interval(days => $1)", keep_days)
+        await self.pool.execute("""DELETE FROM traces WHERE created_at <= (
+                                       SELECT created_at FROM traces ORDER BY created_at DESC OFFSET $1 LIMIT 1)""", keep_newest)
         # Cached answers count for a week at most (see TeamIn in control/admin.py).
         await self.pool.execute("DELETE FROM cache_entries WHERE created_at < now() - interval '7 days'")
         # The reports of shadow tests quote customers, like the traces do.
@@ -103,22 +112,18 @@ async def work(stop: asyncio.Event) -> None:
     pool = await create_pool(settings.database_url)
     await apply_schema(pool)
     redis = aioredis.from_url(settings.redis_url, decode_responses=True, socket_timeout=30)
-    filer = TraceFiler(redis, pool, f"{socket.gethostname()}-{os.getpid()}")
+    filer = TraceFiler(redis, pool, f"{socket.gethostname()}-{os.getpid()}", settings.data_disk)
     log.info("ready")
-    ready, tidied = False, float("-inf")
+    tidied = float("-inf")
     while not stop.is_set():
         try:
-            if not ready:
-                await filer.prepare()
-                ready = True
             await filer.run_once()
-            if time.monotonic() - tidied > 3600:
-                await filer.tidy_up(settings.trace_days)
+            if time.monotonic() - tidied > TIDY_UP_EVERY_S:
+                await filer.tidy_up(settings.trace_days, settings.traces_max)
                 tidied = time.monotonic()
         except Exception as e:  # noqa: BLE001
             # Redis or Postgres is away. The notes wait in the queue; nothing is confirmed.
             log.warning("filing paused, trying again in 2 s: %r", e)
-            ready = False                        # a restarted, empty Redis needs its group again
             await asyncio.sleep(2)
     await redis.aclose()
     await pool.close()

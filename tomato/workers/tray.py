@@ -27,6 +27,7 @@ class Tray:
         self._looked_for_leftovers = float("-inf")
 
     async def prepare(self) -> None:
+        """Before the very first note, or when Redis was emptied."""
         try:                                     # id="0": include notes from before the first start
             await self.redis.xgroup_create(self.stream, self.group, id="0", mkstream=True)
         except ResponseError as e:
@@ -35,7 +36,15 @@ class Tray:
 
     async def take(self, most: int, wait_ms: int, take_over_after_ms: int) -> list[Note]:
         """Up to `most` notes. If there are none, it waits a moment for a new one."""
-        return await self._leftovers(most, take_over_after_ms) or await self._new(most, wait_ms)
+        try:
+            return await self._leftovers(most, take_over_after_ms) or await self._new(most, wait_ms)
+        except ResponseError as e:
+            if "NOGROUP" not in str(e):
+                raise
+            # Only now, and not after every trouble: when Redis is full it refuses to make a group, but
+            # still hands out notes. And taking them away is exactly what gives it room again.
+            await self.prepare()
+            return []
 
     async def confirm(self, notes: list[Note]) -> None:
         ids = [note_id for note_id, _ in notes]

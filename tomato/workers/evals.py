@@ -66,7 +66,12 @@ class Runner:
         async def one(i: int, version: int, model: str) -> None:
             async with places:
                 if await self._still_wanted(run["id"]):
-                    result = await self.ask(run, examples[i], version, model)
+                    try:
+                        result = await self.ask(run, examples[i], version, model)
+                    except (AttributeError, LookupError, TypeError, ValueError) as e:
+                        # A question that nobody can grade must not stop the others, again and again.
+                        log.exception("run %s, example %d", run["id"], i)
+                        result = (None, f"could not be graded: {e!r}"[:200], "", None, None, None)
                     await self.pool.execute(
                         """INSERT INTO eval_results (run_id, example, version, model, passed, why, answer, latency_ms, cost_inr, trace_id)
                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING""",

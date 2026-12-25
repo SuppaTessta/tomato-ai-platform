@@ -183,7 +183,6 @@ async def work(stop: asyncio.Event) -> None:
         while not stop.is_set():
             try:
                 if not ready:                    # at the start, and after any trouble
-                    await clerk.prepare()
                     key = await service_key(pool, TEAM, budget_inr=settings.shadows_budget_inr)
                     gateway.headers["Authorization"] = f"Bearer {key}"
                     ready = True

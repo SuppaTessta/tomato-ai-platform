@@ -3,9 +3,11 @@
 import json
 import os
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis.asyncio as aioredis
+from redis.exceptions import OutOfMemoryError
 
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.trace import MAX_NOTE, STREAM, Trace, TraceSink
@@ -135,6 +137,44 @@ async def test_no_note_is_bigger_than_20_kilobytes(desk, letter, messages, kept)
         assert request["messages"][0]["content"] == f"{letter * kept}… ({5_000 - kept} more characters)"
     else:
         assert "left_out" in request
+
+
+async def test_a_nearly_full_disk_is_left_alone(desk, monkeypatch, caplog):
+    """Half a gigabyte is not much. If Postgres can't write any more, everything stops."""
+    monkeypatch.setattr(worker, "KEEP_FREE_BYTES", 10**18)
+    await desk.send()
+    assert await (await clerk(desk)).run_once(10) == 1
+    assert await desk.filed() == {} and await desk.redis.xlen(STREAM) == 0      # gone from the queue, too: Redis has little room
+    assert "nearly full" in caplog.text
+
+
+async def test_a_full_redis_gets_room_again(desk, monkeypatch):
+    """Redis is full of notes and refuses to write anything new, but it still hands out notes. The clerk
+    comes back from a break. If he began with something new, both would wait for each other for ever."""
+    await clerk(desk)                                      # the group exists since last week
+    await desk.send()
+
+    async def full(*_, **__):
+        raise OutOfMemoryError("command not allowed when used memory > 'maxmemory'")
+
+    monkeypatch.setattr(desk.redis, "xgroup_create", full)
+    assert await TraceFiler(desk.redis, desk.pool, "clerk-2").run_once(10) == 1
+    assert len(await desk.filed()) == 1
+
+
+async def test_the_first_clerk_ever_makes_his_own_group(desk):
+    await desk.send()
+    filer = TraceFiler(desk.redis, desk.pool, "clerk-1")
+    assert [await filer.run_once(10) for _ in range(2)] == [0, 1]
+
+
+async def test_only_the_newest_records_are_kept(desk):
+    hour = timedelta(hours=1)
+    old, new = await desk.send(created_at=datetime.now(UTC) + hour), await desk.send(created_at=datetime.now(UTC) + 2 * hour)
+    filer = await clerk(desk)
+    await filer.run_once(10)
+    await filer.tidy_up(keep_days=60, keep_newest=1)       # everything else in this database is older than these two
+    assert set(await desk.filed()) == {new.id} != {old.id}
 
 
 async def test_two_clerks_share_the_work(desk):

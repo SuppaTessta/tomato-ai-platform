@@ -71,6 +71,9 @@ class Settings:
     guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
     # How long traces are kept.
     trace_days: int = _setting("TRACE_DAYS", "60", int)
+    traces_max: int = _setting("TRACES_MAX", "1000000", int)          # and never more than this many
+    # The disk that Postgres writes to. When it is nearly full, no more traces are filed.
+    data_disk: str = _setting("DATA_DISK", "/")
     # Visitors who open the dashboard within this many seconds share one report.
     report_seconds: float = _setting("REPORT_SECONDS", "5", float)
     # Providers charge in dollars, Tomato budgets in rupees. Rate of 22 Dec 2026.
