@@ -2,6 +2,21 @@
 
 Every meaningful choice, what was rejected and why. Newest day at the bottom.
 
+**No time for all of them? Read these ten:**
+
+| The question | The decision |
+|---|---|
+| Where does the hot path end? | [D51. Traces go through a queue: gateway → Redis Stream → trace worker → Postgres](#d51-traces-go-through-a-queue-gateway--redis-stream--trace-worker--postgres) |
+| When does the circuit breaker open, and when does it close? | [D101. Down or sick (changes D17)](#d101-down-or-sick-changes-d17) |
+| What stops the cache from giving a wrong answer? | [D60. Five locks against wrong answers](#d60-five-locks-against-wrong-answers) |
+| What happens if Redis is away? | [D30. If Redis is down: limits fail open, security fails closed](#d30-if-redis-is-down-limits-fail-open-security-fails-closed) |
+| Who decides about money, the model or the code? | [D72. The model suggests, the code decides](#d72-the-model-suggests-the-code-decides) |
+| Why does customer number 26 not get an error? | [D91. A queue at the door](#d91-a-queue-at-the-door) |
+| How can a revoked key stop at once, if keys are remembered? | [D96. The gateway remembers keys, and an edition number says when it must look again (changes D92)](#d96-the-gateway-remembers-keys-and-an-edition-number-says-when-it-must-look-again-changes-d92) |
+| Whose token numbers go on the bill? | [D28. Usage comes from the provider's own numbers](#d28-usage-comes-from-the-providers-own-numbers) |
+| Gemini speaks OpenAI's format. Really? | [D100. "Compatible" is never 100 percent](#d100-compatible-is-never-100-percent) |
+| How do we try a cheaper model without risk? | [D108. Shadow tests: the last open point of the brief (replaces D82)](#d108-shadow-tests-the-last-open-point-of-the-brief-replaces-d82) |
+
 ## Day 1: 21 Dec 2026
 
 ### D1. Language: Python + FastAPI
