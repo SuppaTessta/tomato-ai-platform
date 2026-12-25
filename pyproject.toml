@@ -20,6 +20,7 @@ select = [
     "S",                                             # security
 ]
 ignore = [
+    "E501",                                          # long lines: "ruff format" breaks code. What stays long is text
     "RUF001",                                        # letters that look like others: we handle Hindi and Bengali on purpose
     "S101",                                          # assert: tests are made of it, elsewhere it helps the type checker
     "S311",                                          # simple dice for pauses and samples. Keys come from `secrets`
