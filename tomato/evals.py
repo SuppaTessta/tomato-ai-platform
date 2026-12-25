@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from tomato.gateway import form
 from tomato.guardrails.structured import find_json
 
 MAX_EXAMPLES = 200
@@ -58,7 +59,8 @@ def problems_in(examples: Any) -> list[str]:
             found.append(f"example {i}: 'check' must be one of {', '.join(CHECKS)}")
         elif check == "json" and not (isinstance(expected, dict) and expected):
             found.append(f"example {i}: with the check 'json', 'expected' must be an object")
-        elif check == "tool" and not (isinstance(expected, dict) and isinstance(expected.get("name"), str)):
+        elif check == "tool" and not (isinstance(expected, dict) and isinstance(expected.get("name"), str)
+                                      and isinstance(expected.get("arguments", {}), dict)):
             found.append(f"example {i}: with the check 'tool', 'expected' must be like {{\"name\": \"issue_refund\", \"arguments\": {{...}}}}")
         elif check == "contains" and not (expected and all(isinstance(t, str) and t for t in _as_list(expected))):
             found.append(f"example {i}: 'expected' must be a text or a list of texts")
@@ -66,8 +68,10 @@ def problems_in(examples: Any) -> list[str]:
             found.append(f"example {i}: 'expected' must be a text")
         if not isinstance(e.get("variables", {}), dict):
             found.append(f"example {i}: 'variables' must be an object")
-        if any(not isinstance(e.get(name, []), list) for name in ("messages", "tools")):
-            found.append(f"example {i}: 'messages' and 'tools' must be lists")
+        try:
+            form.check(request_for(e))           # would the gateway accept its messages and tools?
+        except form.BadForm as problem:
+            found.append(f"example {i}: {problem}")
     return found
 
 

@@ -64,6 +64,9 @@ def test_grading_what_an_agent_does(expected, message, passed):
     ([{"input": "x", "expected": "y", "variables": []}], "'variables'"),
     ([{"input": "x", "check": "tool", "expected": "refund"}], "'tool'"),
     ([{"input": "x", "expected": "y", "messages": "hi"}], "'messages'"),
+    ([{"input": "x", "expected": "y", "messages": [{"role": "robot", "content": "hi"}]}], "robot"),
+    ([{"input": "x", "expected": "y", "tools": ["refund"]}], "'tools'"),
+    ([{"input": "x", "check": "tool", "expected": {"name": "issue_refund", "arguments": "all of it"}}], "arguments"),
 ])
 def test_unusable_examples_are_explained(examples, words):
     assert words in problems_in(examples)[0]

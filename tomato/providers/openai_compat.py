@@ -22,7 +22,7 @@ from tomato.providers.base import HttpProvider, ProviderError
 # Everything else gets a "400 Unknown name" from Gemini. We leave it out: an answer without the special
 # wish is more useful than no answer, above all when Gemini is standing in for somebody else.
 GEMINI_KNOWS = {"model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "stream",
-                "stream_options", "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort", "user"}
+                "stream_options", "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort"}
 
 
 def _sign_tool_calls(messages: list[Any]) -> list[Any]:

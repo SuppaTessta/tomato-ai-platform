@@ -20,11 +20,12 @@ log = logging.getLogger("tomato.trace")
 
 STREAM = "traces"
 # If the filing program is down, notes pile up in Redis. Beyond this many, Redis throws the
-# OLDEST away. A lost note is a pity; a Redis without memory would stop everything.
-MAX_WAITING = 10_000
-MAX_TEXT = 4_000             # longer texts are shortened in the trace
-MAX_ITEMS = 40               # for long conversations: the newest messages
-MAX_NOTE = 60_000            # and if it is still too big, the texts are left out
+# OLDEST away. A lost note is a pity; a Redis without memory would stop everything. The one on
+# our small server has 64 MB, and 2,000 notes of the biggest size are 40 MB.
+MAX_WAITING = 2_000
+MAX_NOTE = 20_000                 # bytes
+MAX_ITEMS = 40                    # of a long conversation we keep the newest messages
+TEXT_SIZES = (4_000, 1_000, 200)  # longer texts are cut. If the note is still too big, they are cut again
 
 
 class Trace:
@@ -71,7 +72,7 @@ class Trace:
     def elapsed_ms(self) -> float:
         return (time.perf_counter() - self._started) * 1000
 
-    def as_dict(self) -> dict[str, Any]:
+    def as_dict(self, longest_text: int = TEXT_SIZES[0]) -> dict[str, Any]:
         team = self.team or {}
         return {
             "id": str(self.id), "created_at": self.created_at.isoformat(),
@@ -87,22 +88,31 @@ class Trace:
             "overhead_ms": None if self.overhead_ms is None else round(self.overhead_ms, 2),
             "cache": self.cache, "cache_info": self.cache_info, "saved_inr": round(self.saved_inr, 6), "fallback": self.fallback,
             "attempts": self.attempts, "guardrails": self.guardrails,
-            "request": shorten(self.request), "response": shorten(self.response),
+            "request": shorten(self.request, longest_text), "response": shorten(self.response, longest_text),
         }
 
 
-def shorten(value: Any) -> Any:
+def shorten(value: Any, longest: int = TEXT_SIZES[0]) -> Any:
     """Keep a trace small, and free of characters that Postgres can't store."""
     if isinstance(value, str):
         value = value.replace("\x00", "").encode("utf-8", "replace").decode()
-        if len(value) > MAX_TEXT:
-            return f"{value[:MAX_TEXT]}… ({len(value) - MAX_TEXT} more characters)"
+        if len(value) > longest:
+            return f"{value[:longest]}… ({len(value) - longest} more characters)"
         return value
     if isinstance(value, list):
-        return [shorten(v) for v in value[-MAX_ITEMS:]]
+        return [shorten(v, longest) for v in value[-MAX_ITEMS:]]
     if isinstance(value, dict):
-        return {str(k): shorten(v) for k, v in value.items()}
+        return {str(k): shorten(v, longest) for k, v in value.items()}
     return value
+
+
+def written(trace: Trace) -> bytes:
+    """The note for the filing program, never bigger than MAX_NOTE."""
+    for longest in TEXT_SIZES:
+        note = json.dumps(trace.as_dict(longest), ensure_ascii=False).encode()
+        if len(note) <= MAX_NOTE:
+            return note
+    return json.dumps({**trace.as_dict(), "request": {"left_out": f"more than {MAX_NOTE:,} bytes"}, "response": None}).encode()
 
 
 class TraceSink:
@@ -113,13 +123,7 @@ class TraceSink:
         """Runs as its own task, after the client has been served. Never raises: a request
         must not fail because its paperwork did."""
         try:
-            story = trace.as_dict()
-            note = json.dumps(story, ensure_ascii=False)
-            if len(note) > MAX_NOTE:
-                note = json.dumps({**story, "request": {"left_out": f"{len(note)} characters"}, "response":
-                                   story["response"] if len(str(story["response"])) < MAX_NOTE / 2 else None},
-                                  ensure_ascii=False)
-            await self.redis.xadd(STREAM, {"trace": note}, maxlen=MAX_WAITING, approximate=True)
+            await self.redis.xadd(STREAM, {"trace": written(trace)}, maxlen=MAX_WAITING, approximate=True)
         except Exception as e:  # noqa: BLE001
             log.warning("a trace was lost: %r", e)
 

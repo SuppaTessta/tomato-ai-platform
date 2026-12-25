@@ -120,13 +120,21 @@ async def test_strange_characters_and_long_texts_are_stored(desk):
     assert json.loads(row["response"]) == {"content": "नमस्ते"}
 
 
-async def test_a_giant_conversation_keeps_its_numbers_but_not_its_texts(desk):
-    t = await desk.send(request={"messages": [{"content": "y" * 4000}] * 40}, cost_inr=2.5)
+@pytest.mark.parametrize("letter, messages, kept", [("y", 3, 4_000), ("y", 40, 200), ("न", 10, 200), ("न", 40, None)])
+async def test_no_note_is_bigger_than_20_kilobytes(desk, letter, messages, kept):
+    """A flood of long conversations must not fill Redis, which also keeps the budgets. So texts are cut
+    as far as needed, and at last left out. The numbers always stay. (A Hindi letter needs three bytes.)"""
+    t = await desk.send(request={"messages": [{"content": letter * 5_000}] * messages}, cost_inr=2.5)
     _, fields = (await desk.redis.xrange(STREAM))[0]
-    assert len(fields["trace"]) < MAX_NOTE
+    assert len(fields["trace"].encode()) <= MAX_NOTE
     await (await clerk(desk)).run_once(10)
     row = (await desk.filed())[t.id]
-    assert float(row["cost_inr"]) == 2.5 and "left_out" in json.loads(row["request"])
+    request = json.loads(row["request"])
+    assert float(row["cost_inr"]) == 2.5
+    if kept:
+        assert request["messages"][0]["content"] == f"{letter * kept}… ({5_000 - kept} more characters)"
+    else:
+        assert "left_out" in request
 
 
 async def test_two_clerks_share_the_work(desk):
