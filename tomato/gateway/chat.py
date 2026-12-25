@@ -49,6 +49,7 @@ from tomato.gateway.executor import (
 from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal, our_fault
 from tomato.gateway.routing import Target, all_models, candidates
+from tomato.gateway.shadow import drop_copy
 from tomato.gateway.trace import ReplyCollector, Trace
 from tomato.gateway.usage import count_tokens, what_goes_in
 from tomato.guardrails.pii import Redactor, redact_request
@@ -81,6 +82,8 @@ class ChatCall:
         self.format: OutputFormat | None = None
         self.targets: list[Target] = []
         self.answered_by: Target | None = None
+        self.asked_ms = 0.0                       # when our own checks were over and we asked the first model
+        self.complete = False                     # the model has said everything that it wanted to say
         self.answer_cost = 0.0                    # the answer alone, without helpers like the topic check
         self.question: Question | None = None     # None: this request has nothing to do with the cache
         self.to_save: tuple[dict[str, Any], float, datetime | None] | None = None
@@ -97,6 +100,7 @@ class ChatCall:
             await self.choose_models()
             if found := await self.look_in_cache():
                 return await self.answer_from_cache(found)
+            self.asked_ms = self.trace.elapsed_ms()
             if self.trace.stream:
                 return await self.answer_in_pieces()
             return await self.answer_at_once()
@@ -388,6 +392,7 @@ class ChatCall:
         anybody's personal details. The saving itself happens after the customer has been served."""
         message = choice.get("message") or {}
         text = message.get("content")
+        self.complete = bool(message) and choice.get("finish_reason") in ("stop", "tool_calls")
         wanted = self.targets[0]
         if wanted.pinned and self.answered_by != wanted:
             return              # the app asked for this model by name. After the outage it wants that one again
@@ -549,6 +554,16 @@ class ChatCall:
             await self.state.cache.save(self.team, self.question, *self.to_save)
             await self._bill_embedding()
         await self.state.traces.send(self.trace)
+        if self.team["shadow_test"] and self.answered_by and self._worth_copying():
+            await drop_copy(self.state.redis, self.team, str(self.trace.id), self.body, {
+                "model": self.answered_by.label, "message": self.trace.response, "cost_inr": self.answer_cost,
+                # Without our topic check and the look into the cache: the candidate skips both.
+                "latency_ms": self.trace.latency_ms - self.asked_ms})
+
+    def _worth_copying(self) -> bool:
+        """For a shadow test, only what a customer really got: a fresh and complete answer. No pictures,
+        because the judge can only read."""
+        return self.trace.status == 200 and self.complete and not self.chaos and what_goes_in(self.body)[1] == 0
 
 
 def _sse(data: dict[str, Any]) -> bytes:

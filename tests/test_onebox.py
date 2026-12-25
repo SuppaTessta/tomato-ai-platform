@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 
+import asyncpg
 import httpx
 import pytest
 
@@ -84,6 +85,23 @@ def test_both_clerks_work_in_the_background(box):
     finally:
         admin("DELETE", "/api/admin/prompts/onebox-test")
         httpx.request("DELETE", box + "/api/admin/datasets/onebox-test", headers=ADMIN)
+
+
+def test_the_shadow_clerk_works_in_the_background_too(box):
+    team = httpx.post(box + "/api/admin/teams", headers=ADMIN, json={"name": f"onebox {time.time()}"}).json()
+    test = httpx.post(box + "/api/admin/shadows", headers=ADMIN, json={"team_id": team["team"]["id"], "model": "mock-b/mock-b-model", "pairs": 1}).json()
+
+    async def revoke_its_key():
+        db = await asyncpg.connect(os.environ["DATABASE_URL"])
+        await db.execute("UPDATE api_keys SET revoked_at = now() WHERE team_id = (SELECT id FROM teams WHERE name = 'Shadow tests')")
+        await db.close()
+    asyncio.run(revoke_its_key())                                            # the clerk notices it, and makes a new one
+    for _ in range(20):
+        httpx.post(box + "/v1/chat/completions", headers={"Authorization": f"Bearer {team['api_key']}"}, json={"messages": [{"role": "user", "content": "hi"}]})
+        time.sleep(0.5)
+        if (test := httpx.get(f"{box}/api/admin/shadows/{test['id']}", headers=VIEWER).json())["status"] == "done":
+            break
+    assert test["pairs"] == 1 and test["results"][0]["candidate_answer"] == "[mock-b] You said: hi"
 
 
 def test_a_giant_request_is_stopped_at_the_door(box):

@@ -125,6 +125,11 @@ textarea.field { width: 100%; padding: 10px 12px; resize: vertical; }
 .wide { width: 170px; }
 a.link { text-decoration: underline; }
 
+/* shadow tests */
+.split { display: flex; gap: 2px; height: 8px; margin: 14px 0 10px; } .split i { border-radius: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; } .legend b { color: var(--ink); }
+.sides th, .sides td { white-space: normal; }       /* so that both sides fit on a phone */
+
 /* refund agent */
 .chat { display: grid; gap: 10px; align-content: start; min-height: 300px; }
 .bubble { width: fit-content; max-width: 88%; padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: var(--page); white-space: pre-wrap; overflow-wrap: anywhere; }

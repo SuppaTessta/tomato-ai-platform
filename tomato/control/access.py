@@ -81,6 +81,13 @@ def must_own(request: Request, owner: str, what: str) -> None:
                                  "Create one of your own to try this.")
 
 
+def may_read(caller: Caller, owner: str | None) -> bool:
+    """Everybody may see THAT something was asked, how long it took and what it cost. What was said is for
+    the team itself and for people who may see everything. Visitors can also read what our demo programs
+    said (the pages of these programs tell them so). `owner`: of the team whose customer it was."""
+    return caller.role != "visitor" or owner in (PLATFORM, caller.name)
+
+
 def visible_team(request: Request, wanted: UUID | None) -> UUID | None:
     """People of a team see their own team, whatever they ask for."""
     caller: Caller = request.state.caller

@@ -77,7 +77,7 @@ async def test_teams_and_prompts(control, gateway):
 
 async def test_all_tools_are_announced_as_read_only(control):
     tools = (await rpc(control, "tools/list", {}))["tools"]
-    assert {t["name"] for t in tools} == {"spending", "health", "teams", "recent_requests", "prompt_versions"}
+    assert {t["name"] for t in tools} == {"spending", "health", "teams", "recent_requests", "prompt_versions", "shadow_report"}
     assert all(t["annotations"]["readOnlyHint"] and t["description"] for t in tools)
 
 

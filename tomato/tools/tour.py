@@ -215,6 +215,26 @@ class Tour:
         need(run["status"] == "done" and run["done"] == run["total"], f"the comparison is {run['status']}, {run['done']} of {run['total']}")
         return ", ".join(f"v{s['version']} with {s['model'].split('/')[-1]}: {s['passed']} of {s['asked']}" for s in run["scores"])
 
+    async def shadow_test(self) -> str:
+        """The visitor's own team asks one model, and another company's model gets copies of the questions."""
+        me = await self.control("GET", "/api/admin/me")
+        everything = (await self.control("GET", "/api/admin/models"))["models"]
+        today, candidate = [next(m for m in everything if m.startswith(p + "/")) for p in self.providers[:2]]
+        test = await self.control("POST", "/api/admin/shadows", 201, team_id=me["team_id"], model=candidate, pairs=2)
+        answers = [(await self.answer(user(f"{question} One sentence, please."), headers={**self.guest, "X-Tomato-Cache": "off"}, model=today))[0]
+                   for question in ("Can I change my delivery address after ordering?", "Is paneer tikka vegetarian?")]
+        for _ in range(240):          # if the candidate is busy, the clerk waits and asks again
+            test = await self.control("GET", f"/api/admin/shadows/{test['id']}")
+            if test["status"] != "running":
+                break
+            await asyncio.sleep(0.5)
+        need(test["status"] == "done" and test["pairs"] == 2, f"the shadow test is {test['status']} with {test['pairs']} of 2 pairs. {test['why']}")
+        need(sorted(p["live_answer"] for p in test["results"]) == sorted(answers), "the report shows other answers than the customer got")
+        need(test["verdicts"]["no_answer"] < 2, f"{candidate} gave no answer: {test['results'][0]['why']}")
+        verdicts = ", ".join(f"{name} {n}" for name, n in test["verdicts"].items() if n)
+        return (f"{candidate} answered copies of two questions to {today}. Verdicts: {verdicts}. ₹ per 1,000 answers: "
+                f"{test['live']['cost_of_1000_inr']:.2f} today, {test['candidate']['cost_of_1000_inr']:.2f} with the candidate")
+
     async def dashboard(self) -> str:
         story = await self.trace(self.first_trace)
         need(story["attempts"] and story["response"], "the record of the first request is incomplete")
@@ -273,10 +293,11 @@ class Tour:
         for name, visit in (("chat", self.plain), ("stream", self.streamed), ("tool call", self.tools), ("fallback", self.fire_drill),
                             ("speed limit", self.too_fast), ("budget", self.too_much), ("banned topic", self.banned_topic),
                             ("personal details", self.personal_details), ("checked JSON", self.checked_json), ("cache", self.cache),
-                            ("prompt versions", self.prompt_versions), ("comparison", self.tasting), ("refund agent", self.refund_agent),
+                            ("prompt versions", self.prompt_versions), ("comparison", self.tasting), ("shadow test", self.shadow_test),
+                            ("refund agent", self.refund_agent),
                             ("dashboard", self.dashboard), ("MCP and questions", self.mcp), ("who may do what", self.locked_doors)):
             await self.stop(name, visit)
-        print("\nEverything works." if not self.failed else f"\n{self.failed} of 17 stops FAILED.")
+        print("\nEverything works." if not self.failed else f"\n{self.failed} of 18 stops FAILED.")
         return self.failed
 
 

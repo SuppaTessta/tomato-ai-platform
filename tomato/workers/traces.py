@@ -26,12 +26,12 @@ from typing import Any
 
 import asyncpg
 import redis.asyncio as aioredis
-from redis.exceptions import ResponseError
 
 from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.trace import STREAM
 from tomato.logs import hide_personal_details_in_logs
+from tomato.workers.tray import UNUSABLE, Note, Tray
 
 log = logging.getLogger("tomato.workers.traces")
 
@@ -47,12 +47,6 @@ _JSON = {"attempts", "cache_info", "guardrails", "request", "response"}
 _UUID = {"id", "team_id", "key_id"}
 _INSERT = (f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES "
            f"({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) ON CONFLICT (id) DO NOTHING")
-
-# A note that can never be filed, however often we try. Everything else (database restarting,
-# network trouble) is a reason to try again later.
-UNUSABLE = (ValueError, KeyError, TypeError, asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
-
-Note = tuple[str, dict[str, str]]
 
 
 def _row(fields: dict[str, str]) -> list[Any]:
@@ -70,43 +64,18 @@ def _row(fields: dict[str, str]) -> list[Any]:
     return row
 
 
-class TraceFiler:
+class TraceFiler(Tray):
     def __init__(self, redis: aioredis.Redis, pool: asyncpg.Pool, name: str):
-        self.redis, self.pool, self.name = redis, pool, name
-        self._looked_for_leftovers = float("-inf")
-
-    async def prepare(self) -> None:
-        try:                                     # id="0": include notes from before the first start
-            await self.redis.xgroup_create(STREAM, GROUP, id="0", mkstream=True)
-        except ResponseError as e:
-            if "BUSYGROUP" not in str(e):        # "this group already exists" is fine
-                raise
+        super().__init__(redis, STREAM, GROUP, name)
+        self.pool = pool
 
     async def run_once(self, wait_ms: int = 5000) -> int:
         """Take one handful of notes, file them, confirm them. Returns how many."""
-        notes = await self._leftovers() or await self._new(wait_ms)
+        notes = await self.take(BATCH, wait_ms, TAKE_OVER_AFTER_MS)
         if notes:
             await self._file(notes)
-            ids = [note_id for note_id, _ in notes]
-            async with self.redis.pipeline() as pipe:
-                pipe.xack(STREAM, GROUP, *ids)
-                pipe.xdel(STREAM, *ids)          # filed: free the memory in Redis
-                await pipe.execute()
+            await self.confirm(notes)
         return len(notes)
-
-    async def _new(self, wait_ms: int) -> list[Note]:
-        reply: Any = await self.redis.xreadgroup(GROUP, self.name, {STREAM: ">"}, count=BATCH, block=wait_ms)
-        if isinstance(reply, dict):              # newer redis-py versions answer with a dictionary
-            reply = list(reply.items())
-        return _flatten(reply[0][1]) if reply else []
-
-    async def _leftovers(self) -> list[Note]:
-        """Notes that were handed out but never confirmed: their clerk probably crashed."""
-        if time.monotonic() - self._looked_for_leftovers < TAKE_OVER_AFTER_MS / 2000:
-            return []
-        self._looked_for_leftovers = time.monotonic()
-        reply = await self.redis.xautoclaim(STREAM, GROUP, self.name, TAKE_OVER_AFTER_MS, "0-0", count=BATCH)
-        return [n for n in reply[1] if n[1]]
 
     async def _file(self, notes: list[Note]) -> None:
         try:
@@ -124,11 +93,8 @@ class TraceFiler:
         await self.pool.execute("DELETE FROM traces WHERE created_at < now() - make_interval(days => $1)", keep_days)
         # Cached answers count for a week at most (see TeamIn in control/admin.py).
         await self.pool.execute("DELETE FROM cache_entries WHERE created_at < now() - interval '7 days'")
-
-
-def _flatten(entries: Any) -> list[Note]:
-    """redis-py sometimes wraps the entries in one more list."""
-    return entries[0] if entries and isinstance(entries[0], list) else entries
+        # The reports of shadow tests quote customers, like the traces do.
+        await self.pool.execute("DELETE FROM shadow_tests WHERE ended_at < now() - make_interval(days => $1)", keep_days)
 
 
 async def work(stop: asyncio.Event) -> None:

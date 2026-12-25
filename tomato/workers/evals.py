@@ -21,7 +21,6 @@ import contextlib
 import json
 import logging
 import signal
-import time
 from typing import Any
 from uuid import UUID
 
@@ -33,14 +32,13 @@ from tomato.db import apply_schema, create_pool
 from tomato.evals import grade, in_words, judge_request, request_for
 from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import service_key
+from tomato.workers.patience import PAUSES_S, ask_exactly
 
 log = logging.getLogger("tomato.workers.evals")
 
 TEAM = "Evals"
 AT_ONCE = 4                                      # questions at the same time
 DEAD_AFTER_S = 180
-# If a model is busy (free keys allow only a few questions per minute), wait and ask again.
-PAUSES_S = (3, 15, 45)
 
 _CLAIM = f"""UPDATE eval_runs SET status = 'running', alive_at = now() WHERE id = (
                  SELECT id FROM eval_runs
@@ -84,36 +82,14 @@ class Runner:
 
     async def ask(self, run: asyncpg.Record, example: dict[str, Any], version: int, model: str) -> tuple:
         """(passed, why, answer, latency_ms, cost_inr, trace_id)"""
-        body = {**request_for(example), "model": model,
-                "prompt": {"id": run["prompt"], "version": version, "variables": example.get("variables", {})}}
-        headers = {"X-Tomato-Session": f"eval-{run['id']}", "X-Tomato-Cache": "off"}   # we want the model's own answer
-        why = ""
-        for pause in (*self.pauses_s, None):
-            started = time.perf_counter()
-            try:
-                r = await self.gateway.post("/v1/chat/completions", json=body, headers=headers)
-            except httpx.HTTPError as e:
-                why = f"the gateway did not answer: {e!r}"
-            else:
-                latency_ms = (time.perf_counter() - started) * 1000
-                answered_by = f"{r.headers.get('x-tomato-provider')}/{r.headers.get('x-tomato-model')}"
-                trace_id = UUID(r.headers["x-tomato-trace-id"]) if "x-tomato-trace-id" in r.headers else None
-                if r.status_code == 200 and answered_by == model:
-                    message = r.json()["choices"][0]["message"]
-                    passed, why = await self._grade(example, message)
-                    return passed, why, in_words(message), latency_ms, float(r.headers.get("x-tomato-cost-inr", 0)), trace_id
-                if r.status_code == 200:         # the fallback helped, but we wanted to test THIS model
-                    why = f"busy, {answered_by} answered instead"
-                else:
-                    error = (r.json().get("error") or {}) if "json" in r.headers.get("content-type", "") else {}
-                    why = f"{r.status_code} {error.get('code') or ''}: {error.get('message', r.text)}"[:500]
-                    if error.get("code") == "invalid_json_output":
-                        return False, "not valid JSON, even after one repair", "", latency_ms, None, trace_id
-                    if r.status_code in (400, 401, 413):
-                        break                    # asking again can't help
-            if pause is not None:
-                await asyncio.sleep(pause)
-        return None, why, "", None, None, None
+        body = {**request_for(example), "prompt": {"id": run["prompt"], "version": version, "variables": example.get("variables", {})}}
+        reply = await ask_exactly(self.gateway, model, body, f"eval-{run['id']}", self.pauses_s)
+        if reply.code == "invalid_json_output":
+            return False, "not valid JSON, even after one repair", "", reply.latency_ms, None, reply.trace_id
+        if reply.message is None:
+            return None, reply.why, "", None, None, reply.trace_id
+        passed, why = await self._grade(example, reply.message)
+        return passed, why, in_words(reply.message), reply.latency_ms, reply.cost_inr, reply.trace_id
 
     async def _grade(self, example: dict[str, Any], message: dict[str, Any]) -> tuple[bool | None, str]:
         if example.get("check") != "judge":

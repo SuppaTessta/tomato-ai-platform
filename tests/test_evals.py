@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from tomato.control.app import app as control_app
-from tomato.evals import grade, problems_in
+from tomato.evals import grade, in_words, problems_in
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.background import all_done
 from tomato.teams import service_key
@@ -54,6 +54,14 @@ def call(name, arguments):
 def test_grading_what_an_agent_does(expected, message, passed):
     verdict = grade({"input": "x", "check": "tool", "expected": expected}, message)
     assert verdict.passed is passed and bool(verdict.why) is not passed
+
+
+def test_an_answer_in_words():
+    assert in_words({"content": "Hello"}) == "Hello" and in_words({"content": None}) == ""
+    both = call("refund", "{}") | {"content": "One moment."}
+    assert in_words(both) == "One moment.\nrefund({})"
+    del both["content"]                                      # some companies leave it out
+    assert in_words(both) == "refund({})"
 
 
 @pytest.mark.parametrize("examples, words", [

@@ -196,3 +196,39 @@ CREATE TABLE IF NOT EXISTS eval_results (
     trace_id   UUID,
     PRIMARY KEY (run_id, example, version, model)
 );
+
+-- Shadow tests: a candidate model gets copies of a team's real requests, and we compare its answers
+-- with the ones that the customers got (see tomato/workers/shadows.py).
+CREATE TABLE IF NOT EXISTS shadow_tests (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    team_id    UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    model      TEXT NOT NULL,                 -- the candidate, e.g. 'gemini/gemini-3.5-flash-lite'
+    percent    INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 100),    -- how many of the team's answers are copied
+    wanted     INTEGER NOT NULL CHECK (wanted BETWEEN 1 AND 500),     -- after so many pairs the test ends by itself
+    owner      TEXT NOT NULL,                 -- who started it, like teams.owner
+    status     TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'stopped')),
+    why        TEXT NOT NULL DEFAULT '',      -- if the platform had to stop it, e.g. no budget left
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at   TIMESTAMPTZ
+);
+-- At most one running test per team. Also the quick way for the gateway to find it.
+CREATE UNIQUE INDEX IF NOT EXISTS shadow_tests_running_idx ON shadow_tests (team_id) WHERE status = 'running';
+
+-- One row per pair: what the customer got ("live"), and what the candidate would have said.
+CREATE TABLE IF NOT EXISTS shadow_results (
+    test_id              UUID NOT NULL REFERENCES shadow_tests(id) ON DELETE CASCADE,
+    trace_id             UUID NOT NULL,       -- the customer's request
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    question             TEXT NOT NULL,       -- what the user said last. Personal details are already hidden
+    live_model           TEXT NOT NULL,
+    live_answer          TEXT NOT NULL,
+    live_latency_ms      REAL NOT NULL,
+    live_cost_inr        NUMERIC(14, 6) NOT NULL,
+    candidate_answer     TEXT NOT NULL,
+    candidate_latency_ms REAL,                -- NULL: it gave no answer
+    candidate_cost_inr   NUMERIC(14, 6),
+    candidate_trace_id   UUID,
+    verdict              TEXT NOT NULL CHECK (verdict IN ('same', 'candidate', 'live', 'unclear', 'no_answer')),
+    why                  TEXT NOT NULL,
+    PRIMARY KEY (test_id, trace_id)           -- filing a pair twice changes nothing
+);

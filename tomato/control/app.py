@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
-from tomato.control import admin, mcp_server, observability, registry
+from tomato.control import admin, mcp_server, observability, registry, shadows
 from tomato.control.access import address_of
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.limits import RateLimiter
@@ -62,6 +62,7 @@ app = FastAPI(title="Tomato Control Plane", lifespan=lifespan, docs_url=None, re
 app.include_router(admin.router)
 app.include_router(observability.router)
 app.include_router(registry.router)
+app.include_router(shadows.router)
 
 
 @app.middleware("http")

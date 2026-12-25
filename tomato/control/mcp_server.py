@@ -27,6 +27,7 @@ from mcp.types import ToolAnnotations
 from starlette.responses import JSONResponse
 
 from tomato.budgets import IST
+from tomato.control import shadows
 from tomato.control.access import caller_of
 
 Period = Literal["today", "yesterday", "last 7 days", "last 30 days", "this month"]
@@ -141,6 +142,15 @@ def build(state: Any) -> MCPServer:
             out["history"] = [{"version": h["version"], "live_at": h["live_at"].astimezone(IST).isoformat(timespec="minutes")} for h in await state.pool.fetch(
                 "SELECT version, live_at FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name)]
         return out
+
+    @server.tool(annotations=look)
+    async def shadow_report(team: str = "") -> dict[str, Any]:
+        """Shadow tests: would another model be better for a team? A candidate model answered copies of the team's real
+        requests. For each test, newest first: today's models ("live") and the candidate with response times and cost,
+        how often which answer was better, and a conclusion in words. `team`: the name of one team, empty means all."""
+        wanted = ("team", "status", "why", "percent", "pairs", "live", "candidate", "verdicts", "conclusion")
+        return {"tests": [{"started": test["created_at"].astimezone(IST).isoformat(timespec="minutes"), **{name: test[name] for name in wanted}}
+                          for test in await shadows.reports(state.pool, team_name=team or None)]}
 
     return server
 
