@@ -18,6 +18,7 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import Request
 
+from tomato.db import DATABASE_AWAY
 from tomato.security import hash_key
 from tomato.teams import EDITION
 
@@ -31,7 +32,7 @@ class Cards:
     def __init__(self, pool: asyncpg.Pool, redis: aioredis.Redis):
         self.pool = pool
         self.redis = redis
-        self._known: dict[str, tuple[str, float, dict[str, Any]]] = {}      # key -> edition, since when, team
+        self._known: dict[str, tuple[str | None, float, dict[str, Any]]] = {}      # key -> edition, since when, team
         self._on_the_way: dict[str, asyncio.Task[dict[str, Any] | None]] = {}
 
     async def edition(self) -> str | None:
@@ -59,8 +60,9 @@ class Cards:
             lookup.add_done_callback(lambda _: self._on_the_way.pop(key, None))
         try:
             return await asyncio.shield(lookup), None      # shield: if one of them hangs up, the others still get it
-        except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
-            if team and not fresh:                         # Postgres is down. Then nobody can have changed the team
+        except DATABASE_AWAY:
+            if team and not fresh:                         # Postgres is away. Then nobody can have changed the team
+                self._known[key] = (edition, time.monotonic(), team)       # and we don't ask again for a minute
                 return team, edition
             raise
 

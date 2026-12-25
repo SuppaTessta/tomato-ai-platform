@@ -138,8 +138,26 @@ async def test_without_postgres_the_teams_we_know_are_still_served(gateway, cont
     monkeypatch.setattr(gateway_app.state.cards, "_ask_postgres", dead)
     monkeypatch.setattr(cards_module, "REMEMBER_S", 0)
     assert (await crowd(gateway, api_key))[0].status_code == 200
-    with pytest.raises(ConnectionRefusedError):            # whoever we don't know has to wait
-        await crowd(gateway, stranger)
+    r = (await crowd(gateway, stranger))[0]                # whoever we don't know has to wait
+    assert r.status_code == 503 and r.json()["error"]["code"] == "database_unavailable" and r.headers["retry-after"] == "5"
+
+
+async def test_a_postgres_that_hangs_costs_one_customer_three_seconds_not_all(gateway, api_key, monkeypatch):
+    await crowd(gateway, api_key)
+    asked = []
+
+    async def hangs(key):
+        asked.append(key)
+        await asyncio.sleep(0.05)
+        raise TimeoutError                                 # what asyncpg says after `patience_s` (db.py)
+
+    cards = gateway_app.state.cards
+    monkeypatch.setattr(cards, "_ask_postgres", hangs)
+    (key, (edition, _, team)), = cards._known.items()
+    cards._known[key] = (edition, -1e9, team)              # we have known this team for too long: ask again
+    for _ in range(3):
+        assert (await crowd(gateway, api_key))[0].status_code == 200
+    assert len(asked) == 1
 
 
 async def test_every_key_gets_its_own_team(gateway, control, asked):
@@ -172,9 +190,7 @@ async def test_a_failed_question_is_not_remembered(gateway, api_key, monkeypatch
         return await real(key)
 
     monkeypatch.setattr(cards, "_ask_postgres", broken_once)
-    with pytest.raises(ConnectionRefusedError):
-        await crowd(gateway, api_key)
-    assert (await crowd(gateway, api_key))[0].status_code == 200
+    assert [(await crowd(gateway, api_key))[0].status_code for _ in range(2)] == [503, 200]
 
 
 async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
