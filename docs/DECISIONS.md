@@ -116,10 +116,10 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
   falling back to another provider is faster for the user.
 
 ### D17. Circuit breaker state lives in Redis
-- Closed → Open after 5 failures in a row → Half-open after a 20 s cooldown →
-  exactly one probe request decides Closed or Open again.
-- "In a row" (wording corrected 22 Dec; it used to say "in 30 s"): any success sets
-  the count back to 0, and so do 30 seconds without a failure.
+- Closed → Open after 5 failures in a row (since D101 also: at least 5 failures that are at least
+  half of all calls) → Half-open after a 20 s cooldown → exactly one probe request decides Closed
+  or Open again.
+- Any success ends the "row", and everything older than 30 seconds is forgotten.
 - **Rejected:** in-process state (each of the gateway's worker processes would
   learn about an outage separately); counting failures forever (an old blip
   would trip the breaker days later, so failures expire after the window).
@@ -128,12 +128,11 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - If Redis is down, the breaker **fails open** (allows traffic). Losing the
   breaker is better than blocking every LLM call.
 
-### D18. Chaos header does not trip the shared breaker (configurable)
+### D18. Chaos header does not trip the shared breaker
 - `X-Tomato-Chaos: fail-provider=<name>` fails that provider *for that request
   only*, which is what the brief says. If chaos failures counted, a test
   team could take a provider offline for all 40 real teams.
-- `CHAOS_TRIPS_BREAKER=true` turns it on if we want to demo the breaker with
-  chaos alone.
+- There was a setting to switch this on. Nobody needed it, so it is gone (D111).
 
 ### D19. Pinned models still get fallbacks
 - `"anthropic/claude-…"` tries Anthropic first, then others by policy.
@@ -217,8 +216,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 ### D32. A model catalogue (`tomato/catalog.py`): prices and habits belong to models
 - Billing used one price per *company*. Claude Sonnet costs 20 times more than Claude
   Haiku, so a team pinning Sonnet would have been billed 1/20th of the real cost.
-- **Prices have start dates.** Google doubles the Gemini 3.8 Flash price on 1 Jan 2027,
-  while this project must stay live until 31 Jan. The switch happens by itself.
+- Prices had start dates for a while, because Google doubles the price of Gemini 3.8 Flash on 1 Jan
+  2027. That model is no longer on our menu (D89), so the dates are gone, too (D111).
 - Policies now choose between *models*: "best quality" picks Claude Sonnet, not merely
   a different company's small model. Each company appears once in the chain, because if
   Anthropic is down, another Anthropic model doesn't help.
@@ -289,7 +288,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - **Dropped: testing Aadhaar's control digit** (the first plan). A number with one typo is
   still private, and so is a made-up one that a test uses.
 - **Trade-off:** now and then a harmless number is hidden. That is annoying; a leaked phone
-  number can't be taken back.
+  number can't be taken back. "75 80 65 90 45" could be five marks from school or a phone number
+  in pairs. It is hidden, too (since D106).
 
 ### D42. Collect all guesses, then hide as much as possible
 - First version: rules claimed text one after another. A test with thousands of random
@@ -380,8 +380,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
   the others.
 
 ### D53. When the tray is full, the oldest notes go
-- If the worker is down for long, notes pile up in Redis. Above 10,000 the oldest are thrown
-  away. A lost trace is a pity. A Redis without memory would stop rate limits, budgets and
+- If the worker is down for long, notes pile up in Redis. Above 2,000 (10,000 before D107) the
+  oldest are thrown away. A lost trace is a pity. A Redis without memory would stop rate limits, budgets and
   the breaker, so everything. The dashboard warns when more than 500 notes are waiting.
 
 ### D54. What the numbers mean
@@ -615,14 +615,14 @@ all" adapters would have failed on real traffic. These decisions fix that.
   MCP server has. A new tool needs no change in the agent.
 - It opens the door with the visitor's own key, so it can never see more than the visitor.
 
-### D82. Shadow traffic is not built
+### D82. Shadow traffic is not built (yet; built on 25 Dec, see D108)
 - It is optional in the brief: send a copy of real requests to another model and compare. The
-  parts for it exist (a background task after the answer, a judge, a report by version), but we
-  chose to spend the time on running the mandatory parts live, and on understanding them.
+  parts for it exist (a background task after the answer, a judge, a report by version). But first
+  the mandatory parts had to run live.
 
 ## The live site (23 Dec 2026)
 
-### D83. A third key: try everything, break nothing (extends D58)
+### D83. A third key: try everything, break nothing (extends D58; replaced by D97)
 - Judges need to see that a prompt can be promoted without a deploy, and that teams and budgets can
   be managed. With a read-only login they can't. With the admin key, any visitor could switch the
   demo off for everybody.
@@ -757,7 +757,7 @@ The tour (D85) passed all 17 stops with real AI on the first try. 35 requests co
 - `slots.py` does what a full restaurant does: who finds no free table waits at the door, first come,
   first served. After 10 seconds we send the customer to the next company.
 - **Nobody tells us how many tables there are**, so we learn it: when number 26 is sent away, there are
-  25. Every 30 seconds without a refusal we try one more.
+  25. Every 30 seconds (3 since D102) without a refusal we try one more.
 - Result on the live server: 0 errors in 1,300 streams, 50 at once, and all of them answered by Claude.
 - **Rejected: a number in the settings.** It would be wrong for the next account.
 - **Rejected: sending number 26 to Gemini at once.** Its allowance is gone after 30 questions.
@@ -778,7 +778,7 @@ The tour (D85) passed all 17 stops with real AI on the first try. 35 requests co
 - Result, 50 in the same instant (`loadtest.py --burst`): the middle customer waits 22 ms instead of
   50, the slowest twentieth 30 ms instead of 64.
 - **Rejected: remembering for a few seconds which team a key belongs to.** Faster, but a key that was
-  just revoked would go on working.
+  just revoked would go on working. (Three days later we found a way without this weakness: D96.)
 - **Rejected: a second process on the small server.** Tried there: faster only when everything was
   warmed up. Each process had to learn Claude's 25 places by itself, and the slowest answers came
   almost a second later.
@@ -820,3 +820,110 @@ The tour (D85) passed all 17 stops with real AI on the first try. 35 requests co
 - 0.90 finds as many shortcuts as 0.85, and the judge has to look at half as many doubtful pairs.
 - The three missed shortcuts cost a normal answer, nothing worse. Two of them were stopped by the
   "numbers and not" lock ("hasn't arrived", "1 in the night").
+
+## After a review by four specialists (25 Dec 2026)
+
+Four reviewers looked at the running platform with fresh eyes: one tried to break in, one asked
+like a very strict customer, one attacked it with load, crashes and full disks, one judged it as a
+product. They brought about 60 findings. Each was reproduced first, then fixed, then kept as a test.
+
+### D96. The gateway remembers keys, and an edition number says when it must look again (changes D92)
+- Every request asked Postgres "whose key is this?". Now a gateway process remembers the answer for up
+  to a minute (`auth.py`).
+- **And a key that was just revoked?** Every change in the control room counts one number in Redis up,
+  the edition. Each request reads this number on the trip to Redis that it makes anyway. Another
+  number: ask Postgres again. So a revoked key stops working at once.
+- One trip now brings everything a request needs before its first call: speed limit, budgets, edition,
+  resting models, circuits (`lookout.py`). Before, it was one trip to Postgres and two to Redis.
+- Measured on a computer with four other programs eating its processor time: p95 of our own share 57 → 49 ms.
+- **Rejected: messages to all processes** (Redis pub/sub). A process that is just reconnecting misses
+  the message, but it can't miss a number that stays.
+
+### D97. Every visitor gets a small team of their own (replaces D83)
+- The old test login was one key for everybody. Our reviewer used it to set another team's budget to 0,
+  to make a key for it, and to switch the refund agent to its bad first version.
+- Now "Try it" on the start page makes a team (₹5 a month, 30 requests a minute) and signs the visitor
+  in with its key. The same key opens the gateway and the control room (`access.py`).
+- Teams, prompts and examples have an **owner**. Visitors change what they made themselves, and may look at
+  the rest. What the other teams said to a model stays hidden. Only the requests of our own demo programs
+  are readable, and the pages say so.
+- **Rejected: visitors may only look** (then nobody can try what matters: promote a prompt, set a budget);
+  **a signed wristband without a team** (more to explain, and the playground needs a team anyway);
+  **cleaning up every night** (spoiled until then).
+
+### D98. Fences around strangers' money (extends D78)
+- All teams made by strangers together can spend ₹150 a day. So a bad guest can spoil a day, not the
+  month. One such team gets at most ₹100 a month.
+- **Hanging up doesn't make a request free.** Without the company's own numbers we now count everything
+  that a model had to read: messages, tools, formats, pictures. Before, 10 seconds of asking and hanging
+  up could cost ₹8,000 and be booked as ₹21 (measured with a pretend AI).
+- Limits per address for making teams and for everything that asks a model. The address comes from
+  our own front door, which overwrites whatever a visitor claims.
+
+### D99. The form at the door names the field (extends D48)
+- Eight streams with a nonsense setting looked like eight failures of Claude and shut it for everybody.
+  Now `form.py` checks every field that we use, and says which one is wrong: `"param": "temperature"`.
+- What we don't know, we don't touch: new settings of OpenAI must not need a new version of the gateway.
+- `n` (several answers to one question) must be 1. Claude can't do it, so a promise would only hold as
+  long as nobody has to stand in.
+- All errors have OpenAI's shape now, also "no such address" and our own mistakes. Those come with the
+  number of the request, and the details stay in our log.
+
+### D100. "Compatible" is never 100 percent
+- Gemini has an address for programs that speak OpenAI's language. We asked the real one, and
+  OpenAI's own library in front of our gateway still crashed on its tool calls:
+  - It refuses fields that it doesn't know (`seed`, `metadata`, ...). So it gets only those on a list.
+  - It repeats `role` and the token counts in every piece of a stream, forgets the number of a tool call,
+    and ends with "stop" where OpenAI says "tool_calls". `_StreamTidier` puts that in order.
+  - **It wants its own stamp on every tool call.** If Claude had started a conversation with tools and then
+    went down, Gemini refused to go on: the fallback failed exactly when it was needed. Google names a
+    word that a program may use instead of the stamp. We add it.
+- `tests/test_openai_library.py` asks through OpenAI's library, with both companies behind it, also with
+  a change in the middle of a conversation. 13 of its tests fail with the old adapter.
+- **Rejected: Google's own format.** We would translate everything ourselves, for the same result.
+
+### D101. Down or sick (changes D17)
+- A company accepted every call and then broke off in the middle of the answer. Every start counted as a
+  success, so there were never five failures *in a row*, and the circuit never opened.
+- Now it opens after five in a row ("down"), or when at least five calls failed and that is at least half
+  of all calls within 30 seconds ("sick").
+- A stream that simply stops, without a reason for its end, is a failure now, too.
+
+### D102. Whoever leaves the queue calls the next one in (changes D91)
+- When strangers with the same account had taken Claude's places, our guests at the door lost patience
+  one after the other. Nobody was inside who could have called the next one in, so the queue stood still
+  for ever, even after the strangers had left. Now a guest who gives up lets the next one try.
+- One more place is tried every 3 seconds instead of 30, because places come back quickly.
+
+### D103. A check may take 0.2 seconds (extends D46)
+- A JSON format can point to itself. A small one that does so twice keeps a computer busy for minutes, and
+  our program does one thing at a time: all 40 teams would have waited. Now every rule looks at the
+  clock first (`structured.py`).
+- `pattern` is checked with the library `regex`, because it can stop in the middle of a text. Python's own can't.
+
+### D104. When Postgres is away
+- Teams that a gateway process has seen are still served (nobody can have changed them), all others
+  get a 503 with "try again in 5 seconds". Before, everybody got a 500.
+- The gateway waits at most 3 seconds for one question to the database.
+- **The schema file only runs if it has changed.** Its steps could be repeated without harm, but an `ALTER
+  TABLE` locks its table even if there is nothing to do. Customers waited up to 5 seconds at every start.
+
+### D105. The cache: at once, and not from a stand-in
+- A new answer was saved only after its embedding had arrived. Whoever asked the same question within
+  that second paid again. Now the answer is saved at once, and its place on the map of meanings follows.
+- If a team asks for a certain model and another one had to stand in, its answer is not kept. Otherwise it
+  would be served for an hour as if the wanted model had said it.
+- A team with a budget under ₹0.50 a month gets no answers from the cache. Whoever sets such a budget wants to see
+  the limit, and free answers would never reach it.
+
+### D106. The black marker learns more spellings (changes D41)
+- Dots, two spaces, the unbreakable and the invisible spaces of web pages, long dashes, pairs, single
+  digits, and a number that begins in one piece of a message and ends in the next.
+- **Random ids stay whole.** One test failed once in a while, and the reason was a real mistake: one of 80
+  random ids like `3f2504e0-4312-4123-9012-0305e82c3301` contains digits that look like an Aadhaar or
+  a phone number. An agent with half an order id can't find the order.
+- Many chat programs use the customer's phone number as the name of a session. We keep a fingerprint of it.
+
+### D107. Small notes, and what a full disk does (changes D53)
+- A note about a request is at most 20 kB, and at most 2,000 wait. Together that fits into the 64 MB of Redis
+  on the free server, which also keeps the budgets. Long texts are cut again until the note fits.
