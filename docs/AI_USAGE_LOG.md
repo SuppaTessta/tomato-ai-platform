@@ -153,7 +153,7 @@ several specialists at once.
 | Does the real Gemini do what its page says? | Asked it with a few small requests on the live server (₹0.04 in all) | Seven differences to OpenAI's format. 13 of the new tests fail with the old adapter |
 | Shadow traffic, start page, playground, all pages | Three builders at the same time, each in a copy of the project of its own; one lead merged their work | 756 tests, the tour, and a look at every page in light, dark and on a phone |
 | Speed | Keys are remembered, Redis is asked once for everybody | Old and new version by turns on the same machine (D113) |
-| Professional repository | Checks on every push, a demo without keys, new documents | A reader who had never seen the project compared every sentence with the code: 45 corrections. One was a real gap in the program: the refund agent kept phone numbers in its own memory (D106) |
+| Professional repository | Checks on every push, a demo without keys, new documents | A reader who had never seen the project compared every sentence with the code: more than 50 corrections. One was a real gap in the program: the refund agent kept phone numbers in its own memory (D106) |
 
 **Wrong turns by AI:**
 
