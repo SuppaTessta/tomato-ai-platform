@@ -22,7 +22,7 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from tomato.control.access import PLATFORM, Caller, check_access, visible_team
+from tomato.control.access import Caller, check_access, may_read, visible_team
 from tomato.gateway.trace import STREAM
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
@@ -174,19 +174,20 @@ async def list_traces(request: Request, team: UUID | None = None, outcome: Liter
 
 @router.get("/traces/{trace_id}")
 async def get_trace(request: Request, trace_id: UUID):
+    # The team "Shadow tests" repeats what other teams' customers said. These texts still belong to the team
+    # that is being tested. (If it was deleted, nobody owns them any more, and visitors can't read them.)
     row = await request.app.state.pool.fetchrow(
-        "SELECT x.*, t.owner FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE x.id = $1", trace_id)
+        """SELECT x.*, CASE WHEN t.name = 'Shadow tests' THEN tested.owner ELSE t.owner END AS owner
+           FROM traces x LEFT JOIN teams t ON t.id = x.team_id
+                LEFT JOIN shadow_tests s ON x.session_id = 'shadow-' || s.id LEFT JOIN teams tested ON tested.id = s.team_id
+           WHERE x.id = $1""", trace_id)
     if row is None or visible_team(request, row["team_id"]) != row["team_id"]:
         raise HTTPException(404, "No such trace. (A new one takes a moment to arrive.)")
     return _without_secrets(request.state.caller, _story(row))
 
 
 def _without_secrets(caller: Caller, story: dict[str, Any]) -> dict[str, Any]:
-    """Everybody may see THAT something was asked, how long it took and what it cost. What was said is
-    for the team itself and for people who may see everything. Visitors can also read what our demo
-    programs said (the pages of these programs tell them so)."""
-    owner = story.pop("owner")
-    story["texts_hidden"] = caller.role == "visitor" and owner not in (PLATFORM, caller.name)
+    story["texts_hidden"] = not may_read(caller, story.pop("owner"))
     if story["texts_hidden"]:
         story["request"] = story["response"] = None
     if caller.role in ("visitor", "team"):        # a company's error message can contain details of our account

@@ -93,6 +93,8 @@ class TraceFiler(Tray):
         await self.pool.execute("DELETE FROM traces WHERE created_at < now() - make_interval(days => $1)", keep_days)
         # Cached answers count for a week at most (see TeamIn in control/admin.py).
         await self.pool.execute("DELETE FROM cache_entries WHERE created_at < now() - interval '7 days'")
+        # The reports of shadow tests quote customers, like the traces do.
+        await self.pool.execute("DELETE FROM shadow_tests WHERE ended_at < now() - make_interval(days => $1)", keep_days)
 
 
 async def work(stop: asyncio.Event) -> None:

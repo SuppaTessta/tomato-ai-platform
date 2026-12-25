@@ -5,6 +5,8 @@
 #                            \--else-----> control  (control room, admin API, test hooks)
 #  gateway -> redis queue -> trace-worker -> postgres
 #
+#  gateway -> redis queue -> shadow-clerk -> gateway   (a candidate model answers copies of real requests)
+#
 #  eval-runner -> gateway   (compares prompt versions in the background)
 
 # What all our own programs have in common. "&app" gives it a name, "<<: *app" copies it in.
@@ -59,6 +61,10 @@ services:
   eval-runner:
     <<: *app
     command: ["python", "-m", "tomato.workers.evals"]
+
+  shadow-clerk:
+    <<: *app
+    command: ["python", "-m", "tomato.workers.shadows"]
 
   agent:
     <<: *app

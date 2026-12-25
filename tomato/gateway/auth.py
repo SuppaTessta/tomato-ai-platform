@@ -71,8 +71,10 @@ class Cards:
                       t.routing_policy, t.budget_inr, t.token_budget, t.blocked_topics,
                       t.cache_enabled, t.cache_threshold, t.cache_ttl_s,
                       t.owner NOT IN ('admin', 'platform') AS stranger,
+                      s.id AS shadow_test, s.percent AS shadow_percent,
                       ARRAY(SELECT ROW(name, policy, providers) FROM routes WHERE team_id = t.id) AS routes
                FROM api_keys k JOIN teams t ON t.id = k.team_id
+                    LEFT JOIN shadow_tests s ON s.team_id = t.id AND s.status = 'running'   -- one at most
                WHERE k.key_hash = $1 AND k.revoked_at IS NULL""", key)
         self._known.pop(key, None)
         if row is None:

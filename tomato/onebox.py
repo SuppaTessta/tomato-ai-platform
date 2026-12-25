@@ -4,7 +4,7 @@
 
 On a normal server each of our programs lives in a container of its own (docker-compose.yml), and
 Caddy sends every request to the right one. A free server has room for one small program. So this
-one plays all the parts: doorman, gateway, control room, agent, and the two clerks in the
+one plays all the parts: doorman, gateway, control room, agent, and the three clerks in the
 background. The parts themselves are the same code and don't know about it.
 
 What we gain: a quarter of the memory. What we lose: the walls between the parts. If one of them
@@ -28,7 +28,7 @@ from tomato.agent.app import app as agent
 from tomato.config import own_address
 from tomato.control.app import app as control
 from tomato.gateway.app import app as gateway
-from tomato.workers import evals, traces
+from tomato.workers import evals, shadows, traces
 
 log = logging.getLogger("tomato.onebox")
 
@@ -76,19 +76,18 @@ async def lifespan(_):
                 agent.router.lifespan_context(agent), httpx.AsyncClient(timeout=30) as http):
         stop = asyncio.Event()
         clerks = [asyncio.create_task(keep_working(name, clerk, stop)) for name, clerk in
-                  (("filing clerk", traces.work), ("eval runner", evals.work))]
+                  (("filing clerk", traces.work), ("eval runner", evals.work), ("shadow clerk", shadows.work))]
         address = own_address()
-        if address:
-            clerks.append(asyncio.create_task(stay_awake(address, http)))
+        wake_up_calls = [asyncio.create_task(stay_awake(address, http))] if address else []
         log.info("ready, public address: %s", address or "unknown")
         yield
-        # Both clerks can be interrupted at any moment without losing anything (see their files).
+        # All clerks can be interrupted at any moment without losing anything (see their files).
         # A few seconds are enough to finish what is on the desk.
         stop.set()
-        await asyncio.wait(clerks[:2], timeout=6)
-        for clerk in clerks:
-            clerk.cancel()
-        await asyncio.gather(*clerks, return_exceptions=True)
+        await asyncio.wait(clerks, timeout=6)
+        for task in clerks + wake_up_calls:
+            task.cancel()
+        await asyncio.gather(*clerks, *wake_up_calls, return_exceptions=True)
 
 
 app = Router(default=doorman, lifespan=lifespan, max_body_size=MAX_REQUEST)

@@ -86,6 +86,17 @@ def test_both_clerks_work_in_the_background(box):
         httpx.request("DELETE", box + "/api/admin/datasets/onebox-test", headers=ADMIN)
 
 
+def test_the_shadow_clerk_works_in_the_background_too(box):
+    team = httpx.post(box + "/api/admin/teams", headers=ADMIN, json={"name": f"onebox {time.time()}"}).json()
+    test = httpx.post(box + "/api/admin/shadows", headers=ADMIN, json={"team_id": team["team"]["id"], "model": "mock-b/mock-b-model", "pairs": 1}).json()
+    httpx.post(box + "/v1/chat/completions", headers={"Authorization": f"Bearer {team['api_key']}"}, json={"messages": [{"role": "user", "content": "hi"}]})
+    for _ in range(100):
+        if (test := httpx.get(f"{box}/api/admin/shadows/{test['id']}", headers=VIEWER).json())["status"] == "done":
+            break
+        time.sleep(0.1)
+    assert test["pairs"] == 1 and test["results"][0]["candidate_answer"] == "[mock-b] You said: hi"
+
+
 def test_a_giant_request_is_stopped_at_the_door(box):
     piece = b"x" * 1024 * 1024
     assert httpx.post(box + "/v1/chat/completions", content=piece * 12).status_code == 413

@@ -10,6 +10,7 @@ import pytest
 from tomato.control.admin import router as admin_router
 from tomato.control.app import app as control_app
 from tomato.control.registry import router as registry_router
+from tomato.control.shadows import router as shadows_router
 from tomato.teams import service_key
 from tomato.workers.traces import _INSERT, _row
 
@@ -49,23 +50,24 @@ async def belongings(call, who) -> tuple[str, dict]:
     return name, made.json()["team"]
 
 
-def every_change(name: str, team: dict, run: str) -> list[tuple[str, str, dict]]:
+def every_change(name: str, team: dict, run: str, shadow: str) -> list[tuple[str, str, dict]]:
     """Every request that changes or deletes something that exists already, the big broom last."""
     t, key = f"/teams/{team['id']}", f"/keys/{team['keys'][0]['id']}"
     return [("PATCH", t, {"budget_inr": 6}), ("POST", f"{t}/keys", {"name": "second"}), ("PATCH", key, {"rpm": 5}), ("DELETE", key, {}),
             ("PUT", f"{t}/routes/chat", {"policy": "cheapest"}), ("DELETE", f"{t}/routes/chat", {}), ("DELETE", f"{t}/cache", {}),
             ("POST", f"/prompts/{name}/versions", {"template": "Three"}), ("POST", f"/prompts/{name}/test", {"version": 2, "percent": 10}),
             ("POST", f"/prompts/{name}/live", {"version": 2}), ("PUT", f"/datasets/{name}", {"examples": [{"input": "a", "expected": "b"}]}),
-            ("POST", f"/evals/{run}/stop", {}), ("DELETE", f"/datasets/{name}", {}), ("DELETE", f"/prompts/{name}", {}), ("DELETE", t, {})]
+            ("POST", f"/evals/{run}/stop", {}), ("POST", f"/shadows/{shadow}/stop", {}), ("DELETE", f"/datasets/{name}", {}), ("DELETE", f"/prompts/{name}", {}), ("DELETE", t, {})]
 
 
 async def test_everybody_may_change_what_is_theirs_and_nothing_else(call, visitors):
     me, somebody_else = visitors
     name, team = await belongings(call, me)
     run = (await call(me, "POST", "/evals", prompt=name, dataset=name, versions=[1, 2], models=["mock-a/mock-a-model"])).json()["id"]
+    shadow = (await call(me, "POST", "/shadows", team_id=team["id"], model="mock-b/mock-b-model")).json()["id"]
     assert team["locked"] is False
     assert (await call(somebody_else, "GET", f"/teams/{team['id']}")).json()["locked"] is True      # looking is fine
-    changes = every_change(name, team, run)
+    changes = every_change(name, team, run, shadow)
     for method, path, body in changes:
         for stranger in (somebody_else, VIEWER, person("tmt_made-up"), {}):
             assert (await call(stranger, method, path, **body)).status_code in (401, 403), (method, path)
@@ -74,8 +76,8 @@ async def test_everybody_may_change_what_is_theirs_and_nothing_else(call, visito
         assert reply.status_code in (200, 201), (method, path, reply.text)
 
     # If somebody adds a new way to change something, it has to join the list above.
-    new_things = {"/api/admin/teams", "/api/admin/prompts", "/api/admin/prompts/{name}/copy", "/api/admin/evals"}
-    known = {(m, r.path) for router in (admin_router, registry_router) for r in router.routes for m in r.methods if m != "GET"}
+    new_things = {"/api/admin/teams", "/api/admin/prompts", "/api/admin/prompts/{name}/copy", "/api/admin/evals", "/api/admin/shadows"}
+    known = {(m, r.path) for router in (admin_router, registry_router, shadows_router) for r in router.routes for m in r.methods if m != "GET"}
     assert len([1 for _, path in known if path not in new_things]) == len(changes)
 
 
