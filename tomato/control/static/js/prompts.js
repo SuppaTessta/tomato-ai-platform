@@ -165,13 +165,13 @@ function compare(p, sets, models, runs) {
     models: ["Models", ticks(models.map(m => [m, m]), twoCompanies)],
   }, async f => {
     const run = await api("/evals", "POST", { prompt: p.name, dataset: f.dataset, versions: list(f.versions).map(Number), models: list(f.models) });
-    go(`evals/${run.id}`);
+    go(`comparisons/${run.id}`);
   });
   const rows = runs.map(r => Object.assign([when(r.created_at), r.dataset, r.versions.map(v => `v${v}`).join(", "), status(r)], { id: r.id }));
   return card("Compare on examples",
     h("p", { class: "soft" }, "Asks every example with every version on every model, and counts the right answers."),
     start || (session.mayEdit && h("p", {}, "There are no examples yet. Create a dataset on the page “Prompts” first.")),
-    rows.length > 0 && h("div", { class: "after" }, table({ words: ["Started", "Examples", "Versions", "Result"] }, rows, row => go(`evals/${row.id}`))));
+    rows.length > 0 && h("div", { class: "after" }, table({ words: ["Started", "Examples", "Versions", "Result"] }, rows, row => go(`comparisons/${row.id}`))));
 }
 
 function howToUse(p) {

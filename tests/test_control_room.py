@@ -18,7 +18,7 @@ VIEWER = {"Authorization": "Bearer test-viewer-token"}
 async def test_the_page_and_its_files_arrive(control):
     page = await control.get("/")
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
-    for file in re.findall(r'(?:src|href)="([^"]+)"', page.text):
+    for file in re.findall(r'(?:src|href)="([^"#:]+)"', page.text):
         assert (await control.get(f"/{file}")).status_code == 200, file
     assert (await control.get("/js/main.js")).headers["content-type"].startswith("text/javascript")
     assert (await control.get("/no-such-page")).status_code == 404

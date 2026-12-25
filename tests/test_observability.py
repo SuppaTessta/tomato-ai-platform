@@ -18,7 +18,8 @@ VIEWER = {"Authorization": "Bearer test-viewer-token"}
 async def shop(control):
     """Two teams with a day whose numbers we can add up by hand."""
     pool = control_app.state.pool
-    pizza, dosa = uuid.uuid4(), uuid.uuid4()
+    await pool.execute("DELETE FROM teams WHERE name IN ('Pizza', 'Dosa')")
+    pizza, dosa = [await pool.fetchval("INSERT INTO teams (name) VALUES ($1) RETURNING id", name) for name in ("Pizza", "Dosa")]
 
     async def file(team, name, minutes_ago=5, **facts):
         t = {"id": str(uuid.uuid4()), "team_id": str(team), "team_name": name, "key_id": None, "session_id": None,

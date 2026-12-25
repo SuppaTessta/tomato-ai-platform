@@ -6,6 +6,16 @@ export const card = (title, ...content) =>
   h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, title)), content);
 export const note = text => h("p", { class: "card note" }, text);
 export const problem = error => h("p", { class: "card error" }, error.message);
+// Small drawings, 16 x 16. They take the colour of the text around them.
+const ICONS = {
+  check: "M3.5 8.5l3 3 6-7", cross: "M4.5 4.5l7 7m0-7l-7 7", dash: "M4.5 8h7", dot: "M8 8h.01", hand: "M8 4v5m0 3h.01",
+  play: "M5.5 3.8v8.4l6.8-4.2z", copy: "M5.5 5.5V3.2h7.3v7.3h-2.3M3.2 5.5h7.3v7.3H3.2z", go: "M6 3.5l4.5 4.5L6 12.5",
+};
+export const icon = name => h("svg", { class: "icon", viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": "true", fill: name === "play" ? "currentColor" : "none",
+  stroke: "currentColor", "stroke-width": name === "dot" ? 3.4 : 1.9, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: ICONS[name] }));
+
+// badge("good", "live", "check"): a word on a tint, with a sign if one helps. Kinds: good, warn, bad, info, or "" for plain.
+export const badge = (kind, text, sign) => h("span", { class: `badge ${kind}` }, sign && icon(sign), text);
 export const tag = text => h("span", { class: "tag" }, text);
 
 // menu("Team", [["", "All teams"], ["id1", "Support"]], value => ..., "id1")
@@ -52,23 +62,26 @@ export const input = (name, value, attributes = {}) =>
 
 // ---------- the panel at the side (one at a time) ----------
 
-let close = () => {};
-export const closePanel = () => close();
+// A <dialog> does the difficult things by itself: the keyboard stays inside, Escape closes it, and afterwards the
+// focus is where it was before.
+let shut = () => {};
+export const closePanel = () => shut();
 
 export function openPanel(title, content, onclose = () => {}) {
-  close();
-  const button = h("button", { type: "button", onclick: closePanel }, "Close");
-  const panel = h("aside", { "aria-label": title }, h("div", { class: "top" }, h("h1", {}, title), button), content);
-  const onkeydown = e => { if (e.key === "Escape") close(); };
-  addEventListener("keydown", onkeydown);
-  close = () => {
-    close = () => {};
-    removeEventListener("keydown", onkeydown);
+  shut();
+  const row = document.activeElement?.dataset?.id; // the list behind may be drawn again while the panel is open
+  const button = h("button", { type: "button", onclick: () => shut() }, "Close");
+  const panel = h("dialog", { class: "panel", "aria-label": title, onclose: () => shut(), onclick: e => { if (e.target === panel) shut(); } },
+    h("div", { class: "inner" }, h("div", { class: "top" }, h("h1", {}, title), button), content));
+  shut = () => {
+    shut = () => {};
+    panel.close();
     panel.remove();
+    if (row && !document.activeElement?.dataset?.id) document.querySelector(`[data-id="${CSS.escape(row)}"]`)?.focus();
     onclose();
   };
-  document.querySelector("main").append(panel);
-  button.focus();
+  document.body.append(panel);
+  panel.showModal();
   return panel;
 }
 

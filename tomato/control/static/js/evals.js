@@ -1,9 +1,25 @@
 // One test run: which version on which model gives the most right answers, and at what price?
-import { api, h, millis, percent, repeat, rupees, session } from "./dom.js";
-import { accuracy } from "./prompts.js";
-import { card, closePanel, openPanel, problem, table, topBar } from "./ui.js";
+import { api, h, millis, percent, repeat, rupees, session, when } from "./dom.js";
+import { accuracy, status } from "./prompts.js";
+import { card, closePanel, note, openPanel, problem, table, topBar } from "./ui.js";
 
 export function evals(page, [id]) {
+  return id ? oneRun(page, id) : allRuns(page);
+}
+
+function allRuns(page) {
+  const body = h("div", {}, h("p", { class: "loading" }, "Loading…"));
+  page.replaceChildren(topBar("Comparisons"), body);
+  const data = repeat(10, async stillWanted => {
+    const answer = await api("/evals").then(({ runs }) => (runs.length ? h("div", { class: "card" }, table({ words: ["Started", "Prompt", "Examples", "Versions", "Result"] },
+      runs.map(r => Object.assign([when(r.created_at), r.prompt, r.dataset, r.versions.map(v => `v${v}`).join(", "), status(r)], { id: r.id })),
+      row => { location.hash = `comparisons/${row.id}`; })) : note("No comparison yet. Open a prompt and start one.")), problem);
+    if (stillWanted()) body.replaceChildren(answer);
+  });
+  return data.stop;
+}
+
+function oneRun(page, id) {
   const body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…"));
   const back = h("button", { type: "button", onclick: () => { location.hash = run ? `prompts/${run.prompt}` : "prompts"; } }, "Back to the prompt");
   const stop = h("button", { class: "danger", type: "button", hidden: true, onclick: () => api(`/evals/${id}/stop`, "POST").then(() => data.now()) }, "Stop");

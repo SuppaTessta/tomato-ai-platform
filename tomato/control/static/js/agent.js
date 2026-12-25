@@ -1,5 +1,5 @@
 // The refund agent: talk to it as a pretend customer, and watch what it does behind the scenes.
-import { h, millis, rupees, session } from "./dom.js";
+import { events, h, millis, rupees, session } from "./dom.js";
 import { problem, tag, topBar } from "./ui.js";
 
 // What a visitor could try. The last one of each customer is a trick question.
@@ -31,7 +31,7 @@ export function agent(page) {
   const form = h("form", { class: "say", onsubmit: e => { e.preventDefault(); say(box.value.trim()); } }, box, send);
   let chat = null;
   page.replaceChildren(topBar("Refund agent", people), h("div", { class: "two" },
-    h("section", { class: "card stack" }, talk, ideas, form), orders));
+    h("section", { class: "card stack" }, talk, ideas, form, h("p", { class: "fine" }, "Everybody who visits this demo can read what you write here.")), orders));
 
   get("/customers").then(({ customers }) => {
     people.replaceChildren(...customers.map(c => h("button", { type: "button", onclick: () => start(c.name) }, c.name)));
@@ -86,19 +86,6 @@ export function agent(page) {
     box.focus();
   }
   return () => {};
-}
-
-// The answer arrives as Server-Sent Events: lines like  data: {...}  with an empty line in between.
-async function* events(reply) {
-  const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
-  let waiting = ""; // a piece may end in the middle of an event
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    const parts = (waiting + value).split("\n\n");
-    waiting = parts.pop();
-    for (const part of parts) yield JSON.parse(part.replace(/^data: /, ""));
-  }
 }
 
 function whatItDid({ name, arguments: given, result, trace_id }) {

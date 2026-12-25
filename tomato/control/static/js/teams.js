@@ -123,7 +123,7 @@ export function teams(page) {
       await navigator.clipboard.writeText(key);
       copy.textContent = "Copied";
     } }, "Copy");
-    document.querySelector("aside .top").after(h("div", { class: "secret" },
+    document.querySelector(".panel .top").after(h("div", { class: "secret" },
       h("b", {}, "The new API key. Copy it now, it is never shown again."), h("code", {}, key), h("div", {}, copy)));
   }
 
