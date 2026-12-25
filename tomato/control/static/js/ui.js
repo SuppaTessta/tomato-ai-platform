@@ -51,7 +51,11 @@ export function table({ words = [], numbers = [] }, rows, open) {
   const body = rows.map(row => {
     const cells = row.map((cell, i) => h("td", { class: side(i), "data-name": names[i] }, cell));
     if (!open) return h("tr", {}, cells);
-    const onkeydown = e => { if (e.key === "Enter" && e.target === e.currentTarget) open(row); };
+    const onkeydown = e => {
+      if (e.key !== "Enter" || e.target !== e.currentTarget) return;
+      e.preventDefault(); // or the same key press would also press the button that gets the focus in the new panel
+      open(row);
+    };
     return h("tr", { class: "open", tabindex: 0, "data-id": row.id, onclick: () => open(row), onkeydown }, cells);
   });
   return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, head), h("tbody", {}, body)));
@@ -66,7 +70,8 @@ export const input = (name, value, attributes = {}) =>
 // ---------- the panel at the side (one at a time) ----------
 
 // A <dialog> does the difficult things by itself: the keyboard stays inside, Escape closes it, and afterwards the
-// focus is where it was before.
+// focus is where it was before. It tells us a moment late that it was closed. If another panel has taken its place by
+// then, it is no longer in the page (isConnected), and the news must not close the new one.
 let shut = () => {};
 export const closePanel = () => shut();
 
@@ -74,7 +79,7 @@ export function openPanel(title, content, onclose = () => {}) {
   shut();
   const row = document.activeElement?.dataset?.id; // the list behind may be drawn again while the panel is open
   const button = h("button", { type: "button", onclick: () => shut() }, "Close");
-  const panel = h("dialog", { class: "panel", "aria-label": title, onclose: () => shut(), onclick: e => { if (e.target === panel) shut(); } },
+  const panel = h("dialog", { class: "panel", "aria-label": title, onclose: () => { if (panel.isConnected) shut(); }, onclick: e => { if (e.target === panel) shut(); } },
     h("div", { class: "inner" }, h("div", { class: "top" }, h("h1", {}, title), button), content));
   shut = () => {
     shut = () => {};

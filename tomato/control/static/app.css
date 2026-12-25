@@ -333,6 +333,9 @@ button.plain { border: 0; background: none; padding: 2px 0; min-height: 0; text-
 .split { display: flex; gap: 2px; height: 14px; margin-bottom: 6px; } .split i { background: var(--main); border-radius: 4px; } .split .test { background: none; box-shadow: inset 0 0 0 1.5px var(--main); }
 .history { gap: 6px; } .history b { display: inline-block; } .history b::first-letter { text-transform: uppercase; } .two .card pre { max-height: 460px; } .two .blocks td { white-space: normal; }
 
+/* teams */
+td .state > b { white-space: normal; overflow-wrap: anywhere; max-width: 240px; }
+
 /* On a phone a row of a table becomes a block: its first cell is the title, and every other value has its name in front (see table() in ui.js). */
 @media (max-width: 760px) {
   .blocks thead { display: none; }
