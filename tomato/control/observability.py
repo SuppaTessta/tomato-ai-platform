@@ -158,6 +158,11 @@ _QUESTION = """(SELECT left(CASE jsonb_typeof(m->'content') WHEN 'string' THEN m
                 FROM jsonb_path_query(x.request, '$.messages[*]') WITH ORDINALITY AS a(m, i)
                 WHERE m->>'role' = 'user' ORDER BY i DESC LIMIT 1) AS question"""
 
+# Whose request is it? What a visitor may read depends on the answer, so the list and the single request
+# must ask in exactly the same way.
+_OWNED_TRACES = "traces x LEFT JOIN teams t ON t.id = x.team_id"
+_OWNER = "t.owner"
+
 # The filters of the list. The keys are what a client may send, the conditions are our own texts.
 Outcome = Literal["ok", "refused", "failed"]
 _OUTCOMES = {None: "true", "ok": "x.status < 400", "refused": "x.status BETWEEN 400 AND 498", "failed": "x.status >= 500"}
@@ -165,7 +170,8 @@ Did = Literal["fallback", "cache", "hidden", "repaired"]
 _DID = {None: "true", "fallback": "x.fallback AND x.status < 400", "cache": "x.cache = 'hit'", "hidden": "x.guardrails ? 'hidden'",
         "repaired": "x.guardrails->>'json' = 'repaired'"}
 Source = Literal["main", "mine", "strangers", "evals"]
-_SOURCES = {None: "true", "main": f"t.owner IN ('{ADMINS}', '{PLATFORM}', $4) AND x.team_name <> 'Evals'", "mine": "t.owner = $4",
+_TESTERS = "('Evals', 'Shadow tests', 'Load test')"          # our own programs that only try things out: too many, and not real
+_SOURCES = {None: "true", "main": f"t.owner IN ('{ADMINS}', '{PLATFORM}', $4) AND x.team_name NOT IN {_TESTERS}", "mine": "t.owner = $4",
             "strangers": f"t.owner NOT IN ('{ADMINS}', '{PLATFORM}')", "evals": "x.team_name = 'Evals'"}
 
 
@@ -188,7 +194,7 @@ async def list_traces(request: Request, team: UUID | None = None, outcome: Outco
     `did`: what the platform did for the app. `source`: whose requests ("main": of the teams and of the caller)."""
     caller: Caller = request.state.caller
     rows = await request.app.state.pool.fetch(
-        f"""SELECT {_SUMMARY}, {_QUESTION}, t.owner, $4::text AS caller FROM traces x LEFT JOIN teams t ON t.id = x.team_id
+        f"""SELECT {_SUMMARY}, {_QUESTION}, {_OWNER} AS owner, $4::text AS caller FROM {_OWNED_TRACES}
             WHERE ($1::uuid IS NULL OR x.team_id = $1) AND ($2::text IS NULL OR x.session_id = $2)
               AND ($3::timestamptz IS NULL OR x.created_at < $3) AND {_OUTCOMES[outcome]} AND {_DID[did]} AND {_SOURCES[source]}
             ORDER BY x.created_at DESC LIMIT $5""", visible_team(request, team), session, before, caller.name, max(1, min(limit, 200)))
@@ -203,7 +209,7 @@ async def get_trace(request: Request, trace_id: UUID, wait: Annotated[float, Que
         if look:
             await asyncio.sleep(0.1)
         row = await request.app.state.pool.fetchrow(
-            "SELECT x.*, t.owner FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE x.id = $1", trace_id)
+            f"SELECT x.*, {_OWNER} AS owner FROM {_OWNED_TRACES} WHERE x.id = $1", trace_id)
         if row and visible_team(request, row["team_id"]) == row["team_id"]:
             return _without_secrets(request.state.caller, _story(row))
     raise HTTPException(404, "No such request. (A new one takes a moment to arrive.)")

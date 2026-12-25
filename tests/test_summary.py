@@ -10,6 +10,7 @@ import pytest
 from tomato.budgets import IST
 from tomato.control.app import app as control_app
 from tomato.control.summary import outlook
+from tomato.teams import service_key
 
 from .test_observability import ADMIN, VIEWER, shop  # noqa: F401
 from .test_roles import call, person, visitors  # noqa: F401
@@ -88,6 +89,16 @@ async def test_filters_by_what_the_platform_did(call, shop):  # noqa: F811
     done = (await call(VIEWER, "GET", f"/metrics?hours=24&team={shop['pizza']}")).json()["protected"]
     assert done["hidden"] == {"PHONE": 2} and done["json_repaired"] == 1 and done["from_cache"] == 1
     assert done["rescued"] == 1 and drill in await found("fallback")                          # a fire drill is not a rescue
+
+
+async def test_our_own_tests_do_not_bury_the_real_requests(call, shop):  # noqa: F811
+    await service_key(control_app.state.pool, "Evals", budget_inr=5)
+    evals = await control_app.state.pool.fetchval("SELECT id FROM teams WHERE name = 'Evals'")
+    trace = await shop["file"](evals, "Evals", minutes_ago=-1)
+
+    async def newest(source):
+        return (await call(VIEWER, "GET", f"/traces?limit=1&source={source}")).json()["traces"][0]["id"]
+    assert await newest("evals") == trace != await newest("main")
 
 
 async def test_the_server_waits_for_a_fresh_record(call, visitors, shop):  # noqa: F811
