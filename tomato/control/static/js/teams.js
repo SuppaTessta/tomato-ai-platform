@@ -40,7 +40,7 @@ export function teams(page, [wanted]) {
     const [real, programs, foreign] = [others.filter(t => t.owner === "admin"), others.filter(t => t.owner === "platform"), others.filter(t => !["admin", "platform"].includes(t.owner))];
     const fullest = (a, b) => (b.share ?? -1) - (a.share ?? -1);
     const part = (title, some) => some.length > 0 && card(title, h("div", { class: "blocks" }, teamTable(some)));
-    return [part("Product teams", [...mine.sort(fullest), ...real.sort(fullest)]), part("Our own programs", programs.sort(fullest)), part("Visitors and tests", foreign.sort(fullest))];
+    return [part("Product teams", [...mine.sort(fullest), ...real.sort(fullest)]), part("Our own programs, and the example teams", programs.sort(fullest)), part("Visitors and tests", foreign.sort(fullest))];
   }
   const teamTable = some => table({ words: ["Team", "This month", "Expected at the end", "Models are chosen by", "Banned topics"], numbers: ["Requests"] }, some.map(t => Object.assign([
     h("span", { class: "state" }, h("b", {}, t.name), yours(t)), used(t), expected(t), policyName(t.routing_policy),

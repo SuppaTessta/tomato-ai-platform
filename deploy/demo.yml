@@ -25,6 +25,7 @@ services:
       GEMINI_BASE_URL: http://pretend-ai:9000/google
       GEMINI_NATIVE_URL: http://pretend-ai:9000/google
       OPENROUTER_BASE_URL: http://pretend-ai:9000/router
+      EXAMPLES_PER_HOUR: 240       # they cost nothing here, so the dashboard may fill quickly
     tmpfs: [/data]                 # its "disk" is a piece of memory
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/healthz')"]

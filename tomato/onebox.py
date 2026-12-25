@@ -5,7 +5,7 @@
 On a normal server each of our programs lives in a container of its own (docker-compose.yml), and
 Caddy sends every request to the right one. A free server has room for one small program. So this
 one plays all the parts: doorman, gateway, control room, agent, and the three clerks in the
-background. The parts themselves are the same code and don't know about it.
+background. (And four example teams, so that the demo has something to show.) The parts themselves are the same code and don't know about it.
 
 What we gain: a quarter of the memory. What we lose: the walls between the parts. If one of them
 used up the processor, all of them would be slow, and a crash takes all of them down for some
@@ -28,7 +28,7 @@ from tomato.agent.app import app as agent
 from tomato.config import own_address
 from tomato.control.app import app as control
 from tomato.gateway.app import app as gateway
-from tomato.workers import evals, shadows, traces
+from tomato.workers import evals, examples, shadows, traces
 
 log = logging.getLogger("tomato.onebox")
 
@@ -87,6 +87,7 @@ async def lifespan(_):
                 ("filing clerk", traces.work),
                 ("eval runner", evals.work),
                 ("shadow clerk", shadows.work),
+                ("example teams", examples.work),
             )
         ]
         address = own_address()

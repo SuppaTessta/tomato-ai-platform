@@ -66,7 +66,13 @@ async def create_team_with_key(
 
 
 async def service_key(
-    pool: asyncpg.Pool, team: str, *, budget_inr: float, rpm: int | None = None, blocked_topics: list[str] | None = None
+    pool: asyncpg.Pool,
+    team: str,
+    *,
+    budget_inr: float,
+    rpm: int | None = None,
+    blocked_topics: list[str] | None = None,
+    policy: str = "cheapest",
 ) -> str:
     """The API key of one of our own programs (eval runner, refund agent).
 
@@ -77,11 +83,12 @@ async def service_key(
     key = new_api_key()
     async with pool.acquire() as conn, conn.transaction():
         team_id = await conn.fetchval(
-            """INSERT INTO teams (name, budget_inr, blocked_topics, owner) VALUES ($1, $2, $3, 'platform')
+            """INSERT INTO teams (name, budget_inr, blocked_topics, routing_policy, owner) VALUES ($1, $2, $3, $4, 'platform')
                ON CONFLICT (name) DO UPDATE SET owner = 'platform' RETURNING id""",
             team,
             budget_inr,
             blocked_topics or [],
+            policy,
         )
         await conn.execute("DELETE FROM api_keys WHERE team_id = $1 AND name = 'service'", team_id)
         await conn.execute(

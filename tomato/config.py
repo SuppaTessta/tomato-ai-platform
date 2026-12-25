@@ -68,6 +68,9 @@ class Settings:
     viewer_token: str = field(default_factory=lambda: _secret("VIEWER_TOKEN"), repr=False)
     # May visitors come in and try things ("Try it without a key")? What they can do: control/access.py.
     guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
+    # Four example teams ask so many real questions per hour, so that a public demo has something to show
+    # (workers/examples.py). 0 = none.
+    examples_per_hour: int = _setting("EXAMPLES_PER_HOUR", "0", int)
     # How long traces are kept.
     trace_days: int = _setting("TRACE_DAYS", "60", int)
     traces_max: int = _setting("TRACES_MAX", "1000000", int)  # and never more than this many

@@ -30,7 +30,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /var/lib/postgresql/*
 COPY deploy/onebox.sh ./
 # What visitors and the hackathon's tests need. Secrets (AI keys, ADMIN_TOKEN) come from the host's settings.
-ENV EVAL_HOOKS_ENABLED=true GUEST_LOGIN=true
+# EXAMPLES_PER_HOUR: four example teams ask a few real questions, about a rupee a day (workers/examples.py).
+ENV EVAL_HOOKS_ENABLED=true GUEST_LOGIN=true EXAMPLES_PER_HOUR=8
 EXPOSE 8080
 # Starts as root, because only root can prepare the disk. The programs themselves run as powerless users.
 CMD ["bash", "onebox.sh"]
