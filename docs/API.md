@@ -148,10 +148,10 @@ Four kinds of keys open it. The full table: [who may do what](../ARCHITECTURE.md
 | **Comparisons** | |
 | `GET`, `PUT`, `DELETE /api/admin/datasets/{name}` | example questions with the right answers, see below |
 | `POST /api/admin/evals` | `{"prompt", "dataset", "versions": [1, 2], "models": ["anthropic/claude-haiku-5-5"]}` |
-| `GET /api/admin/evals/{id}`, `POST …/{id}/stop` | results with a verdict |
+| `GET`, `DELETE /api/admin/evals/{id}`, `POST …/{id}/stop` | results with a verdict |
 | **Shadow tests** | |
 | `POST /api/admin/shadows` | `{"team_id", "model", "percent": 100, "pairs": 50}` |
-| `GET /api/admin/shadows/{id}`, `POST …/{id}/stop` | the report |
+| `GET`, `DELETE /api/admin/shadows/{id}`, `POST …/{id}/stop` | the report |
 | **Numbers** | |
 | `GET /api/admin/metrics?hours=24&team=` | requests, errors, p50 and p95, tokens, rupees. `hours`: 1, 24, 168 or 720. `team`: its id |
 | `GET /api/admin/traces?team=&outcome=&session=&did=` | the newest requests. `did`: `fallback`, `cache`, `hidden`, `repaired` |

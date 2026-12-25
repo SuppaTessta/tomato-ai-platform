@@ -516,7 +516,11 @@ async def test_visitors_may_only_test_what_is_theirs(shop, visitors):  # noqa: F
     ):
         await shop.start(team_id=team, who=who, expect=403)
     assert (await shop.call(somebody_else, "GET", f"/shadows/{test['id']}")).json()["locked"] is True
-    assert (await shop.call(me, "POST", f"/shadows/{test['id']}/stop")).json()["status"] == "stopped"
+    mine = f"/shadows/{test['id']}"
+    assert (await shop.call(me, "DELETE", mine)).status_code == 409  # still running
+    assert (await shop.call(me, "POST", f"{mine}/stop")).json()["status"] == "stopped"
+    assert (await shop.call(somebody_else, "DELETE", mine)).status_code == 403
+    assert [(await shop.call(me, how, mine)).status_code for how in ("DELETE", "GET")] == [200, 404]
     for _ in range(9):
         await shop.start(team_id=(await shop.new_team(me))[0], who=me)
     await shop.start(team_id=(await shop.new_team(me))[0], who=me, expect=429)  # ten per hour

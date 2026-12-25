@@ -71,8 +71,9 @@ function oneRun(page, id) {
   const heading = () => titled(`${run.prompt}: ${inWords(run.versions)}`,
     [`${run.examples.length} examples from “${run.dataset}”, each on ${run.models.map(shortModel).join(" and ")}. Started ${dated(run.created_at)}`,
       run.status === "stopped" && `, stopped after ${run.done} of ${run.total} answers`, "."],
-    { back: ["#comparisons", "All comparisons"], controls: [!finished(run) && !run.locked && h("button", { class: "danger", type: "button", onclick: stop }, "Stop")] });
+    { back: ["#comparisons", "All comparisons"], controls: [!run.locked && (finished(run) ? sureButton("Delete", "Sure?", remove) : h("button", { class: "danger", type: "button", onclick: stop }, "Stop"))] });
   const stop = () => api(`/evals/${id}/stop`, "POST").then(data.now, e => redraw(trouble, strip(e.message)));
+  const remove = () => api(`/evals/${id}`, "DELETE").then(() => { location.hash = "#comparisons"; });
 
   const data = repeat(2, async (stillWanted, background) => {
     if (background && run && finished(run)) return;

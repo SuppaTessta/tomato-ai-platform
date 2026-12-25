@@ -437,3 +437,13 @@ async def stop_run(request: Request, run_id: UUID):
         run_id,
     )
     return await get_run(request, run_id)
+
+
+@router.delete("/evals/{run_id}")
+async def delete_run(request: Request, run_id: UUID):
+    run = await get_run(request, run_id)
+    must_own(request, run["owner"], f"comparison of {run['prompt']}")
+    if run["status"] in ("waiting", "running"):
+        raise HTTPException(409, "This comparison is still running. Stop it first.")
+    await request.app.state.pool.execute("DELETE FROM eval_runs WHERE id = $1", run_id)  # its answers go with it
+    return {"deleted": run_id}

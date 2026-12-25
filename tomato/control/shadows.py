@@ -211,3 +211,13 @@ async def stop_test(request: Request, test_id: UUID):
     )
     await announce_change(request.app.state.redis)
     return await _find(request, test_id)
+
+
+@router.delete("/{test_id}")
+async def delete_test(request: Request, test_id: UUID):
+    test = await _find(request, test_id)
+    must_own(request, test["owner"], f"shadow test of {test['team']}")
+    if test["status"] == "running":
+        raise HTTPException(409, "This test is still running. Stop it first.")
+    await request.app.state.pool.execute("DELETE FROM shadow_tests WHERE id = $1", test_id)  # its pairs go with it
+    return {"deleted": test_id}

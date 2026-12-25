@@ -1,6 +1,6 @@
 // Shadow tests: what if a team used another model? A candidate answers copies of the team's real requests.
 import { api, count, h, millis, percent, repeat, rupees, session, when } from "./dom.js";
-import { card, closePanel, form, input, menu, note, openPanel, problem, table, topBar } from "./ui.js";
+import { card, closePanel, form, input, menu, note, openPanel, problem, sureButton, table, topBar } from "./ui.js";
 
 const go = address => { location.hash = address; };
 const short = model => model.split("/").slice(1).join("/"); // "gemini/gemini-3.5-flash-lite" without the company
@@ -65,7 +65,9 @@ function oneTest(page, id) {
   const body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…"));
   const filter = menu("Verdict", [["", "All verdicts"], ...VERDICTS.map(v => [v.key, v.name])], chosen => { verdict = chosen; data.now(); });
   const stop = h("button", { class: "danger", type: "button", hidden: true, onclick: () => api(`/shadows/${id}/stop`, "POST").then(() => data.now()) }, "Stop");
-  page.replaceChildren(topBar("Shadow test", stop, h("button", { type: "button", onclick: () => go("shadows") }, "All shadow tests")), body);
+  const remove = sureButton("Delete", "Sure?", () => api(`/shadows/${id}`, "DELETE").then(() => go("shadows")));
+  remove.hidden = true;
+  page.replaceChildren(topBar("Shadow test", stop, remove, h("button", { type: "button", onclick: () => go("shadows") }, "All shadow tests")), body);
 
   const data = repeat(3, async (stillWanted, background) => {
     if (background && test && test.status !== "running") return;
@@ -75,6 +77,7 @@ function oneTest(page, id) {
       if (!stillWanted() || (background && !news)) return; // nothing new: don't disturb somebody who is reading
       test = answer;
       stop.hidden = test.locked || test.status !== "running";
+      remove.hidden = test.locked || test.status === "running";
       body.replaceChildren(...reportOf(test, filter));
     } catch (e) {
       if (stillWanted()) body.replaceChildren(problem(e));

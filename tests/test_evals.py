@@ -285,9 +285,13 @@ async def test_a_question_that_nobody_can_grade_does_not_stop_the_others(lab, mo
 async def test_somebody_presses_stop(lab):
     await lab.setup(["Hello"], [{"input": "x", "expected": "hello"}])
     run = await lab.order()
-    stopped = await lab.admin("POST", f"/evals/{run['id']}/stop")
+    path = f"/evals/{run['id']}"
+    await lab.admin("DELETE", path, expect=(409,))  # it is still waiting for its turn
+    stopped = await lab.admin("POST", f"{path}/stop")
     assert stopped["status"] == "stopped" and await lab.runner.run_once() is None
-    assert (await lab.admin("GET", f"/evals/{run['id']}"))["done"] == 0
+    assert (await lab.admin("GET", path))["done"] == 0
+    await lab.admin("DELETE", path)
+    await lab.admin("GET", path, expect=(404,))
 
 
 async def test_json_and_judge(lab):
