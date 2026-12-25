@@ -58,7 +58,8 @@ async def reports(pool: asyncpg.Pool, test_id: UUID | None = None, team_id: UUID
 
 def _view(r: asyncpg.Record) -> dict[str, Any]:
     def side(name: str) -> dict[str, Any]:
-        return {"p50_ms": r[f"{name}_p50_ms"], "p95_ms": r[f"{name}_p95_ms"], "cost_of_1000_inr": r[f"{name}_cost_of_1000"]}
+        numbers = {"p50_ms": r[f"{name}_p50_ms"], "p95_ms": r[f"{name}_p95_ms"], "cost_of_1000_inr": r[f"{name}_cost_of_1000"]}
+        return {what: None if number is None else round(number, 2) for what, number in numbers.items()}
     test = {name: r[name] for name in ("id", "team_id", "team", "team_owner", "owner", "model", "percent", "wanted", "status", "why",
                                        "created_at", "ended_at", "pairs")}
     # Only answered requests are copied. So today's share of missing answers is not 0, it is unknown.
@@ -75,8 +76,10 @@ def conclusion(model: str, live: dict[str, Any], candidate: dict[str, Any], verd
     silent = f" It gave no answer to {verdicts['no_answer']} of {sum(verdicts.values())} requests." if verdicts["no_answer"] else ""
     if judged < ENOUGH:
         return f"Judged pairs so far: {judged}. That is too little to decide, {ENOUGH} are the minimum.{silent}"
-    change = f"{model.split('/', 1)[1]} would {_price(live, candidate)} and {_speed(live, candidate)}. " if candidate["cost_of_1000_inr"] is not None else ""
-    return f"{change}In {good} of {judged} pairs its answer was as good or better.{silent}"
+    quality = f"In {good} of {judged} pairs its answer was as good or better.{silent}"
+    if candidate["cost_of_1000_inr"] is None:        # nothing but broken JSON: there is no price
+        return quality
+    return f"{model.split('/', 1)[1]} would {_price(live, candidate)} and {_speed(live, candidate)}. {quality}"
 
 
 def _price(live: dict[str, Any], candidate: dict[str, Any]) -> str:

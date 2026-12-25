@@ -3,7 +3,7 @@
 Start it with:  python -m tomato.workers.shadows
 
 A restaurant thinks about hiring a new cook. For some real orders, the new cook gets a copy of the
-order and cooks it, too. The guest gets the dish of today's cook, and never waits for the new one.
+order and cooks it, too. The guest only gets the dish of today's cook, and never waits for the new one.
 Afterwards both dishes are compared: price, time, quality. That is a shadow test.
 
 The gateway puts the copies into a tray (gateway/shadow.py). For each of them, this program
@@ -18,8 +18,8 @@ If this program crashes, its copies come again five minutes later (tray.py). Wha
 not asked again, and filing a pair twice changes nothing.
 
 WHO IS THE JUDGE? The best model on our menu (catalog.py) that doesn't take part itself. A judge should
-know more than those he judges. And models like answers in their own style a little better, so nobody
-judges his own work. His verdict is a single word, so we can afford a good model here.
+know more than the ones it judges. And models like answers in their own style a little better, so no
+model judges its own work. A verdict is a single word, so we can afford a good model here.
 """
 
 from __future__ import annotations
@@ -54,10 +54,9 @@ from tomato.workers.tray import UNUSABLE, Note, Tray
 log = logging.getLogger("tomato.workers.shadows")
 
 TEAM = "Shadow tests"
-GROUP = "shadows"
+GROUP = "clerks"
 AT_ONCE = 2                      # copies at the same time: free AI keys allow only a few questions per minute
 TAKE_OVER_AFTER_MS = 300_000     # longer than our patience with a busy candidate and a busy judge
-OUR_OWN_FAULT = {"budget_exceeded", "invalid_api_key"}       # says nothing about the candidate
 
 JUDGE_RULES = """You compare two answers, A and B, that two AI assistants gave in the same conversation. Decide which \
 one helps the user more. What counts: is it correct, does it follow the instructions of the conversation, does it \
@@ -93,8 +92,9 @@ class ShadowClerk(Tray):
         super().__init__(redis, STREAM, GROUP, name)
         self.pool, self.gateway, self.menu, self.pauses_s = pool, gateway, menu, pauses_s
 
-    async def run_once(self, wait_ms: int = 5000) -> int:
-        """Take a few copies and work on them side by side. Returns how many."""
+    async def run_once(self, wait_ms: int = 1000) -> int:
+        """Take a few copies and work on them side by side. Returns how many. It waits only a second for new
+        ones, so that a program that was told to stop doesn't take any more."""
         notes = await self.take(AT_ONCE, wait_ms, TAKE_OVER_AFTER_MS)
         async with asyncio.TaskGroup() as together:
             for note in notes:
@@ -117,7 +117,10 @@ class ShadowClerk(Tray):
         if model is None:
             return
         reply = await ask_exactly(self.gateway, model, copy["body"], f"shadow-{test_id}", self.pauses_s)
-        if reply.code in OUR_OWN_FAULT:
+        # The next two say nothing about the candidate, so they must not become a pair.
+        if reply.code == "invalid_api_key":      # somebody revoked our key, or a newer clerk has made its own
+            raise PermissionError(reply.why)     # work() gets a new one, and this copy comes again later
+        if reply.code == "budget_exceeded":
             await self.pool.execute("UPDATE shadow_tests SET status = 'stopped', why = $2, ended_at = now() WHERE id = $1 AND status = 'running'",
                                     test_id, reply.why)
             await announce_change(self.redis)
@@ -173,22 +176,23 @@ async def work(stop: asyncio.Event) -> None:
     pool = await create_pool(settings.database_url)
     await apply_schema(pool)
     redis = aioredis.from_url(settings.redis_url, decode_responses=True, socket_timeout=30)
-    key = await service_key(pool, TEAM, budget_inr=settings.shadows_budget_inr)
     menu = {f"{p.name}/{m.name}": m.quality for p in settings.providers() for m in p.models if not m.spare}
-    async with httpx.AsyncClient(base_url=settings.gateway_url, headers={"Authorization": f"Bearer {key}"}, timeout=120) as gateway:
+    async with httpx.AsyncClient(base_url=settings.gateway_url, timeout=120) as gateway:
         clerk = ShadowClerk(redis, pool, gateway, menu, f"{socket.gethostname()}-{os.getpid()}")
-        log.info("ready")
         ready = False
         while not stop.is_set():
             try:
-                if not ready:
+                if not ready:                    # at the start, and after any trouble
                     await clerk.prepare()
+                    key = await service_key(pool, TEAM, budget_inr=settings.shadows_budget_inr)
+                    gateway.headers["Authorization"] = f"Bearer {key}"
                     ready = True
+                    log.info("ready")
                 await clerk.run_once()
             except Exception as e:  # noqa: BLE001
-                # Redis or Postgres is away. The copies stay in the tray and come again.
+                # Redis or Postgres is away, or our key is gone. The copies stay in the tray and come again.
                 log.warning("comparing paused, trying again in 2 s: %r", e)
-                ready = False                    # a restarted, empty Redis needs its group again
+                ready = False
                 await asyncio.sleep(2)
     await redis.aclose()
     await pool.close()

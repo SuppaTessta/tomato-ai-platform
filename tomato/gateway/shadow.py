@@ -18,7 +18,7 @@ STREAM = "shadows"
 # If nobody empties the tray, Redis throws the OLDEST copies away. A lost copy doesn't matter. A Redis
 # without memory would stop everything, so the tray never holds more than 100 x 50 kB.
 MAX_WAITING = 100
-MAX_COPY = 50_000                # characters. Longer conversations are not copied: they would also be expensive
+MAX_COPY = 50_000                # bytes. Longer conversations are not copied: they would also be expensive
 
 
 async def drop_copy(redis: Any, team: dict[str, Any], trace_id: str, body: dict[str, Any], live: dict[str, Any]) -> None:

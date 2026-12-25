@@ -6,6 +6,7 @@ import { evals } from "./evals.js";
 import { overview } from "./overview.js";
 import { prompts } from "./prompts.js";
 import { requests } from "./requests.js";
+import { shadows } from "./shadows.js";
 import { teams } from "./teams.js";
 import { closePanel, field, input } from "./ui.js";
 
@@ -15,6 +16,7 @@ const PAGES = {
   overview: ["Overview", overview],
   requests: ["Requests", requests],
   prompts: ["Prompts", prompts],
+  shadows: ["Shadow tests", shadows],
   teams: ["Teams", teams],
   agent: ["Refund agent", agent],
   evals: [null, evals], // no title: reached from a prompt, not from the menu

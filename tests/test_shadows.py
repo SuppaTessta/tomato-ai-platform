@@ -47,11 +47,12 @@ class Restaurant:
         name = f"{company}/{body['model']}"
         self.asked.append((name, body))
         await asyncio.sleep(self.takes_s[name])
-        text = self.says[name].pop(0) if isinstance(self.says[name], list) else self.says[name]
-        if isinstance(text, int):
-            raise error_from_status(company, text, "simulated")
+        said = self.says[name].pop(0) if isinstance(self.says[name], list) else self.says[name]
+        if isinstance(said, int):
+            raise error_from_status(company, said, "simulated")
+        message = said if isinstance(said, dict) else {"role": "assistant", "content": said}
         return {"id": "x", "object": "chat.completion", "created": 1, "model": body["model"],
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": self.finish}],
+                "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if "tool_calls" in message else self.finish}],
                 "usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}}
 
     async def new_team(self, who=ADMIN):
@@ -225,6 +226,26 @@ async def test_a_pair_from_the_order_to_the_report(shop):
     assert (await shop.http.get("/v1/usage", headers=shop.key)).json()["requests"] == 1
 
 
+async def test_a_streamed_answer_counts_from_the_first_to_the_last_word(shop):
+    test = await shop.start()
+    await shop.order("one two three [mock-a:drip=30]", stream=True, stream_options={"include_usage": True})
+    pair, = (await shop.report(test))["results"]
+    assert pair["live_answer"].strip() == "[mock-a] You said: one two three [mock-a:drip=30]"
+    assert pair["live_latency_ms"] >= 7 * 30 and pair["live_cost_inr"] > 0
+
+
+async def test_tool_calls_are_compared_but_nobody_carries_them_out(shop):
+    def refund(arguments):                                       # some companies leave out "content"
+        return {"role": "assistant", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "refund", "arguments": arguments}}]}
+    shop.says |= {TODAY: refund('{"order": "TMT-1", "inr": 90}'), CANDIDATE: refund('{"order":"TMT-1","inr":90}')}
+    test = await shop.start()
+    tool = {"type": "function", "function": {"name": "refund", "parameters": {"type": "object", "properties": {}}}}
+    await shop.order("It was cold!", tools=[tool])
+    pair, = (await shop.report(test))["results"]
+    assert (pair["live_answer"], pair["verdict"]) == ('refund({"order": "TMT-1", "inr": 90})', "same")
+    assert [body.get("tools") for _, body in shop.asked] == [[tool], [tool]]          # one question to each of them, and that was all
+
+
 async def test_our_own_checks_do_not_make_todays_model_look_slow_or_expensive(shop):
     """The topic check asks a small model first. The candidate doesn't have to wait or pay for that."""
     await shop.call(ADMIN, "PATCH", f"/teams/{shop.team_id}", blocked_topics=["politics"])
@@ -267,7 +288,7 @@ async def test_the_same_words_need_no_judge(shop):
     assert JUDGE not in [model for model, _ in shop.asked]
 
 
-def test_nobody_judges_his_own_work():
+def test_no_model_judges_its_own_work():
     assert choose_judge(MENU, {TODAY, CANDIDATE}) == JUDGE
     assert choose_judge(MENU, {TODAY, JUDGE}) == CANDIDATE
     assert choose_judge({TODAY: 1, CANDIDATE: 2}, {TODAY, CANDIDATE}) == CANDIDATE        # nobody else is there
@@ -310,6 +331,19 @@ async def test_an_empty_budget_of_ours_is_not_the_candidates_fault(shop):
     assert (report["status"], report["pairs"]) == ("stopped", 0) and "budget" in report["why"]
     await shop.order()
     assert await shop.copies() == []
+
+
+async def test_a_revoked_key_of_ours_is_not_the_candidates_fault(shop, monkeypatch):
+    test = await shop.start()
+    await shop.order()
+    await control_app.state.pool.execute("UPDATE api_keys SET revoked_at = now() WHERE team_id = (SELECT id FROM teams WHERE name = 'Shadow tests')")
+    clerk = await shop.clerk()
+    with pytest.raises(ExceptionGroup, match="unhandled"):
+        await clerk.run_once(10)
+    monkeypatch.setattr(worker, "TAKE_OVER_AFTER_MS", 0)
+    shop.service.headers.update(person(await service_key(control_app.state.pool, "Shadow tests", budget_inr=100)))       # what work() does
+    report = await shop.report(test)
+    assert (report["status"], report["pairs"], report["verdicts"]["same"]) == ("running", 1, 1)
 
 
 async def test_a_test_ends_by_itself(shop):
@@ -455,6 +489,15 @@ async def finished(shop):
             """INSERT INTO shadow_results VALUES ($1::uuid, gen_random_uuid(), now(), $2, $3, 'x', $4, 0.004, 'y', $5, $6, NULL, $7, '')""",
             test["id"], f"question {i}", TODAY, i * 100, *((None, None) if i == 21 else (i * 50, 0.001)), verdict)
     return test
+
+
+async def test_old_reports_go_together_with_old_traces(shop):
+    old, running = await shop.start(), await shop.start(team_id=(await shop.new_team())[0])
+    pool = control_app.state.pool
+    await pool.execute("UPDATE shadow_tests SET status = 'done', ended_at = now() - interval '61 days' WHERE id = $1::uuid", old["id"])
+    await pool.execute("UPDATE shadow_tests SET created_at = now() - interval '99 days' WHERE id = $1::uuid", running["id"])
+    await TraceFiler(shop.redis, pool, "test").tidy_up(keep_days=60)
+    assert [(await shop.call(ADMIN, "GET", f"/shadows/{t['id']}")).status_code for t in (old, running)] == [404, 200]
 
 
 async def test_the_numbers_of_a_report(shop, finished):

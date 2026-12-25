@@ -38,7 +38,11 @@ export function table({ words = [], numbers = [] }, rows, open) {
   const body = rows.map(row => {
     const cells = row.map((cell, i) => h("td", { class: side(i) }, cell));
     if (!open) return h("tr", {}, cells);
-    const onkeydown = e => { if (e.key === "Enter" && e.target === e.currentTarget) open(row); };
+    const onkeydown = e => {
+      if (e.key !== "Enter" || e.target !== e.currentTarget) return;
+      e.preventDefault(); // or the same key press would also click "Close" in the panel that has just opened
+      open(row);
+    };
     return h("tr", { class: "open", tabindex: 0, "data-id": row.id, onclick: () => open(row), onkeydown }, cells);
   });
   return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, head), h("tbody", {}, body)));
