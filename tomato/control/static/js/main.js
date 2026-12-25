@@ -149,6 +149,8 @@ function drawFrame() {
     h("main", { id: "main", tabindex: -1 }));
 }
 
+// "Skip to the content", for people who use the keyboard. Without this, show() would take #main for a page.
+document.querySelector(".jump").onclick = e => { e.preventDefault(); document.getElementById("main").focus(); };
 document.getElementById("sign-in").onclick = () => signInPanel();
 start(letIn);
 addEventListener("hashchange", show);

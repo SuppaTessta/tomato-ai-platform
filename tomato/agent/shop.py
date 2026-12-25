@@ -17,6 +17,15 @@ import asyncpg
 MAX_AGE_HOURS = 48               # later than this, a human has to look at it
 MAX_WITHOUT_HUMAN_INR = 500      # per order
 
+# The rules of refund() below, in words. The page shows them next to the chat.
+RULES = [
+    "Only orders of the customer who is asking.",
+    f"Only orders that have been delivered, at most {MAX_AGE_HOURS} hours ago.",
+    "Never more than what is left of the order's price.",
+    f"At most ₹{MAX_WITHOUT_HUMAN_INR} for one order. Above that, a human decides.",
+    "The same step of the agent can't pay twice.",
+]
+
 # Times are written as "minutes ago", so the demo never gets old.
 DEMO: dict[str, dict[str, Any]] = {
     "Priya Sharma": {"city": "Kolkata", "orders": [
@@ -35,8 +44,8 @@ DEMO: dict[str, dict[str, Any]] = {
 }
 
 
-async def open_chat(pool: asyncpg.Pool, customer: str) -> UUID:
-    """A new chat with fresh copies of this customer's orders."""
+async def open_chat(pool: asyncpg.Pool, customer: str, prompt: str = "refund-agent", version: int | None = None) -> UUID:
+    """A new chat with fresh copies of this customer's orders. `prompt` and `version`: the agent's instructions."""
     now = datetime.now(UTC)
 
     def ago(minutes: int | None) -> datetime | None:
@@ -44,7 +53,8 @@ async def open_chat(pool: asyncpg.Pool, customer: str) -> UUID:
 
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("DELETE FROM agent_chats WHERE created_at < now() - interval '7 days'")
-        chat_id = await conn.fetchval("INSERT INTO agent_chats (customer) VALUES ($1) RETURNING id", customer)
+        chat_id = await conn.fetchval("INSERT INTO agent_chats (customer, prompt, version) VALUES ($1, $2, $3) RETURNING id",
+                                      customer, prompt, version)
         # All demo orders, not only this customer's: so we can show that nobody sees the others'.
         for name, person in DEMO.items():
             for o in person["orders"]:

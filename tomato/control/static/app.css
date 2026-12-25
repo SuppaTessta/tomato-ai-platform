@@ -161,14 +161,17 @@ textarea.field { width: 100%; padding: 10px 12px; resize: vertical; }
 a.link { text-decoration: underline; }
 
 /* refund agent */
-.chat { display: grid; gap: 10px; align-content: start; min-height: 300px; }
+.setup { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: end; } .setup > div { display: grid; gap: 3px; } .setup > div > span { font-size: 13px; color: var(--soft); } .setup select { max-width: 340px; }
+.chat { display: grid; gap: 12px; align-content: start; }
 .bubble { width: fit-content; max-width: 88%; padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: var(--page); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble.me { justify-self: end; border-radius: 14px 14px 4px 14px; background: var(--ink); color: var(--page); }
-.did { display: grid; gap: 4px; font-size: 14px; }
-.did summary { cursor: pointer; color: var(--soft); } .did .no summary { color: var(--bad); }
-.did pre { margin: 6px 0; max-height: 220px; }
-.under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; margin-top: 6px; }
-.thumbs button { min-height: 28px; padding: 0 8px; } .group.thumbs { margin-left: 8px; }
+.chat details { font-size: 13px; } .chat summary { cursor: pointer; color: var(--soft); width: fit-content; } .chat details pre { margin: 6px 0; max-height: 220px; }
+.reply { display: grid; gap: 6px; } .reply .fine { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; } .reply .fine button { min-height: 26px; padding: 0 10px; font-size: 13px; }
+/* what one could ask, and what should happen then */
+.agent { align-items: start; } .orders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; } .orders > h2 { grid-column: 1 / -1; } .orders .marks { flex-wrap: wrap; }
+.ideas { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: center; border-top: 1px solid var(--line); padding-top: 14px; font-size: 14px; }
+.ideas h2 { font-size: 13px; font-weight: 600; color: var(--soft); } .ideas button { text-align: left; font-size: 14.5px; font-weight: 550; min-height: 34px; padding: 4px 12px; justify-self: start; }
+.checks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 7px; } .checks li { display: grid; grid-template-columns: 16px 1fr; gap: 9px; } .checks .icon { margin-top: 3px; color: var(--good); }
 .say { grid-template-columns: 1fr auto; }
 .ask { gap: 0; } .ask > div > p:first-child { margin-top: 12px; font-size: 16px; }
 .line { display: flex; justify-content: space-between; gap: 12px; } .line.total { font-weight: 700; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
@@ -214,6 +217,7 @@ form { display: grid; gap: 12px; }
 }
 @keyframes arrive { from { opacity: 0; transform: translateY(-5px); } }
 @keyframes grow { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: no-preference) { .thinking .sign { animation: breathe .7s ease-in-out infinite alternate; } }
 @keyframes breathe { to { opacity: .45; } }
 
 /* playground */
@@ -282,7 +286,9 @@ button.plain { border: 0; background: none; padding: 2px 0; min-height: 0; text-
 @media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 760px) {
   header, main { padding-inline: 16px; } header .brand { flex: 1; } header .tag { display: none; }
-  .top select { flex: 1 1 140px; max-width: none; }
+  .top select { flex: 1 1 140px; max-width: none; } .setup > div { flex: 1 1 100%; } .setup .group { overflow-x: auto; scrollbar-width: none; } .setup .group button { white-space: nowrap; flex: 1 0 auto; }
+  .runs th, .runs td { padding-inline: 6px; } .runs td:nth-child(2) { white-space: normal; }
+  .ideas { grid-template-columns: 1fr; gap: 2px; } .ideas h2 + h2 { display: none; } .ideas button + span { margin: 0 0 8px 13px; }
   header nav { order: 1; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; } header nav a { white-space: nowrap; flex: none; }
 }
 @media (max-width: 760px) {

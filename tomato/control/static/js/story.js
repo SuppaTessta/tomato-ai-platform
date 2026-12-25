@@ -124,11 +124,12 @@ function oneCall(a, t) {
 // ---------- all of it ----------
 
 const SIGNS = { ok: "check", did: "check", stop: "hand", fail: "cross", skip: "dash", end: "check", later: "dot" };
-const SAY = { did: "The platform helped: ", stop: "Stopped here: ", fail: "Failed: ", skip: "Skipped: " };
+const SAY = { did: "Done for you: ", stop: "Stopped here: ", fail: "Failed: ", skip: "Skipped: " };
 
-function stop([kind, name, text, ms], i) {
+// `more`: something below the text, for example details to open.
+export function stop([kind, name, text, ms, more], i) {
   return h("li", { class: kind, style: { "--i": i } }, h("span", { class: "sign" }, icon(SIGNS[kind])),
-    h("div", {}, h("b", {}, SAY[kind] && h("span", { class: "sr" }, SAY[kind]), name), h("p", {}, text)), h("span", { class: "ms" }, ms ? millis(ms) : ""));
+    h("div", {}, h("b", {}, SAY[kind] && h("span", { class: "sr" }, SAY[kind]), name), h("p", {}, text), more), h("span", { class: "ms" }, ms ? millis(ms) : ""));
 }
 
 export function story(t, { limits, compact, title = "Inside the gateway" } = {}) {
