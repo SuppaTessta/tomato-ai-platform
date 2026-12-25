@@ -49,7 +49,8 @@ Everything that the brief asks for is built, tested, and running on the live lin
 
 ![A moving picture: a request passes the gateway, Claude is down, Gemini answers, and only then the record is written](docs/pictures/journey.svg)
 
-Everything that can wait happens after the answer, in other programs, so it can't slow down or break anybody's request. More in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+Everything that can wait happens after the answer, in other programs, so it can't slow down or break anybody's request. (On the free live server all
+parts share one program, so there a heavy report can cost a request a few milliseconds.) More in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ## Use it
 
@@ -72,9 +73,9 @@ git clone https://github.com/SuppaTessta/tomato-ai-platform.git && cd tomato-ai-
 docker compose -f deploy/demo.yml up --build          # then open http://localhost, admin key: demo-admin
 ```
 
-Port 80 is taken? Put `PORT=8080` in front. Remove everything again: `docker compose -f deploy/demo.yml down`.
+Port 80 is taken? Put `PORT=8080` in front. Remove everything again: `docker compose -f deploy/demo.yml down --rmi all`.
 
-**With real models.** [`.env.example`](.env.example) explains every setting. You need two AI keys, a database password and
+**With real models.** [`.env.example`](.env.example) explains the settings. You need two AI keys, a database password and
 an `ADMIN_TOKEN`:
 
 ```bash
@@ -83,9 +84,11 @@ docker compose up -d --build
 docker compose run --rm gateway python -m tomato.tools.check       # do all keys and models work?
 ```
 
-**The tests.** They need Python 3.13, and Postgres (with pgvector) and Redis on localhost, but no keys:
+**The tests.** They need Python 3.13, Postgres with pgvector, and Redis, but no keys:
 
 ```bash
+docker run -d -p 5432:5432 -e POSTGRES_USER=tomato -e POSTGRES_PASSWORD=tomato -e POSTGRES_DB=tomato pgvector/pgvector:pg16
+docker run -d -p 6379:6379 redis:7-alpine
 pip install -r requirements-dev.txt && pytest
 ```
 
@@ -95,7 +98,7 @@ On a server, free or your own: [docs/DEPLOY.md](docs/DEPLOY.md). When something 
 
 | Who | Key | May |
 |---|---|---|
-| A visitor | "Try it yourself" on the live page | send requests, look at everything except other people's texts, create teams, prompts and comparisons, and change what is their own |
+| A visitor | "Try it yourself" on the live page | send requests, create teams, prompts and comparisons, change what is their own, and look at all the rest, except what other teams asked and got back |
 | A test program | `POST /api/eval/team`, no login needed | the same |
 | The admin of your own demo | `demo-admin` | everything |
 | The admin of the live server | not published | |
@@ -117,11 +120,16 @@ The middle one of five rounds, 25 December 2026, on a cloud machine with two cor
 processes, Postgres, Redis, the pretend company and the test. On the free live server, whose neighbours we can't choose, p95
 was 42 to 96 ms in the daytime (24 December, 3,000 streams, 0 errors).
 
+After the setup with real models, you can run it yourself. It costs nothing, because the pretend company answers:
+
 ```bash
 docker compose -f docker-compose.yml -f deploy/loadtest.yml run --rm loadtest
+docker compose up -d --remove-orphans                 # afterwards: sends the test's two helpers home
 ```
 
 ## Does everything work?
+
+In this folder, after `pip install -r requirements.txt`:
 
 ```bash
 python -m tomato.tools.tour https://tomato-ai-platform-production.up.railway.app
@@ -148,7 +156,7 @@ ruff and mypy.
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | for whom it is, how we know that it helps, what we left out, what comes next |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the parts, the data model, where the hot path ends, what happens when something fails |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 113 decisions, each with what was rejected and why |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 113 decisions: what, why, and what was rejected. With a list of ten to read first |
 | [docs/API.md](docs/API.md) | addresses, headers, errors |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | a free server, a server of your own |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | what to do when something is wrong |

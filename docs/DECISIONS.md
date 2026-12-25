@@ -849,7 +849,7 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 ### D96. The gateway remembers keys, and an edition number says when it must look again (changes D92)
 - Every request asked Postgres "whose key is this?". Now a gateway process remembers the answer for up
   to a minute (`auth.py`).
-- **And a key that was just revoked?** Every change in the control room counts one number in Redis up,
+- **And a key that was just revoked?** Every change of a team, a key or a route counts one number in Redis up,
   the edition. Each request reads this number on the trip to Redis that it makes anyway. Another
   number: ask Postgres again. So a revoked key stops working at once.
 - One trip now brings everything a request needs before its first call: speed limit, budgets, edition,
@@ -872,7 +872,8 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 
 ### D98. Fences around strangers' money (extends D78)
 - All teams made by strangers together can spend ₹150 a day. So a bad guest can spoil a day, not the
-  month. One such team gets at most ₹100 a month.
+  month. One such team gets at most ₹100 a month. What visitors start in our own programs (comparisons, shadow
+  tests, the agent) is paid by teams of our own with monthly budgets of ₹100 to ₹200.
 - **Hanging up doesn't make a request free.** Without the company's own numbers we now count everything
   that a model had to read: messages, tools, formats, pictures. Before, 10 seconds of asking and hanging
   up could cost ₹8,000 and be booked as ₹21 (measured with a pretend AI).
@@ -885,7 +886,7 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - What we don't know, we don't touch: new settings of OpenAI must not need a new version of the gateway.
 - `n` (several answers to one question) must be 1. Claude can't do it, so a promise would only hold as
   long as nobody has to stand in.
-- All errors have OpenAI's shape now, also "no such address" and our own mistakes. Those come with the
+- All errors of the gateway have OpenAI's shape now, also "no such address" and our own mistakes. Those come with the
   number of the request, and the details stay in our log.
 
 ### D100. "Compatible" is never 100 percent
@@ -924,7 +925,7 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 
 ### D104. When Postgres is away
 - Teams that a gateway process has seen are still served (nobody can have changed them), all others
-  get a 503 with "try again in 5 seconds". Before, everybody got a 500.
+  get a 503 with "try again in 5 seconds", and so does a request with a prompt from the registry. Before, everybody got a 500.
 - The gateway waits at most 3 seconds for one question to the database.
 - **The schema file only runs if it has changed.** Its steps could be repeated without harm, but an `ALTER
   TABLE` locks its table even if there is nothing to do. Customers waited up to 5 seconds at every start.
@@ -944,6 +945,8 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   random ids like `3f2504e0-4312-4123-9012-0305e82c3301` contains digits that look like an Aadhaar or
   a phone number. An agent with half an order id can't find the order.
 - Many chat programs use the customer's phone number as the name of a session. We keep a fingerprint of it.
+- The refund agent has a memory of its own: conversations, and tickets for a colleague. It keeps the labels, too, and never a number.
+  (The fact-checker of our documents found that it did.)
 
 ### D107. Small notes, and what a full disk does (changes D53)
 - A note about a request is at most 20 kB, and at most 2,000 wait. Together that fits into the 64 MB of Redis
@@ -980,14 +983,14 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - **The overview answers questions** instead of showing eight numbers: Is everything healthy? What will this month cost?
   Who is close to a limit? What did the platform do for the teams?
 - **A comparison says who won, and how sure that is.** Both versions answered the same questions, so only the
-  questions count on which they differ: if a coin could easily have produced this result, the page says "not sure".
+  questions count on which they differ: if a coin could easily have produced this result, the page says "No clear winner".
 - **Rejected: a tour with arrows and pop-ups** (everybody clicks them away); **a video** (out of date after the next change).
 
 ### D110. A pretend AI company, for trying the platform without a key
 - `deploy/demo.yml` starts the container of the live server together with `tools/pretend_ai.py`, a small program that
   speaks the real formats of Anthropic, Google and OpenRouter. One command, no key, no bill.
 - The same file runs on every push (`.github/workflows/checks.yml`): build the container, start it, take the whole tour. So
-  the first command of the README is tested every day.
+  the first command of the README is tested with every change.
 - **It can't get behind the live site by accident:** it takes only the word "pretend" as key, and the real companies
   don't take that word. The word also stands in every id that it sends.
 - **Rejected: a switch in our settings** (somebody forgets it); **recorded answers of real models** (out of date soon,

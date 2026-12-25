@@ -33,12 +33,13 @@ It needs about 180 MB of memory, and a disk.
 With `SELF_TEST=yes`, every model gets one small question after the start, and [the tour](../README.md#does-everything-work) runs. The
 result is in the deploy log. Then remove this variable, or every start costs about a rupee.
 
-From now on, every push to `main` is installed by itself. The old version answers until the new one is ready.
+From now on, every push to `main` is installed by itself. Two versions can't use the same disk, so the old one stops first: each push
+means a short break.
 
 **Good to know:**
 
 - When the 30-day trial ends, choose the free plan by hand and deploy once more.
-- Four example teams ask eight questions an hour, so that the dashboard has something to show. That costs about a rupee a day.
+- Four example teams ask about 270 questions a day, so that the dashboard has something to show. That costs about a rupee a day.
   `EXAMPLES_PER_HOUR=0` switches them off.
 - The same container runs on any host that builds a `Dockerfile`. With `DATABASE_URL` and `REDIS_URL` it uses a database and a Redis
   from elsewhere and needs no disk.
@@ -55,7 +56,8 @@ The script installs Docker, asks for the keys of the AI companies, makes all oth
 asks every model one small question, and finally takes the tour. Run it again to install a newer version, or
 `bash setup.sh keys` to enter other keys.
 
-If Docker is there already, three commands do the same:
+If Docker is there already, this is enough in the folder of this repository. It gives plain HTTP and lets no visitors in (the playground
+needs `GUEST_LOGIN=true`):
 
 ```bash
 cp .env.example .env                                  # two AI keys, a database password, an ADMIN_TOKEN
@@ -65,12 +67,14 @@ docker compose run --rm gateway python -m tomato.tools.check
 
 With a domain name in `SITE_ADDRESS`, Caddy gets a certificate and serves HTTPS by itself.
 
-**More traffic.** The gateway keeps nothing in its own memory that others must know, so you can start more of them:
-`docker compose up -d --scale gateway=3`. Clerks (`trace-worker`, `eval-runner`, `shadow-clerk`) share their work, too.
+**More traffic.** The gateway keeps nothing in its own memory that others must know, so several of them can work side by side. It starts
+as two processes already (`--workers 2` in `docker-compose.yml`). The `trace-worker` may run more than once, too. Leave `eval-runner` and
+`shadow-clerk` alone: each start makes a new key, and a second one would lock the first one out.
 
 ## Without Docker
 
-Python 3.13, Postgres 16 or newer with pgvector, and Redis. All of it as one program, with pretend AI companies:
+Python 3.13, Redis, and Postgres 16 or newer with pgvector. The database user must be allowed to add extensions. All of it as one
+program, with pretend AI companies:
 
 ```bash
 pip install -r requirements.txt
@@ -82,12 +86,12 @@ uvicorn tomato.onebox:app --port 8000                 # http://localhost:8000
 
 ## Settings
 
-[`.env.example`](../.env.example) explains every setting. These matter before strangers come:
+[`.env.example`](../.env.example) explains the settings. These matter before strangers come:
 
 | Setting | Why |
 |---|---|
-| `ADMIN_TOKEN` | nobody can change anything until you set one. Make it long |
-| `PLATFORM_BUDGET_INR`, `STRANGERS_DAY_INR` | the most that everybody together, and all strangers per day, can spend |
+| `ADMIN_TOKEN` | nobody is an admin until you set one. Make it long |
+| `PLATFORM_BUDGET_INR`, `STRANGERS_DAY_INR` | the most that everybody together can spend per month, and all teams of strangers per day. 0 means no limit |
 | `MOCK_PROVIDER_ENABLED=false` | no pretend companies on a real server |
 | `GUEST_LOGIN`, `EVAL_HOOKS_ENABLED` | off, if this is not a public demo |
 

@@ -121,13 +121,13 @@ export function teams(page, [wanted]) {
     document.querySelector(".panel .top").after(h("div", { class: "secret" }, h("b", {}, "The new API key. Copy it now, it is never shown again."), h("code", {}, key), h("div", {}, copy)));
   }
 
-  // ---------- its own model names, and its cache ----------
+  // ---------- its routes, and its cache ----------
 
   function routes(t, editable) {
     const rows = t.routes.map(r => [h("code", {}, r.name), policyName(r.policy), r.providers?.join(", ") || "all providers",
       editable && sureButton("Delete", "Sure?", () => api(`/teams/${t.id}/routes/${encodeURIComponent(r.name)}`, "DELETE").then(() => changed(t.id)))]);
     const add = editable && form("Save route", {
-      name: ["Model name the team uses", input("", "", { required: true, placeholder: "support-chat", pattern: "[A-Za-z0-9._\\-]+" })],
+      name: ["Name of the route", input("", "", { required: true, placeholder: "support-chat", pattern: "[A-Za-z0-9._\\-]+" })],
       policy: ["Models are chosen by", menu("", POLICIES, null, "cheapest")],
       providers: ["Only these providers", input("", "", { placeholder: "anthropic, gemini" }), "Empty means all"],
     }, async f => {
@@ -135,7 +135,7 @@ export function teams(page, [wanted]) {
       await api(`/teams/${t.id}/routes/${encodeURIComponent(f.name)}`, "PUT", { policy: f.policy, providers: providers.length ? providers : null });
       await changed(t.id);
     });
-    return card("Routes", h("p", { class: "soft" }, "A route is a model name of the team's own, with its own rule. Any other unknown name follows the setting above."),
+    return card("Routes", h("p", { class: "soft" }, "A route is a rule of its own for one part of an app. The app picks it with the header X-Tomato-Route. Without the header, the setting above counts."),
       rows.length > 0 && h("div", { class: "blocks" }, table({ words: ["Name", "Models are chosen by", "Providers"], numbers: ["Change"] }, rows)), add);
   }
 

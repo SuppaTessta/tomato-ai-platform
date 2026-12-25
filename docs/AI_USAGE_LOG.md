@@ -151,9 +151,9 @@ several specialists at once.
 | Finding what is wrong | Four reviewers read everything with different eyes: an engineer, an attacker, a tester who only used the live site, a product manager who only looked at the pages | More than 70 findings. The serious ones were repeated first, and then became tests |
 | The worst ones | A visitor could set another team's budget to 0. Hanging up made expensive requests nearly free. Fallback failed in the middle of a conversation with tools. One nonsense setting shut Claude for everybody | D96 to D107, with a test for each |
 | Does the real Gemini do what its page says? | Asked it with a few small requests on the live server (₹0.04 in all) | Seven differences to OpenAI's format. 13 of the new tests fail with the old adapter |
-| Shadow traffic, start page, playground, all pages | Three builders at the same time, each in a copy of the project of its own; one lead merged their work | 755 tests, the tour, and a look at every page in light, dark and on a phone |
+| Shadow traffic, start page, playground, all pages | Three builders at the same time, each in a copy of the project of its own; one lead merged their work | 756 tests, the tour, and a look at every page in light, dark and on a phone |
 | Speed | Keys are remembered, Redis is asked once for everybody | Old and new version by turns on the same machine (D113) |
-| Professional repository | Checks on every push, a demo without keys, new documents | The commands of the README were run as they stand there |
+| Professional repository | Checks on every push, a demo without keys, new documents | A reader who had never seen the project compared every sentence with the code: 45 corrections. One was a real gap in the program: the refund agent kept phone numbers in its own memory (D106) |
 
 **Wrong turns by AI:**
 

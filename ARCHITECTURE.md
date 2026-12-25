@@ -1,6 +1,6 @@
 # Architecture
 
-> How it is built and why. Every single decision with its alternatives: [docs/DECISIONS.md](docs/DECISIONS.md).
+> How it is built and why. Every single decision: [docs/DECISIONS.md](docs/DECISIONS.md).
 
 **The problem.** 40 product teams each called AI companies on their own. The bill was unpredictable, one outage took
 customer support down for three hours, nobody knew which prompt was live, and customers' phone numbers stood in the logs.
@@ -43,7 +43,7 @@ flowchart LR
 | Trace worker (`workers/traces.py`) | files the records of all requests | the dashboard stands still, records wait |
 | Eval runner (`workers/evals.py`) | compares prompt versions and models | comparisons wait |
 | Shadow clerk (`workers/shadows.py`) | asks a candidate model copies of real requests | shadow tests wait, then drop the oldest copies |
-| Refund agent (`tomato/agent`) | our reference app | only the agent |
+| Refund agent (`tomato/agent`) | our reference app, and the box "Ask the platform" | only these two |
 
 Our own programs use the gateway like any other app, with a key and a budget. That is the best proof that it works, and
 their calls show up in the same dashboard.
@@ -60,13 +60,14 @@ check_card → check_limits → read_form → fill_prompt → check_size → hid
 ```
 
 It ends when the last piece of the answer has been sent. Saving the answer for the cache, the record, the copy for a shadow
-test, dashboards and comparisons come after that. They can't slow down or break anybody's request.
+test, dashboards and comparisons come after that, in other programs. They can't slow down or break anybody's request. (In the
+[one container](#two-ways-to-run-the-same-code) they share one program, so there they can cost a few milliseconds.)
 
 What it costs: 3 ms (p50) and 7 ms (p95) with 50 streams at the same time ([load test](README.md#load-test)).
 
-**One trip for everybody.** Before the first call, a request needs five answers from Redis: too fast? too much? has a key
-changed? which circuits are open? which models rest? Fifty requests in the same instant would make 250 trips. So requests of
-the same instant share one (`redis_trips.py`, `lookout.py`):
+**One trip for everybody.** Before the first call, a request needs several answers from Redis: too fast? too much? has a key
+changed? which circuits are open? which models rest? Fifty requests in the same instant would make hundreds of trips. So requests
+of the same instant share one (`redis_trips.py`, `lookout.py`):
 
 ```mermaid
 sequenceDiagram
@@ -81,7 +82,7 @@ sequenceDiagram
 ```
 
 **Whose key is this?** Each gateway process remembers the answer of Postgres for up to a minute. But a key that was just
-revoked must stop at once. So every change in the control room counts up one number in Redis, the *edition*. It comes back
+revoked must stop at once. So every change of a team, a key or a route counts up one number in Redis, the *edition*. It comes back
 with the trip above. Another number than before: ask Postgres again.
 
 ## Resilience
@@ -89,7 +90,7 @@ with the trip above. Another number than before: ask Postgres again.
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: 5 failures in a row (it is down),<br/>or at least 5 that are half of all calls in 30 s (it is sick)
+    Closed --> Open: within 30 s, 5 failures in a row (it is down)<br/>or 5 that are at least half of all calls (it is sick)
     Open --> HalfOpen: 20 s have passed
     HalfOpen --> Closed: the single test call works
     HalfOpen --> Open: the single test call fails
@@ -100,15 +101,16 @@ the second round the others follow. What happens after a failure depends on what
 
 | What happened | What we do |
 |---|---|
-| 5xx, network error | wait a moment (longer each time, plus a random bit), try the same one once more, then the next |
-| 429 "too many per minute" | this model rests as long as it asks for, the next one takes over |
+| 5xx, network error | wait a moment (a random time up to 0.2 s), try the same one once more, then the next |
+| 429 "too many per minute" | this model rests as long as it asks for, at most a minute, and the next one takes over |
 | 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
-| 503, 529 "overloaded" | another model of the same company may still be fine |
+| 503, 529 "overloaded" | once more, then the next one. Another model of the same company may still be fine |
 | timeout | the next one, at once: we have waited long enough |
 | 401, 403, 404 | the next one: our key or a model name is wrong |
 | 400, 413, 422 | one second opinion from another company. If it refuses, too, the request is wrong: tell the client |
 
-Nobody left: 503 with `Retry-After` and the list of all attempts. A stream can only change to another company before its first
+Nobody left: we ask even those whose circuit is open, and wait up to 2 seconds for a resting model. Then the client gets a 503 with
+the list of all attempts, and with `Retry-After` if a model is only resting. A stream can only change to another company before its first
 words have reached the client. After that, the status is already sent.
 
 **Three guards that look alike:**
@@ -123,9 +125,10 @@ words have reached the client. After that, the status is already sent.
 
 | What is away | What a customer notices | Why |
 |---|---|---|
-| Postgres | nothing for teams that a gateway process has seen, "try again in 5 seconds" for others | keys are remembered, records wait in Redis |
-| Redis | nothing. Limits, budgets and circuits are off meanwhile | rather a few rupees too many than 40 teams without AI. The log says it |
-| The topic check, the embedding, the cache's judge | nothing. The record says "unchecked" | |
+| Postgres | nothing for teams that a gateway process has seen since the last change. "Try again in 5 seconds" for others, and for requests with a prompt from the registry | keys are remembered, prompts are not. The newest 2,000 records wait in Redis |
+| Redis | nothing if it is gone, a few seconds if it hangs. Limits, budgets and circuits are off meanwhile, and the records of this time are lost | rather a few rupees too many than 40 teams without AI. The log says it |
+| The topic check | nothing. The record says "unchecked" | a small model that is slow must not stop everybody |
+| The embedding, or the cache's judge | nothing. The model is asked, as if the cache had found nothing | |
 | Trace worker | nothing. The newest 2,000 records wait, older ones are dropped | |
 | Disk (nearly) full | nothing. New records are thrown away before Postgres has no room | |
 | A mistake in our code | a 500 in OpenAI's form with the number of the request. The details stay in our log | |
@@ -139,15 +142,15 @@ nothing, because the id is the primary key. "At least once" plus "twice does no 
 |---|---|---|---|---|
 | `ADMIN_TOKEN` | all | all | all | |
 | `VIEWER_TOKEN` | all | all | nothing | |
-| A visitor's key | all | their own, and what our demo programs said | what they made themselves | with their budget |
+| A visitor's key | all | their own, what our demo programs said, and all prompts, examples and comparisons | what they made themselves | with their budget |
 | A product team's key | their own | their own | nothing | with their budget |
 
 Every team, prompt and dataset has an owner. Nobody is an admin until a real `ADMIN_TOKEN` is set. Of each key we only keep a
-SHA-256 fingerprint, so a stolen database opens nothing.
+SHA-256 fingerprint and the first ten characters, so a stolen database opens nothing.
 
 **Fences around the bill:** a platform budget of ₹2,000 a month, ₹150 a day for all teams of strangers together, at most ₹100
-a month for one of them, answers of at most 4,096 tokens, 10 MB per request, and limits per address for everything that costs
-money.
+a month for one of them, answers of at most 4,096 tokens, 10 MB per request, and limits per address for new teams, comparisons,
+shadow tests and the agent. Those last three are paid by teams of our own, each with a monthly budget.
 
 ## Data model
 
@@ -201,11 +204,11 @@ Also: `datasets` (example questions with right answers), `feedback` (thumbs), an
 | In Redis | What | How long |
 |---|---|---|
 | `rl:key:<key>` | times of this key's requests | 60 s |
-| `spend:<team>:<month>` | rupees (in millionths), tokens, requests, cache hits | the month, Indian time |
-| `cb:<company>:calls`, `:open_until`, `:probe` | the circuit | seconds |
+| `spend:<team>:<month>` | rupees (in millionths), tokens, requests, cache hits. Months follow Indian time | two months |
+| `cb:<company>:calls`, `:open_until`, `:probe` | the circuit | seconds to minutes |
 | `rest:<model>`, `lat:<model>` | seconds to rest, the last 50 response times | minutes |
 | `topic:<fingerprint>` | verdict of the topic check | 10 min |
-| `teams:edition` | counts every change of a team, key or route | |
+| `teams:edition` | counts every change of a team, key or route | for ever |
 | `traces`, `shadows` | the two trays | until filed |
 
 ## Translating between companies
@@ -272,7 +275,7 @@ flowchart LR
 A version is never changed after it was saved. Which one is live is one number, so promoting and going back take one click and no
 deployment. A comparison asks every example with every version on every model, through the gateway, and says who won. Because
 both versions answered the same questions, only the questions count on which they differ: if a coin could easily have produced
-the same result, the page says "not sure" (`tomato/evals.py`).
+the same result, the page says "No clear winner" (`tomato/evals.py`).
 
 ## Shadow tests
 
@@ -327,8 +330,8 @@ walls: a part that kept the processor busy would slow down the gateway, too.
 1. **What the AI companies allow us.** Our Claude account answers 25 calls in the same moment. At 1.5 seconds each, that is
    about 16 answers per second. Then the queue at the door grows, after 10 seconds it sends customers on to Gemini, and its
    free allowance is gone after 30 of them. Cure: a higher tier, more companies, and the cache.
-2. **One program on one core.** An answer costs us about 8 ms of computing, so one gateway process ends at about 100 answers per
-   second. Cure: more processes side by side. What they must share (limits, budgets, circuits) already lives in Redis.
+2. **One program on one core.** A streamed answer of 40 words costs us about 10 ms of computing, so one gateway process ends at about
+   100 answers per second. Cure: more processes side by side. What they must share (limits, budgets, circuits) already lives in Redis.
 3. **Long reports.** With 1 million records the 30-day view takes 13 s on a 2-core machine. Cure: a table of hourly sums, filled
    by the worker.
 
