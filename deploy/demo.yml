@@ -1,0 +1,39 @@
+# The whole platform on your own computer, without any key:
+#
+#   docker compose -f deploy/demo.yml up --build            and open http://localhost
+#
+# "tomato" is the container that runs on the live server, too (see onebox.sh). "pretend-ai" plays the AI
+# companies behind it, so nothing costs money. Ctrl+C stops both, and then they forget everything.
+#
+# Is port 80 taken?  PORT=8080 docker compose -f deploy/demo.yml up --build   and open http://localhost:8080
+
+name: tomato-demo
+
+services:
+  tomato:
+    build: {context: .., target: onebox}
+    image: tomato-demo
+    ports: ["127.0.0.1:${PORT:-80}:8080"]        # only this computer gets in, because everybody can read the keys below
+    environment:
+      ADMIN_TOKEN: demo-admin
+      VIEWER_TOKEN: demo-viewer
+      # The pretend AI takes no other key than this word, and the real companies don't take it.
+      ANTHROPIC_API_KEY: pretend
+      GEMINI_API_KEY: pretend
+      OPENROUTER_API_KEY: pretend
+      ANTHROPIC_BASE_URL: http://pretend-ai:9000/anthropic
+      GEMINI_BASE_URL: http://pretend-ai:9000/google
+      GEMINI_NATIVE_URL: http://pretend-ai:9000/google
+      OPENROUTER_BASE_URL: http://pretend-ai:9000/router
+    tmpfs: [/data]                 # its "disk" is a piece of memory
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/healthz')"]
+      interval: 2s
+      retries: 30
+    depends_on: [pretend-ai]
+
+  pretend-ai:
+    image: tomato-demo             # the same image, but another program
+    pull_policy: never             # it was built above, so nobody has to look for it on the internet
+    command: ["python", "-m", "tomato.tools.pretend_ai"]
+    user: appuser

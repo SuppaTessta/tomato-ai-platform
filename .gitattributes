@@ -1,0 +1,2 @@
+# Shell scripts keep their Unix line endings, also on Windows. With others, the containers could not read them.
+*.sh text eol=lf
