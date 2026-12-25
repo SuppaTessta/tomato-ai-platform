@@ -318,6 +318,9 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - **Rejected for now: putting the real number back into the reply.** Convenient, but the app
   already knows the number, a stream can cut a label in half between two pieces, and a
   tricked model could place the number somewhere it doesn't belong.
+- **Tried and rejected (25 Dec): a note that tells the model what the labels mean.** With the note, it answered "I've noted
+  your contact details and will make sure our team is updated". Nobody does that. Without it, it said what the
+  customer can do. An app that wants the labels used can say so in its own instructions.
 
 ### D44. Log lines are cleaned where they are created
 - One hook in Python's logging cleans every line and every error text. **Rejected: asking
@@ -469,6 +472,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - The embedding for saving a new answer is made after the customer has been served.
 - **Rejected: asking the model and the cache at the same time.** A little faster on a miss, but
   then every hit still costs a full answer.
+- **Rejected: checking the topic and looking in the cache at the same time.** It would save about a third of a second for some
+  questions, but then a question that we refuse has already been sent to the embedding service, and somebody has paid for it.
 
 ### D62. pgvector in the Postgres we already have, without a vector index
 - **Rejected: a separate vector database.** One more server for a few thousand entries.
@@ -980,6 +985,8 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   with all its steps, and a table that leads from each point of the brief to the place where one can see it.
 - **The playground:** nine experiments, one click each. Behind every answer stands what the gateway did: who answered,
   what it cost, what was hidden, which steps took how long.
+- **The playground tells the model whose customer is asking.** Without that sentence, it answered "which company do you mean, Amazon
+  or DoorDash?" and wrote long lists. They were cut off after 200 tokens, and the cache keeps no answer that was cut off.
 - **The overview answers questions** instead of showing eight numbers: Is everything healthy? What will this month cost?
   Who is close to a limit? What did the platform do for the teams?
 - **A comparison says who won, and how sure that is.** Both versions answered the same questions, so only the

@@ -51,7 +51,7 @@ SMALL_WORDS = (
     r"\b(a|an|the|i|me|my|you|your|we|it|is|are|was|do|does|did|can|could|will|would|should|have|has|get|take|want|need"
     r"|to|of|at|in|on|for|from|and|or|so|what|how|back|please)\b"
 )
-SAME_THING = {"how long": "when", "stop": "cancel", "food": "order", "money": "refund"}
+SAME_THING = {"how long": "when", "how fast": "when", "stop": "cancel", "food": "order", "money": "refund"}
 
 
 def meaning(text: str) -> set[str]:

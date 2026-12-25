@@ -12,6 +12,10 @@ const JSON_FORMAT = { type: "json_schema", json_schema: { name: "order", schema:
 const TOOLS = [{ type: "function", function: { name: "get_order_status", description: "Looks up where an order is.", parameters: {
   type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } } }];
 
+// What the model is told before every question. Without it, it doesn't know whose customer is asking, and writes long lists.
+// And an answer that is cut off after 200 tokens is not saved in the cache.
+const TOMATO = { role: "system", content: "You help customers of Tomato, a food delivery app. Answer in one or two short sentences, unless they ask for more." };
+
 // One experiment: a title, what to look at, and one or more requests that are sent one after the other.
 // A request: message, and maybe down (a provider that shall fail), route, stream, json, tool.
 const EXPERIMENTS = {
@@ -25,7 +29,8 @@ const EXPERIMENTS = {
     [{ message: "How do I change my delivery address?", down: "first" }], { "Shut all of them down": { message: "How do I change my delivery address?", down: "all" } }],
   twice: ["Keep the bill small", "Ask the same thing twice", "The same question again, then in other words, then a question that only looks the same.",
     [{ label: "First time", message: "How long does a refund take?" }, { label: "Same words", message: "How long does a refund take?" },
-      { label: "Other words", message: "When will I get my refund?" }, { label: "Another meaning", message: "How long does a delivery take?" }]],
+      { label: "Other words", message: "How fast do I get a refund?" }, { label: "Those words again", message: "How fast do I get a refund?" },
+      { label: "Another meaning", message: "How long does a delivery take?" }]],
   limit: ["Keep the bill small", "Go over the limit", "This key may send 2 requests a minute. The third one gets a clear no.",
     [1, 2, 3].map(n => ({ label: `Request ${n}`, message: `Say hello to guest number ${n}.`, slow: true }))],
   policy: ["Keep the bill small", "Let a policy choose", "The same question three times. Only the policy is different.",
@@ -62,7 +67,7 @@ export async function player() {
 // For "Go over the limit": a second key of the same team, for 2 requests a minute. It is thrown away afterwards.
 const slowKey = me => api(`/teams/${me.teamId}/keys`, "POST", { name: "2 a minute", rpm: 2 }, me.key);
 
-const bodyOf = r => ({ model: "auto", max_tokens: 200, messages: [...(r.before || []), { role: "user", content: r.message }],
+const bodyOf = r => ({ model: "auto", max_tokens: 200, messages: [...(r.before ?? [TOMATO]), { role: "user", content: r.message }],
   ...(r.stream && { stream: true }), ...(r.json && { response_format: JSON_FORMAT }), ...(r.tool && { tools: TOOLS }),
   ...(r.route === "best-quality" && { reasoning_effort: "low" }) });
 const headersOf = r => ({ ...(r.down && { "X-Tomato-Chaos": `fail-provider=${r.down}` }), ...(r.route && { "X-Tomato-Route": r.route }) });
@@ -96,7 +101,7 @@ const again = t => ({ message: t.request.messages.at(-1).content, before: t.requ
 
 // Addresses: #playground/outage prepares an experiment, #playground/again/<trace id> a request from the log.
 export function playground(page, [wanted, id]) {
-  let current = EXPERIMENTS[wanted] ? wanted : "phone", before = [], providers = ["anthropic", "gemini"], runs = [], shown = 0, busy = false;
+  let current = EXPERIMENTS[wanted] ? wanted : "phone", before = [TOMATO], providers = ["anthropic", "gemini"], runs = [], shown = 0, busy = false;
   const rail = h("nav", { class: "rail", "aria-label": "Experiments" }), extras = h("div", { class: "chips" });
   const message = h("textarea", { class: "field", rows: 3, maxlength: 1000, id: "message" });
   const purse = h("div", { class: "purse" }), hint = h("p", { class: "soft" });
@@ -137,7 +142,7 @@ export function playground(page, [wanted, id]) {
   // Puts an experiment into the form, so that everybody sees which lever makes the difference.
   function fill(r) {
     fillDown();
-    before = r.before || [];
+    before = r.before ?? [TOMATO];
     message.value = r.message;
     controls.route.value = r.route || "";
     controls.down.value = whoIsDown(r.down);
