@@ -29,18 +29,37 @@ def hide(text: str) -> str:
     ("+44 20 7946 0958 is my UK number", "[PHONE_1] is my UK number"),
     ("my phone number is 1234567890", "my phone number is [PHONE_1]"),     # not a real mobile, but labelled
     ("whatsapp: 98 76 54 32 10", "whatsapp: [PHONE_1]"),
+    ("987-654-3210 or (987) 654-3210", "[PHONE_1] or [PHONE_1]"),
+    ("98765.43210", "[PHONE_1]"),
+    ("987.654.3210", "[PHONE_1]"),
+    ("98765  43210", "[PHONE_1]"),                       # two spaces
+    ("98765 - 43210", "[PHONE_1]"),
+    ("98765\u00a043210", "[PHONE_1]"),                   # a space that doesn't allow a line break, as in web pages
+    ("98765\u200b43210", "[PHONE_1]"),                   # a space that nobody can see
+    ("98765\u201343210", "[PHONE_1]"),                   # a long dash
+    ("98765\t43210", "[PHONE_1]"),
+    ("+91\u00a098765\u00a043210", "[PHONE_1]"),
+    ("98 76 54 32 10", "[PHONE_1]"),                     # could be five numbers. When in doubt, hide
+    ("9 8 7 6 5 4 3 2 1 0", "[PHONE_1]"),
+    ("+1 (415) 555-2671", "[PHONE_1]"),
     # email
     ("Mail priya.k+food@example.co.in, please", "Mail [EMAIL_1], please"),
     ("PRIYA@EXAMPLE.COM", "[EMAIL_1]"),
+    ("write to priya @ example.com", "write to [EMAIL_1]"),
     # Aadhaar: 12 digits
     ("Aadhaar 2345 6789 0123", "Aadhaar [AADHAAR_1]"),
     ("aadhaar no: 2345-6789-0123", "aadhaar no: [AADHAAR_1]"),
     ("my aadhar is 123456789012", "my aadhar is [AADHAAR_1]"),              # fails the check digit: still private
     ("234567890123", "[AADHAAR_1]"),
+    ("2345.6789.0123", "[AADHAAR_1]"),
+    ("2345  6789  0123", "[AADHAAR_1]"),
+    ("2345\u00a06789\u00a00123", "[AADHAAR_1]"),
     # PAN: 5 letters, 4 digits, 1 letter
     ("PAN ABCDE1234F", "PAN [PAN_1]"),
     ("pan abcde1234f", "pan [PAN_1]"),
     ("ABCDE 1234 F", "[PAN_1]"),
+    ("ABCDE1234 F", "[PAN_1]"),
+    ("ABCDE 1234F", "[PAN_1]"),
     # payment cards (not asked for, but silly to let through)
     ("card 4111 1111 1111 1111", "card [CARD_1]"),
     # several at once
@@ -55,6 +74,7 @@ def hide(text: str) -> str:
     ("मेरा नंबर नौ आठ सात छह पांच चार तीन दो एक शून्य है", "मेरा नंबर [PHONE_1] है"),
     ("nau aath saat chhe paanch chaar teen do ek shunya", "[PHONE_1]"),
     ("nine eight seven six five four three two one zero", "[PHONE_1]"),
+    ("nine eight seven six five four three two one zero, " * 3, "[PHONE_1], "),     # one long run of digits
 ])
 def test_hidden(text, expected):
     assert hide(text) == expected
@@ -69,7 +89,9 @@ def test_hidden(text, expected):
     '{"order_id": "9876501234"}',
     "UTR 412345678901",                              # a bank reference has 12 digits too
     "server 192.168.100.200",
-    "marks: 75 80 65 90 45",                         # five numbers, not a phone
+    "ORDER 1234 I WANT MY MONEY BACK",               # five letters, four digits, one letter: not a PAN
+    "the price went from 9876.543210 to 98.7",
+    "3.9876543210",
     "SHA 3f786850e387550fdab836ed7e6dc881de23001b",
     "version 1.2.3, pi is 3.14159265358979",
     "Do one or two of these tests",
@@ -105,6 +127,15 @@ def test_every_part_of_a_request_is_covered():
     assert clean["seed"] == 9876543210                    # a setting, not a message
     assert counts == {"PHONE": 2, "EMAIL": 1, "PAN": 1}
     assert body["user"] == "priya@example.com"            # the original is not changed
+
+
+def test_a_number_split_over_two_pieces_of_a_message():
+    picture = {"type": "image_url", "image_url": {"url": "data:x"}}
+    pieces = [{"type": "text", "text": "my phone is 98765"}, picture, {"type": "text", "text": "43210, thanks"}]
+    clean = Redactor().message({"role": "user", "content": pieces})
+    assert clean["content"] == [picture, {"type": "text", "text": "my phone is [PHONE_1], thanks"}]
+    harmless = [{"type": "text", "text": "one"}, picture, {"type": "text", "text": "two"}]
+    assert Redactor().message({"role": "user", "content": harmless})["content"] == harmless      # stays as it is
 
 
 def test_field_names_count_as_context():
@@ -167,7 +198,8 @@ def test_logs_are_cleaned_too(caplog):
 
 def test_a_nasty_long_text_does_not_block_the_server():
     import time
-    for text in ("a" * 200_000, "9" * 200_000, "9 " * 100_000, "a@" * 100_000, "do ek " * 40_000):
+    for text in ("a" * 200_000, "9" * 200_000, "9 " * 100_000, "98 " * 70_000, "a@" * 100_000, "a @ " * 50_000, "do ek " * 40_000,
+                 "+99999999999999999999" * 10_000, "+9(9)9-" * 30_000, "phone " * 40_000, "ABCDE1234 " * 20_000):
         start = time.process_time()       # only our own calculating, however busy the computer is
         hide(text)
-        assert time.process_time() - start < 1.0
+        assert time.process_time() - start < 1.0, text[:20]

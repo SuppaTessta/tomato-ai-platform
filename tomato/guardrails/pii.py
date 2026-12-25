@@ -14,7 +14,8 @@ When a shape is ambiguous we look at the words right before it: "order number
 help either, we HIDE it. A hidden order number is annoying. A leaked phone number
 can't be taken back.
 
-What this can't find: names, street addresses, and text inside pictures.
+What this can't find: names, street addresses, text inside pictures, and a number that somebody
+splits over two messages.
 """
 
 from __future__ import annotations
@@ -26,12 +27,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-# ---------- Numbers in Indian scripts ----------
-# ९८७६ and ৯৮৭৬ are the same digits as 9876. We search in a copy of the text where every
-# digit is a plain 0-9. One character becomes one character, so positions stay the same
+# ---------- One spelling for everything ----------
+# ९८७६ and ৯৮৭৬ are the same digits as 9876. And a number that was copied out of a web page may have
+# spaces and dashes in it that only look like those on a keyboard. So we search in a copy of the text
+# with plain digits, spaces and dashes. One character becomes one character, so positions stay the same
 # and we can cut the original text at the places we find.
 _ZEROS = "०০੦૦୦௦౦೦൦٠۰０"       # Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, ...
-_PLAIN_DIGITS = {ord(zero) + i: str(i) for zero in _ZEROS for i in range(10)}
+_SPACES = "\t\u00a0\u2002\u2003\u2007\u2009\u200a\u200b\u202f\u2060\u3000"      # wide, thin, unbreakable, invisible
+_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2212"
+_PLAIN = {ord(zero) + i: str(i) for zero in _ZEROS for i in range(10)} | str.maketrans(
+    _SPACES + _DASHES, " " * len(_SPACES) + "-" * len(_DASHES))
 
 # Digits written as words: "nine eight seven", "nau aath saat", "नौ आठ सात", "নয় আট সাত".
 _DIGIT_WORDS = {word: str(digit) for digit, words in enumerate((
@@ -74,6 +79,7 @@ class Rule:
     pattern: re.Pattern[str]
     decide: Callable[[re.Match[str], str], Decision]
     group: int = 0                                   # which part of the match to hide; 0 = all
+    whole_run: bool = False                          # it always finds everything that belongs together
 
 
 def _digits(text: str) -> str:
@@ -118,30 +124,45 @@ def _spelled(m: re.Match[str], text: str) -> Decision:
 
 _WORDS = "|".join(sorted(_DIGIT_WORDS, key=len, reverse=True))
 _NOT_IN_WORD = r"(?<![A-Za-z0-9])"
-# Every pattern has a longest possible match. That keeps the work proportional to the length
-# of the text, even for a text that was written to slow us down.
+_GAP = r"[ .\-]{1,3}"                                # 98765 43210, 98765-43210, 98765.43210, 98765 - 43210
+
+
+def _groups(*sizes: int) -> str:
+    """Ten digits as people group them: _groups(5, 5) finds "98765 43210". Indian mobiles start with 6 to 9."""
+    first, *others = sizes
+    return rf"[6-9]\d{{{first - 1}}}" + "".join(rf"{_GAP}\d{{{n}}}" for n in others)
+
+
+_MOBILE = "|".join([
+    _groups(10), _groups(5, 5), _groups(3, 3, 4), _groups(4, 3, 3), _groups(2, 4, 4), r"\([6-9]\d\d\) ?\d{3}[ .\-]\d{4}",
+    r"[6-9]\d{3}[ \-]{1,3}\d{6}", r"[6-9]\d{5}[ \-]{1,3}\d{4}"])      # without the dot: 9876.543210 is an amount
+
+# Every pattern has a longest possible match, and there is only one way to read each text. That keeps
+# the work proportional to the length of the text, even for one that was written to slow us down.
 RULES = (
-    Rule(re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}"
+    Rule(re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64} ?@ ?[A-Za-z0-9\-]{1,63}"
                     r"(?:\.[A-Za-z0-9\-]{1,63}){1,5}"),
-         lambda m, _: ("EMAIL", m[0].lower())),
-    Rule(re.compile(_NOT_IN_WORD + r"(?:[A-Za-z]{5}\d{4}[A-Za-z]|[A-Z]{5}[ \-]\d{4}[ \-][A-Z])(?![A-Za-z0-9])"),
-         lambda m, _: ("PAN", re.sub(r"[ \-]", "", m[0]).upper())),
-    Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ \-]?)\d{4}\1\d{4}\1\d{4}(?!\d|[ \-]\d{4})"), _card),
-    Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ \-]?)\d{4}\1\d{4}(?!\d)"), _twelve_digits),
-    # Indian mobiles: optional +91 or 0, then ten digits in one of the usual groupings.
-    Rule(re.compile(_NOT_IN_WORD + r"(?<!\d\.)(?P<prefix>\(?(?:\+|00)?91\)?[ \-]{0,2}|0)?"
-                    r"(?:[6-9]\d{4}[ \-]?\d{5}|[6-9]\d{2}[ \-]\d{3}[ \-]\d{4}|[6-9]\d{3}[ \-]\d{3}[ \-]\d{3}"
-                    r"|[6-9]\d[ \-]\d{4}[ \-]\d{4}|[6-9]\d{3}[ \-]\d{6}|[6-9]\d{5}[ \-]\d{4})(?!\d|\.\d)"),
+         lambda m, _: ("EMAIL", m[0].lower().replace(" ", ""))),
+    # With gaps only in capitals, and "ORDER 1234 I WANT MY MONEY BACK" is not a PAN.
+    Rule(re.compile(_NOT_IN_WORD + r"(?:[A-Za-z]{5}\d{4}[A-Za-z]|(?!ORDER|TOTAL|TABLE|TOKEN)[A-Z]{5}[ \-]{0,2}\d{4}[ \-]{0,2}[A-Z])"
+                    r"(?![A-Za-z0-9])"), lambda m, _: ("PAN", re.sub(r"[ \-]", "", m[0]).upper())),
+    Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ .\-]{0,3})\d{4}\1\d{4}\1\d{4}(?!\d|[ .\-]\d{4})"), _card),
+    Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ .\-]{0,3})\d{4}\1\d{4}(?!\d)"), _twelve_digits),
+    # Indian mobiles: optional +91 or 0, then ten digits. Not in the middle of 3.9876543210.
+    Rule(re.compile(_NOT_IN_WORD + rf"(?<!\d\.)(?P<prefix>\(?(?:\+|00)?91\)?[ .\-]{{0,3}}|0[ \-]?)?(?:{_MOBILE})(?!\d|\.\d)"),
          _mobile),
+    # One by one or in pairs: 9 8 7 6 5 4 3 2 1 0, 98 76 54 32 10.
+    Rule(re.compile(_NOT_IN_WORD + rf"(?<!\d\.)(?:[6-9](?:{_GAP}\d){{9,}}|[6-9]\d(?:{_GAP}\d\d){{4,}})(?!\d)"),
+         _other_phone(10, 10**6), whole_run=True),
     # Other countries (+44 ...), and Indian landlines (033 2249 1234).
-    Rule(re.compile(_NOT_IN_WORD + r"\+\d{1,3}(?:[ \-]?\(?\d{1,5}\)?){1,6}(?!\d)"), _other_phone(8, 15)),
-    Rule(re.compile(_NOT_IN_WORD + r"\(?0\d{2,4}\)?[ \-]\d{3,4}[ \-]?\d{3,4}(?!\d)"), _other_phone(10, 12)),
+    Rule(re.compile(_NOT_IN_WORD + r"\+(?:[ .\-()]{0,2}\d){8,15}(?!\d)"), _other_phone(8, 15)),
+    Rule(re.compile(_NOT_IN_WORD + r"\(?0\d{2,4}\)?[ .\-]\d{3,4}[ .\-]?\d{3,4}(?!\d)"), _other_phone(10, 12)),
     # Any longer number right after a word like "phone" or "WhatsApp".
     Rule(re.compile(r"(?<![A-Za-z])" + _PHONE_WORDS + r"(?![a-z])[^\d\n]{0,25}?"
-                    r"((?:\(?\d\)?[ \-]?){6,14}\d)(?!\d)", re.IGNORECASE), _other_phone(7, 15, group=1), group=1),
+                    r"((?:\(?\d\)?[ .\-]{0,2}){6,14}\d)(?!\d)", re.IGNORECASE), _other_phone(7, 15, group=1), group=1),
     # Eight or more digits written as words.
-    Rule(re.compile(rf"(?<![^\W\d_])(?:{_WORDS})(?:[\s,\-]{{1,3}}(?:{_WORDS})){{7,14}}(?![^\W\d_])",
-                    re.IGNORECASE), _spelled),
+    Rule(re.compile(rf"(?<![^\W\d_])(?:{_WORDS})(?:[\s,\-]{{1,3}}(?:{_WORDS})){{7,}}(?![^\W\d_])",
+                    re.IGNORECASE), _spelled, whole_run=True),
 )
 _WORTH_LOOKING = re.compile(rf"[@\d]|(?<![^\W\d_])(?:{_WORDS})(?![^\W\d_])", re.IGNORECASE)
 
@@ -153,7 +174,7 @@ def _all_guesses(plain: str) -> list[Guess]:
         while m := rule.pattern.search(plain, position):
             if decision := rule.decide(m, plain):
                 found.append((*m.span(rule.group), *decision))
-            position = m.start() + 1                 # not m.end(): guesses may overlap
+            position = m.end() if rule.whole_run else m.start() + 1       # other guesses may overlap
     return found
 
 
@@ -205,7 +226,7 @@ class Redactor:
         if not text or not _WORTH_LOOKING.search(text):
             return text                               # most messages end here, in microseconds
         out, cursor = [], 0
-        for start, end, kind, value in _hide_the_most(_all_guesses(text.translate(_PLAIN_DIGITS))):
+        for start, end, kind, value in _hide_the_most(_all_guesses(text.translate(_PLAIN))):
             out += [text[cursor:start], self._label(kind, value)]
             cursor = end
         return "".join(out) + text[cursor:]
@@ -235,6 +256,21 @@ class Redactor:
         clean = self.value(data)
         return arguments if clean == data else json.dumps(clean, ensure_ascii=False)
 
+    def parts(self, parts: list[Any]) -> list[Any]:
+        """A message can consist of several pieces of text, and pictures. The model reads the pieces as
+        one text, so a number that begins in one of them and ends in the next must be found, too."""
+        clean, others, texts = [], [], []
+        for p in parts:
+            if isinstance(p, dict) and isinstance(p.get("text"), str):
+                p = {**p, "text": self.text(p["text"])}
+                texts.append(p["text"])
+            else:
+                others.append(p)
+            clean.append(p)
+        joined = "".join(texts)
+        whole = self.text(joined)
+        return clean if whole == joined else [*others, {"type": "text", "text": whole}]
+
     def message(self, message: Any) -> Any:
         if not isinstance(message, dict):
             return message
@@ -242,9 +278,7 @@ class Redactor:
         if isinstance(out.get("content"), str):
             out["content"] = self.text(out["content"])
         elif isinstance(out.get("content"), list):
-            out["content"] = [{**p, "text": self.text(p["text"])}
-                              if isinstance(p, dict) and isinstance(p.get("text"), str) else p
-                              for p in out["content"]]
+            out["content"] = self.parts(out["content"])
         if out.get("tool_calls"):
             out["tool_calls"] = [
                 {**c, "function": {**c["function"], "arguments": self.arguments(c["function"].get("arguments"))}}
