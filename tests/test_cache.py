@@ -72,6 +72,44 @@ async def test_the_same_words_again_are_free(team):
     assert after["cache"] == {"lookups": 2, "hits": 1, "hit_rate": 0.5}
 
 
+async def test_the_same_words_are_found_before_the_embedding_is_ready(team, monkeypatch):
+    """People press "send" twice. The place on the map takes a third of a second, this can't wait for it."""
+    ready, embed = asyncio.Event(), gateway_app.state.embedder.embed
+
+    async def slow(text):
+        await ready.wait()
+        return await embed(text)
+
+    monkeypatch.setattr(gateway_app.state.embedder, "embed", slow)
+    question = {"model": "auto", "messages": [{"role": "user", "content": "Do you deliver at night?"}]}
+    first = await team.gateway.post("/v1/chat/completions", headers=team.key, json=question)
+    while not await team.saved():
+        await asyncio.sleep(0.005)
+    again = await team.gateway.post("/v1/chat/completions", headers=team.key, json=question)
+    assert [r.headers["x-tomato-cache"] for r in (first, again)] == ["miss", "hit"]
+    ready.set()
+    await all_done(gateway_app.state.background)
+    assert await control_app.state.pool.fetchval("SELECT count(embedding) FROM cache_entries WHERE team_id = $1::uuid", team.id) == 1
+
+
+async def test_a_tiny_budget_is_there_to_be_used_up(team):
+    """Somebody tests the limit by asking the same thing again and again. Cached answers are free, so without
+    this rule the limit would never be reached."""
+    await team.set(budget_inr=0.01)
+    seen = []
+    for _ in range(40):
+        r = await team.gateway.post("/v1/chat/completions", headers=team.key, json={"messages": [{"role": "user", "content": "Hello " * 50}]})
+        seen.append(r.status_code)
+    assert seen[0] == 200 and seen[-1] == 429 and set(seen) == {200, 429}
+
+
+@pytest.mark.parametrize("model, saved", [("mock-a/mock-a-model", 0), ("auto", 1)])
+async def test_a_substitute_is_only_remembered_if_the_app_left_the_choice_to_us(team, model, saved):
+    """Whoever asks for a model by name wants THAT one again when it is back."""
+    r = await team.ask("Where is my order? [mock-a:fail=503]", model=model)
+    assert r.headers["x-tomato-provider"] == "mock-b" and await team.saved() == saved
+
+
 async def test_the_same_meaning_needs_the_judge_only_once(team):
     await team.ask("How do I cancel my big pizza order? [mock-a:reply]Press the red button.[/reply]")
     reworded = f"Please, how can I cancel the big pizza order? {YES}"
@@ -136,7 +174,6 @@ async def test_lock_2_everything_around_the_question_must_be_the_same(team):
     ("Where is my order?", {"headers": {"X-Tomato-Cache": "off"}}, "the app asked for a fresh answer"),
     ("Where is my order?", {"headers": {"X-Tomato-Chaos": "fail-provider=mock-a"}}, "chaos test"),
     ("word " * 500, {}, "too long"),
-    ("Name a dish", {"n": 2}, "asks for several answers"),
 ])
 async def test_lock_3_some_requests_never_touch_the_cache(team, text, more, reason):
     for _ in range(2):

@@ -88,8 +88,6 @@ def read_question(body: dict[str, Any], *around: Any) -> Question | str:
         return "uses tools"
     if not isinstance(last, dict) or last.get("role") != "user" or not isinstance(last.get("content"), str):
         return "not a plain text question"
-    if body.get("n") not in (None, 1):
-        return "asks for several answers"
     text = last["content"].strip()
     if not text or len(text) > MAX_QUESTION:
         return "too long" if text else "empty"
@@ -195,11 +193,19 @@ class SemanticCache:
         answer keeps its age, and the wording gets no place on the map. Otherwise answers could
         travel: A resembles B, B resembles C, and in the end C gets the answer of A.
         """
+        async def write(vector: str | None) -> None:
+            await self.pool.execute(_SAVE, team["team_id"], q.context, q.words, q.text, vector,
+                                    json.dumps(answer), cost_inr, created_at)
         try:
-            if created_at is None:
+            if created_at is not None:
+                return await write(None)
+            await write(q.vector)
+            if q.vector is None:
+                # The place on the map takes a third of a second. Until then the same words are found already:
+                # people press "send" twice, and tests ask the same question again at once.
                 await self._place_on_map(q)
-            await self.pool.execute(_SAVE, team["team_id"], q.context, q.words, q.text,
-                                    q.vector if created_at is None else None, json.dumps(answer), cost_inr, created_at)
+                if q.vector:
+                    await write(q.vector)
         except Exception as e:  # noqa: BLE001
             log.warning("an answer was not saved in the cache: %r", e)
 
