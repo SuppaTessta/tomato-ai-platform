@@ -136,7 +136,7 @@ python -m tomato.tools.tour https://tomato-ai-platform-production.up.railway.app
 ```
 
 The tour behaves like a visitor who knows only the address. It uses every feature once, in 18 stops, and prints what it saw.
-With real models it costs about a rupee. The same tour, with the pretend AI, runs on every push, together with the tests,
+With real models it costs about a rupee. On 25 December 2026, all 18 passed on the live server. The same tour, with the pretend AI, runs on every push, together with the tests,
 ruff and mypy.
 
 ## What it can't do
@@ -146,8 +146,8 @@ ruff and mypy.
   passes and the record says "unchecked".
 - The cache is careful: with 36 test pairs in English and Hindi it gave no wrong answer, but missed 3 of 16 it could have
   used.
-- If Claude is down, Gemini takes over. Our free Gemini key allows about 30 questions a minute. After that, customers get a
-  503 that says when to come back.
+- If Claude is down, Gemini takes over, and behind it OpenRouter. Our keys for both are free: about 30 questions a minute at
+  Gemini, and 50 a day at OpenRouter. After that, customers get a 503 that says when to come back.
 - The live server is one small free container. If it restarts, it is away for about ten seconds.
 
 ## Documents
