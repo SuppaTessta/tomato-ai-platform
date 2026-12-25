@@ -38,6 +38,15 @@ _DASHES = "\u2010\u2011\u2012\u2013\u2014\u2212"
 _PLAIN = {ord(zero) + i: str(i) for zero in _ZEROS for i in range(10)} | str.maketrans(
     _SPACES + _DASHES, " " * len(_SPACES) + "-" * len(_DASHES))
 
+# Programs give their things random names like 3f2504e0-4312-4123-9012-0305e82c3301, with or without the
+# dashes. In one of 80 there are digits that look like an Aadhaar or a phone number.
+_RANDOM_ID = re.compile(r"\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,64})\b", re.IGNORECASE)
+
+
+def _to_search(text: str) -> str:
+    return _RANDOM_ID.sub(lambda m: "x" * len(m[0]), text.translate(_PLAIN))
+
+
 # Digits written as words: "nine eight seven", "nau aath saat", "नौ आठ सात", "নয় আট সাত".
 _DIGIT_WORDS = {word: str(digit) for digit, words in enumerate((
     "zero shunya sunya शून्य শূন্য", "one ek एक এক", "two do दो দুই", "three teen tin तीन তিন",
@@ -226,7 +235,7 @@ class Redactor:
         if not text or not _WORTH_LOOKING.search(text):
             return text                               # most messages end here, in microseconds
         out, cursor = [], 0
-        for start, end, kind, value in _hide_the_most(_all_guesses(text.translate(_PLAIN))):
+        for start, end, kind, value in _hide_the_most(_all_guesses(_to_search(text))):
             out += [text[cursor:start], self._label(kind, value)]
             cursor = end
         return "".join(out) + text[cursor:]

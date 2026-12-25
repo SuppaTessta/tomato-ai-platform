@@ -50,10 +50,9 @@ def _to_size(values: list[float]) -> list[float]:
 class GeminiEmbedder:
     """https://ai.google.dev/api/embeddings"""
 
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str, url: str):
         self.model = model
-        self.client = httpx.AsyncClient(base_url="https://generativelanguage.googleapis.com/v1beta/",
-                                        headers={"x-goog-api-key": api_key}, timeout=TIMEOUT_S)
+        self.client = httpx.AsyncClient(base_url=url, headers={"x-goog-api-key": api_key}, timeout=TIMEOUT_S)
 
     async def embed(self, text: str) -> tuple[list[float], int]:
         config: dict = {"outputDimensionality": SIZE}
@@ -92,5 +91,5 @@ class MockEmbedder:
 def build_embedder(settings: Settings) -> Embedder | None:
     """None: nobody can make embeddings. The cache then only finds questions with the same words."""
     if settings.gemini_api_key:
-        return GeminiEmbedder(settings.gemini_api_key, settings.embedding_model)
+        return GeminiEmbedder(settings.gemini_api_key, settings.embedding_model, settings.gemini_native_url)
     return MockEmbedder() if settings.mock_provider_enabled else None

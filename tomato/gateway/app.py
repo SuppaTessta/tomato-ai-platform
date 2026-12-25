@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import logging
 import math
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -39,7 +40,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from tomato.budgets import BudgetTracker
-from tomato.config import get_settings
+from tomato.config import PRETEND, get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.embeddings import build_embedder
 from tomato.gateway.auth import Cards
@@ -59,6 +60,8 @@ from tomato.logs import hide_personal_details_in_logs
 from tomato.providers import build_providers
 from tomato.redis_trips import SharedTrips
 
+log = logging.getLogger("tomato.gateway")
+
 # OpenAI's libraries expect a date for every model. This is the day we wrote our menu (catalog.py).
 MENU_SINCE = int(datetime(2026, 12, 22, tzinfo=UTC).timestamp())
 
@@ -77,6 +80,8 @@ async def lifespan(app: FastAPI):
     app.state.redis = SharedTrips.from_url(settings.redis_url, decode_responses=True,
                                            socket_timeout=0.5, socket_connect_timeout=0.5, max_connections=1000)
     app.state.providers = build_providers(settings)
+    if pretend := [p.name for p in app.state.providers.values() if p.config.is_pretend]:
+        log.warning("PRETEND AI: there is no real model behind %s", ", ".join(pretend))
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
     app.state.rests = RestingModels(app.state.redis)
@@ -172,8 +177,10 @@ async def feedback(request: Request):
 
 
 def _menu(request: Request) -> list[dict[str, Any]]:
-    names = [("auto", "tomato"), *((f"{p.name}/{m.name}", p.name) for p in request.app.state.providers.values() for m in p.config.models)]
-    return [{"id": name, "object": "model", "created": MENU_SINCE, "owned_by": owner} for name, owner in names]
+    menu = [("auto", "tomato")]
+    for p in request.app.state.providers.values():
+        menu += [(f"{p.name}/{m.name}", PRETEND if p.config.is_pretend else p.name) for m in p.config.models]
+    return [{"id": name, "object": "model", "created": MENU_SINCE, "owned_by": owner} for name, owner in menu]
 
 
 @app.get("/v1/models")

@@ -1,6 +1,9 @@
 """The black marker: what must be hidden, and what must stay readable."""
 
 import logging
+import random
+import time
+import uuid
 
 import pytest
 
@@ -101,6 +104,14 @@ def test_left_alone(text):
     assert hide(text) == text
 
 
+def test_random_ids_stay_whole():
+    """An agent that gets half an order id can't find the order. (Found because one test failed once in 200 runs.)"""
+    rnd = random.Random(1)
+    for _ in range(3000):
+        order = uuid.UUID(int=rnd.getrandbits(128), version=4)
+        assert hide(f"order {order} or {order.hex}, call 98765 43210") == f"order {order} or {order.hex}, call [PHONE_1]"
+
+
 def test_same_value_gets_the_same_label():
     r = Redactor()
     assert r.text("9876543210 or +91 98765 43210, not 9123456780") == "[PHONE_1] or [PHONE_1], not [PHONE_2]"
@@ -147,7 +158,6 @@ def test_field_names_count_as_context():
 def test_random_mixtures_never_leak():
     """Throw thousands of random sentences at it: whatever the mixture, no private value may
     survive, and running it a second time must change nothing."""
-    import random
     rnd = random.Random(7)
     def mobile():
         n = rnd.choice("6789") + "".join(rnd.choices("0123456789", k=9))
@@ -197,7 +207,6 @@ def test_logs_are_cleaned_too(caplog):
 
 
 def test_a_nasty_long_text_does_not_block_the_server():
-    import time
     for text in ("a" * 200_000, "9" * 200_000, "9 " * 100_000, "98 " * 70_000, "a@" * 100_000, "a @ " * 50_000, "do ek " * 40_000,
                  "+99999999999999999999" * 10_000, "+9(9)9-" * 30_000, "phone " * 40_000, "ABCDE1234 " * 20_000):
         start = time.process_time()       # only our own calculating, however busy the computer is

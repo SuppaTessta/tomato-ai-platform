@@ -1,7 +1,7 @@
-# Not needed inside the containers, and secrets must never end up in an image.
-.env
-.env.*
-.git
-docs
-tests
+# Only what is named here with a "!" gets into an image. So secrets can't slip in, whatever their file is called.
+*
+!requirements.txt
+!tomato
+!db
+!deploy/onebox.sh
 **/__pycache__

@@ -28,6 +28,10 @@ def _setting(name: str, default, kind=str):
     return field(default_factory=lambda: kind(os.getenv(name, default)))
 
 
+# This word instead of a key: our own stand-in plays the company (tools/pretend_ai.py). It takes no other key.
+PRETEND = "pretend"
+
+
 @dataclass(frozen=True)
 class ProviderConfig:
     """One LLM company we can send requests to."""
@@ -37,6 +41,10 @@ class ProviderConfig:
     base_url: str
     api_key: str = field(repr=False)     # repr=False: never print the key in logs
     models: tuple[Model, ...]
+
+    @property
+    def is_pretend(self) -> bool:
+        return self.api_key == PRETEND
 
 
 # name: (adapter, environment variable with the key, default address)
@@ -96,6 +104,8 @@ class Settings:
     cache_enabled: bool = field(default_factory=lambda: _bool("CACHE_ENABLED", True))
     embedding_model: str = _setting("EMBEDDING_MODEL", "gemini-embedding-2")
     gemini_api_key: str = field(default_factory=lambda: _secret("GEMINI_API_KEY"), repr=False)
+    # Google offers embeddings only at its own address, not at the OpenAI-compatible one above.
+    gemini_native_url: str = _setting("GEMINI_NATIVE_URL", "https://generativelanguage.googleapis.com/v1beta")
 
     # --- Resilience (M2) ---
     # Longest we wait for a complete (non-streaming) answer.
