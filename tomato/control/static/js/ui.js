@@ -4,7 +4,7 @@ import { h } from "./dom.js";
 export const topBar = (title, ...controls) => h("div", { class: "top" }, h("h1", {}, title), controls);
 export const card = (title, ...content) =>
   h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, title)), content);
-export const note = text => h("p", { class: "card note" }, text);
+export const note = (...content) => h("p", { class: "card note" }, content);
 export const problem = error => h("p", { class: "card error" }, error.message);
 // Small drawings, 16 x 16. They take the colour of the text around them.
 const ICONS = {
@@ -14,6 +14,8 @@ const ICONS = {
 export const icon = name => h("svg", { class: "icon", viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": "true", fill: name === "play" ? "currentColor" : "none",
   stroke: "currentColor", "stroke-width": name === "dot" ? 3.4 : 1.9, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: ICONS[name] }));
 
+// Above numbers that are old, because the server did not answer the last time.
+export const strip = text => h("p", { class: "strip", role: "status" }, text);
 // badge("good", "live", "check"): a word on a tint, with a sign if one helps. Kinds: good, warn, bad, info, or "" for plain.
 export const badge = (kind, text, sign) => h("span", { class: `badge ${kind}` }, sign && icon(sign), text);
 export const tag = text => h("span", { class: "tag" }, text);

@@ -16,6 +16,8 @@ export function start(letIn) {
   const both = compare(SENT, GOT), turn = (who, text) => h("div", { class: "turn" }, h("div", { class: "role" }, who), h("p", {}, text));
   at("example").replaceChildren(turn("The customer wrote", both.before), turn("The model got", both.after), story(EXAMPLE, { compact: true }));
 
+  // We take hold of the elements now: when the numbers arrive, the visitor may already be on another page.
+  const now = at("now"), places = document.querySelectorAll("[data-live]");
   // Every element with data-live gets its text from the answer of /api/live. Without an answer the page shows no numbers.
   fetch("/api/live").then(r => (r.ok ? r.json() : null), () => null).then(d => {
     if (!d) return;
@@ -29,8 +31,8 @@ export function start(letIn) {
       details: `In the last 30 days, ${count(saved.hidden)} details were hidden.`,
       at: `Measured on this server at ${new Date(d.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} Indian time.`,
     };
-    for (const el of document.querySelectorAll("[data-live]")) el.textContent = words[el.dataset.live];
-    at("now").hidden = false;
+    for (const el of places) el.textContent = words[el.dataset.live];
+    now.hidden = false;
   });
 
   // The code: with a real key inside, if the visitor wants one.

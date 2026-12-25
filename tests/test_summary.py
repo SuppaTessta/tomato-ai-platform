@@ -1,5 +1,6 @@
 """The short answers on top of the overview, and the public start page."""
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
@@ -87,6 +88,16 @@ async def test_filters_by_what_the_platform_did(call, shop):  # noqa: F811
     done = (await call(VIEWER, "GET", f"/metrics?hours=24&team={shop['pizza']}")).json()["protected"]
     assert done["hidden"] == {"PHONE": 2} and done["json_repaired"] == 1 and done["from_cache"] == 1
     assert done["rescued"] == 1 and drill in await found("fallback")                          # a fire drill is not a rescue
+
+
+async def test_the_server_waits_for_a_fresh_record(call, visitors, shop):  # noqa: F811
+    trace = str(uuid.uuid4())
+    asked = asyncio.create_task(call(VIEWER, "GET", f"/traces/{trace}?wait=3"))
+    await asyncio.sleep(0.15)
+    await shop["file"](shop["pizza"], "Pizza", id=trace)
+    assert (await asked).json()["id"] == trace
+    assert (await call(VIEWER, "GET", f"/traces/{uuid.uuid4()}?wait=0.2")).status_code == 404
+    assert (await call(VIEWER, "GET", f"/traces/{trace}?wait=60")).status_code == 422
 
 
 async def test_health_counts_real_calls(call, shop):  # noqa: F811

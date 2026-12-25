@@ -62,7 +62,7 @@ export async function player() {
 // For "Go over the limit": a second key of the same team, for 2 requests a minute. It is thrown away afterwards.
 const slowKey = me => api(`/teams/${me.teamId}/keys`, "POST", { name: "2 a minute", rpm: 2 }, me.key);
 
-const bodyOf = r => ({ model: "auto", max_tokens: 200, messages: [{ role: "user", content: r.message }],
+const bodyOf = r => ({ model: "auto", max_tokens: 200, messages: [...(r.before || []), { role: "user", content: r.message }],
   ...(r.stream && { stream: true }), ...(r.json && { response_format: JSON_FORMAT }), ...(r.tool && { tools: TOOLS }),
   ...(r.route === "best-quality" && { reasoning_effort: "low" }) });
 const headersOf = r => ({ ...(r.down && { "X-Tomato-Chaos": `fail-provider=${r.down}` }), ...(r.route && { "X-Tomato-Route": r.route }) });
@@ -81,20 +81,22 @@ async function send(r, key, saw) {
     limits: limit ? { limit, remaining: Number(reply.headers.get("x-ratelimit-remaining-requests")) } : null };
 }
 
-// The record travels through a queue, so it arrives a moment after the answer. By then the answer is in the cache, too.
-async function recordOf(id, key) {
-  for (let i = 0; i < 40; i++) {
-    const trace = await api(`/traces/${id}`, "GET", null, key).catch(e => { if (e.status !== 404) throw e; });
-    if (trace) return trace;
-    await new Promise(ready => setTimeout(ready, 150));
-  }
-  throw new Error("The answer is there, but its record has not arrived. Open “Requests” in a moment.");
-}
+// The record travels through a queue, so it arrives a moment after the answer. The server waits for it with us.
+// By then the answer is in the cache, too.
+const recordOf = (id, key) => api(`/traces/${id}?wait=5`, "GET", null, key).catch(e => {
+  throw e.status === 404 ? new Error("The answer is there, but its record has not arrived. Open “Requests” in a moment.") : e;
+});
+
+// A request from the log, to be sent again. The model gets what it got then: labels instead of personal details.
+const ROUTES = { fastest: "fastest", best_quality: "best-quality" };
+const again = t => ({ message: t.request.messages.at(-1).content, before: t.request.messages.slice(0, -1), stream: t.stream, route: ROUTES[t.policy],
+  down: t.attempts.filter(a => a.reason === "chaos").map(a => a.provider).join(",") });
 
 // ---------- the page ----------
 
-export function playground(page, [wanted]) {
-  let current = EXPERIMENTS[wanted] ? wanted : "phone", providers = ["anthropic", "gemini"], runs = [], shown = 0, busy = false;
+// Addresses: #playground/outage prepares an experiment, #playground/again/<trace id> a request from the log.
+export function playground(page, [wanted, id]) {
+  let current = EXPERIMENTS[wanted] ? wanted : "phone", before = [], providers = ["anthropic", "gemini"], runs = [], shown = 0, busy = false;
   const rail = h("nav", { class: "rail", "aria-label": "Experiments" }), extras = h("div", { class: "chips" });
   const message = h("textarea", { class: "field", rows: 3, maxlength: 1000, id: "message" });
   const purse = h("div", { class: "purse" }), hint = h("p", { class: "soft" });
@@ -104,7 +106,7 @@ export function playground(page, [wanted]) {
     down: menu("Shut down", [["", "Nobody"]], showCode), answer: menu("Answer as", [["", "Text"], ["stream", "Stream"], ["json", "JSON that fits"], ["tool", "Tool call"]], showCode) };
   let language = "curl";
   const whoIsDown = down => (down === "first" ? providers[0] : down === "all" ? providers.join(",") : down || "");
-  const typed = () => ({ message: message.value.trim(), route: controls.route.value, down: controls.down.value, [controls.answer.value || "text"]: true });
+  const typed = () => ({ message: message.value.trim(), before, route: controls.route.value, down: controls.down.value, [controls.answer.value || "text"]: true });
   const small = (name, control) => h("label", {}, name, control);
   const composer = h("form", { class: "card composer", onsubmit: e => { e.preventDefault(); run([typed()]); } },
     h("label", { for: "message" }, "Message to the model"), message, extras,
@@ -116,6 +118,15 @@ export function playground(page, [wanted]) {
   rail.append(...GROUPS.map(group => h("div", {}, h("h2", {}, group), Object.entries(EXPERIMENTS).filter(([, e]) => e[0] === group).map(([id, e]) =>
     h("button", { type: "button", "data-id": id, onclick: () => { choose(id); run(EXPERIMENTS[id][3]); } }, e[1])))));
   choose(current);
+  if (wanted === "again") {
+    api(`/traces/${id}`).then(t => {
+      if (!t.request?.messages) throw new Error("This request can't be sent again, because its texts are only for the team that sent it.");
+      history.replaceState(null, "", `#playground/again/${id}`);
+      rail.querySelector("[aria-current]").removeAttribute("aria-current");
+      fill(again(t));
+      extras.replaceChildren(h("p", { class: "soft" }, before.length ? `From the log, with ${before.length === 1 ? "the message" : `the ${before.length} messages`} before it.` : "From the log."));
+    }).catch(e => result.replaceChildren(h("p", { class: "card error" }, e.message)));
+  }
   api("/health").then(d => { providers = d.providers.map(p => p.name); fillDown(); }, () => {});
 
   function fillDown() {
@@ -126,6 +137,7 @@ export function playground(page, [wanted]) {
   // Puts an experiment into the form, so that everybody sees which lever makes the difference.
   function fill(r) {
     fillDown();
+    before = r.before || [];
     message.value = r.message;
     controls.route.value = r.route || "";
     controls.down.value = whoIsDown(r.down);

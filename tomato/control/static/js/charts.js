@@ -22,6 +22,7 @@ function showTip({ clientX, clientY }, title, rows) {
 // ---------- charts over time ----------
 
 const EDGE = { left: 52, right: 8, top: 10, bottom: 24 };
+const FOR_NAMES = 36; // at the right edge, if the lines carry their names there
 
 // The top of the scale: 50 or 100 or 250, instead of 43.7.
 function roundUp(max) {
@@ -45,19 +46,19 @@ function timeLabels(data, hours, width) {
 
 // What both time charts share: the scale, the times, and a line that follows the mouse.
 // `draw` adds the actual columns or lines, `tipRows` says what the little box shows.
-function timeChart({ data, hours, max, format, label, draw, tipRows }) {
+function timeChart({ data, hours, max, format, label, draw, tipRows, names }) {
   const svg = h("svg", { class: "chart", role: "img", "aria-label": label, tabindex: 0 });
 
   const paint = () => {
     const width = svg.clientWidth, height = svg.clientHeight;
     if (!width) return;
     const top = roundUp(max);
-    const slot = (width - EDGE.left - EDGE.right) / data.length;
+    const right = names ? FOR_NAMES : EDGE.right, slot = (width - EDGE.left - right) / data.length;
     const x = i => EDGE.left + slot * (i + 0.5);
     const y = value => EDGE.top + (height - EDGE.top - EDGE.bottom) * (1 - value / top);
 
     const scale = [0, top / 2, top].map(value => [
-      h("line", { x1: EDGE.left, x2: width - EDGE.right, y1: y(value), y2: y(value), stroke: "var(--line)" }),
+      h("line", { x1: EDGE.left, x2: width - right, y1: y(value), y2: y(value), stroke: "var(--line)" }),
       h("text", { x: EDGE.left - 8, y: y(value) + 4, "text-anchor": "end" }, format(value)),
     ]);
     const times = timeLabels(data, hours, width).map(({ i, text }) =>
@@ -108,9 +109,17 @@ export function columns({ data, series, ...rest }) {
   return timeChart({ data, max: Math.max(...data.map(total)), draw, tipRows, ...rest });
 }
 
+// Lines. `names: true` writes the name of each line at its end (then the chart needs no legend). A series with
+// `dash: true` is drawn dashed, for example a forecast.
 export function lines({ data, series, ...rest }) {
   const known = (s, i) => data[i] !== undefined && data[i][s.key] !== null;
-  const draw = ({ x, y }) => series.flatMap(s => {
+  const drawNames = ({ x, y }) => {
+    const ends = series.map(s => [s.name, data.findLastIndex((_, i) => known(s, i)), s]).filter(([, i]) => i >= 0)
+      .map(([name, i, s]) => ({ name, x: x(i) + 7, y: y(data[i][s.key]) + 4 })).sort((a, b) => a.y - b.y);
+    ends.forEach((end, n) => { if (n) end.y = Math.max(end.y, ends[n - 1].y + 14); }); // two ends close together: move the names apart
+    return ends.map(({ name, ...place }) => h("text", place, name));
+  };
+  const drawLines = ({ x, y }) => series.flatMap(s => {
     // No requests at some time means NO line there, instead of a line that falls to zero.
     let path = "";
     const dots = [];
@@ -120,8 +129,9 @@ export function lines({ data, series, ...rest }) {
       path += `${before ? "L" : "M"}${x(i)} ${y(d[s.key])}`;
       if (!before && !known(s, i + 1)) dots.push(h("circle", { cx: x(i), cy: y(d[s.key]), r: 3, fill: s.color }));
     });
-    return [h("path", { d: path, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }), ...dots];
+    return [h("path", { d: path, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-dasharray": s.dash && "6 4" }), ...dots];
   });
+  const draw = place => [...drawLines(place), ...(rest.names ? drawNames(place) : [])];
   const max = Math.max(...data.flatMap(d => series.map(s => d[s.key] ?? 0)));
   const tipRows = d => series.map(s => [s.color, rest.format(d[s.key]), s.name]);
   return timeChart({ data, max, draw, tipRows, ...rest });

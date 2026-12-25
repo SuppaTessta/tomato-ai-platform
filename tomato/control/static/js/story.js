@@ -18,7 +18,7 @@ const short = label => (label || "").split("/").at(-1);
 export function headline(t) {
   const called = t.attempts.filter(a => !a.reason), down = [...new Set(t.attempts.filter(a => !a.ok).map(a => a.provider))];
   const tool = t.response?.tool_calls?.[0]?.function?.name;
-  if (t.error_code === "blocked_topic") return `Refused: this team's app may not talk about ${t.guardrails.topic.blocked}.`;
+  if (t.error_code === "blocked_topic") return `Refused: this team's app may not talk about ${t.guardrails.topic.blocked === true ? "this topic" : t.guardrails.topic.blocked}.`;
   if (t.error_code === "rate_limit_exceeded") return "Refused: this key has used up its requests for this minute.";
   if (t.error_code === "budget_exceeded") return "Refused: the team's budget for this month is used up.";
   if (t.status === 499) return "The app hung up before the answer was complete.";
@@ -29,6 +29,7 @@ export function headline(t) {
     ? `Answered from the cache in ${millis(t.latency_ms)}. No model was asked.`
     : "Answered from the cache: an earlier question meant the same.";
   if (t.fallback) return `${listed(down.map(provider))} ${down.length > 1 ? "were" : "was"} down, so ${provider(t.provider)} answered. The app got its answer as usual.`;
+  if (called.some(a => !a.ok)) return `The first try failed. ${provider(t.provider)} answered at the ${called.length === 2 ? "second" : "next"} try.`;
   if (t.guardrails.hidden) return `The model never saw ${details(t, true)}.`;
   if (t.guardrails.json === "repaired") return "The first JSON was wrong. One retry repaired it.";
   if (t.guardrails.json === "ok") return "The JSON fits the schema. It was checked before it was sent to you.";
@@ -71,7 +72,7 @@ const POLICY = { cheapest: "Cheapest", fastest: "Fastest", best_quality: "Best q
 function stops(t, limits) {
   const { helper } = times(t), g = t.guardrails, out = [], add = (...stop) => out.push(stop);
   const ended = () => out.some(([kind]) => kind === "stop") || (t.status >= 500 && !t.attempts.length);
-  add("ok", "Key", `Belongs to the team ${t.team_name}`);
+  add("ok", "Key", `Belongs to ${{ "A visitor": "a visitor", "A deleted team": "a deleted team" }[t.team_name] || `the team ${t.team_name}`}`);
 
   if (t.error_code === "rate_limit_exceeded") add("stop", "Limits", limits ? `More than ${limits.limit} requests in one minute. The answer says when to try again` : "Too many requests in one minute for this key");
   else if (t.error_code === "budget_exceeded") add("stop", "Limits", "The team's money for this month is used up");
@@ -86,7 +87,7 @@ function stops(t, limits) {
 
   const topic = g.topic, by = { words: "", model: "A small model checked", remembered: "Checked a moment ago", unchecked: "" }[topic?.checked_by];
   if (!topic) add("skip", "Banned topics", "This team has none");
-  else if (topic.blocked) add("stop", "Banned topics", `“${topic.blocked}” is banned for this team.${by ? ` ${by}` : ""}`, helper || null);
+  else if (topic.blocked) add("stop", "Banned topics", `${topic.blocked === true ? "The topic" : `“${topic.blocked}”`} is banned for this team.${by ? ` ${by}` : ""}`, helper || null);
   else if (topic.checked_by === "unchecked") add("ok", "Banned topics", "The check did not work, so the message was let through");
   else add("ok", "Banned topics", by ? `None. ${by}` : "None", topic.checked_by === "model" && t.cache_info?.how !== "same meaning" ? helper : null);
   if (ended()) return out;

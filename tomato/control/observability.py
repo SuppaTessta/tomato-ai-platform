@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from tomato.control.access import ADMINS, PLATFORM, Caller, check_access, visible_team
 from tomato.control.summary import protected
@@ -196,12 +196,17 @@ async def list_traces(request: Request, team: UUID | None = None, outcome: Outco
 
 
 @router.get("/traces/{trace_id}")
-async def get_trace(request: Request, trace_id: UUID):
-    row = await request.app.state.pool.fetchrow(
-        "SELECT x.*, t.owner FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE x.id = $1", trace_id)
-    if row is None or visible_team(request, row["team_id"]) != row["team_id"]:
-        raise HTTPException(404, "No such trace. (A new one takes a moment to arrive.)")
-    return _without_secrets(request.state.caller, _story(row))
+async def get_trace(request: Request, trace_id: UUID, wait: Annotated[float, Query(ge=0, le=5)] = 0):
+    """One request in full. A new record travels through the queue first. `wait`: if it isn't there yet, keep
+    looking for so many seconds. That is quicker, and kinder to the network, than asking again and again."""
+    for look in range(int(wait * 10) + 1):
+        if look:
+            await asyncio.sleep(0.1)
+        row = await request.app.state.pool.fetchrow(
+            "SELECT x.*, t.owner FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE x.id = $1", trace_id)
+        if row and visible_team(request, row["team_id"]) == row["team_id"]:
+            return _without_secrets(request.state.caller, _story(row))
+    raise HTTPException(404, "No such request. (A new one takes a moment to arrive.)")
 
 
 # What the asking app has written itself. A stranger could write anything there.
