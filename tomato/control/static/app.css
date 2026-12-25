@@ -156,7 +156,6 @@ a.link { text-decoration: underline; }
 
 /* shadow tests */
 .split { display: flex; gap: 2px; height: 8px; margin: 14px 0 10px; } .split i { border-radius: 4px; }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; } .legend b { color: var(--ink); }
 .sides th, .sides td { white-space: normal; }       /* so that both sides fit on a phone */
 
 /* refund agent */
@@ -311,9 +310,9 @@ button.plain { border: 0; background: none; padding: 2px 0; min-height: 0; text-
 .smallbars { display: flex; height: 24px; margin-top: 5px; } .says > .smallbars { height: 88px; margin: 0; }
 .smallbars > i { flex: 1; padding: 0 1px; display: flex; flex-direction: column; justify-content: flex-end; gap: 1px; }
 .smallbars > i:hover { background: var(--plain-bg); }
-.smallbars i i, .fuel i, .legend .key i { background: var(--main); border-radius: 1px; }
-.smallbars .failed, .legend .key .failed { background: var(--bad); } .smallbars .quiet, .legend .key .quiet { background: var(--quiet); }
-.smallbars .next, .fuel .next, .legend .key .next { background: none; box-shadow: inset 0 0 0 1.5px var(--main); }      /* hollow = expected, not real yet */
+.smallbars i i, .fuel i, .says .legend .key i { background: var(--main); border-radius: 1px; }
+.smallbars .failed, .says .legend .key .failed { background: var(--bad); } .smallbars .quiet, .says .legend .key .quiet { background: var(--quiet); }
+.smallbars .next, .fuel .next, .says .legend .key .next { background: none; box-shadow: inset 0 0 0 1.5px var(--main); }      /* hollow = expected, not real yet */
 .fuel { position: relative; height: 16px; border-radius: 4px; background: var(--plain-bg); } .fuel i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
 .says .legend { font-size: 13px; color: var(--soft); }
 .helped { gap: 9px; } .helped li { display: grid; grid-template-columns: 50px 1fr; gap: 10px; align-items: baseline; } .helped b { font-size: 19px; line-height: 1.2; }

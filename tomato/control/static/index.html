@@ -46,7 +46,7 @@
     <h2>Four problems, and what happens now</h2>
     <div class="problems">
       <article><h3>The bill was unpredictable.</h3><div><p>Every team has a budget for the month, in rupees and in tokens. When it is used up, the gateway says no with a clear message. The overview shows where the month will end.</p><p class="fact" data-live="bill"></p></div><a href="#overview">See who spends what</a></article>
-      <article><h3>One provider outage took customer support down for 3 hours.</h3><div><p>If a model fails, the next one answers in the same request. After 5 failures in a row, a provider gets a break of 20 seconds.</p><p class="fact" data-live="outage"></p></div><a href="#playground/outage">Shut a provider down</a></article>
+      <article><h3>One provider outage took customer support down for 3 hours.</h3><div><p>If a model fails, the next one answers in the same request. A provider that keeps failing gets a break of 20 seconds.</p><p class="fact" data-live="outage"></p></div><a href="#playground/outage">Shut a provider down</a></article>
       <article><h3>Nobody knew which prompt version was live.</h3><div><p>Prompts have numbered versions. One click makes a version live, one click goes back. Nothing is deployed.</p><p class="fact" data-live="prompt"></p></div><a href="#prompts/refund-agent">See the versions</a></article>
       <article><h3>Customer phone numbers leaked into logs.</h3><div><p>Phone numbers, emails, Aadhaar, PAN and card numbers become labels before a model or a log sees them. In Hindi and Bengali digits, too.</p><p class="fact" data-live="details"></p></div><a href="#playground/phone">Hide a phone number</a></article>
     </div>
@@ -89,13 +89,14 @@ print(reply.choices[0].message.content)</pre>
         <tr><td>Traces and dashboard</td><td>One record per request, written after the answer. p50, p95, errors and spend by team.</td><td><a href="#overview">Open the dashboard</a></td></tr>
         <tr><td>Refund agent</td><td>An agent with four tools. It only talks to models through this gateway.</td><td><a href="#agent">Talk to it</a></td></tr>
         <tr><td>Admin pages</td><td>Teams, keys, budgets, policies and named routes.</td><td><a href="#teams">See the teams</a></td></tr>
+        <tr><td>Shadow traffic</td><td>A candidate model answers copies of real requests, a judge compares the answers. No customer waits for it.</td><td><a href="#shadows">Read a report</a></td></tr>
         <tr><td>Bonus</td><td>An MCP server and a box that answers questions about the platform, A/B tests of prompts, personal details in Hindi.</td><td><a href="#overview">Ask the platform</a></td></tr>
         <tr><td>Load test</td><td>50 streams at once: the gateway adds 14 ms (p95). Measured on 24 Dec on a machine with 2 cores.</td><td><a href="https://github.com/SuppaTessta/tomato-ai-platform#load-test">How we measured</a></td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <footer><a href="https://github.com/SuppaTessta/tomato-ai-platform">Code on GitHub</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/DECISIONS.md">95 decisions and what was rejected</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/AI_USAGE_LOG.md">How AI was used</a></footer>
+  <footer><a href="https://github.com/SuppaTessta/tomato-ai-platform">Code on GitHub</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/DECISIONS.md">Every decision, and what was rejected</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/AI_USAGE_LOG.md">How AI was used</a></footer>
 </main>
 </div>
 <div id="tip" role="status" hidden></div>
