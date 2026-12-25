@@ -84,7 +84,7 @@ def request_for(example: dict[str, Any]) -> dict[str, Any]:
 def in_words(message: dict[str, Any]) -> str:
     """The answer as a text, for people: what it said, and which tools it wants to use."""
     calls = [f"{c['function']['name']}({c['function']['arguments']})" for c in message.get("tool_calls") or []]
-    return "\n".join([message["content"]] * bool(message.get("content")) + calls)
+    return "\n".join(filter(None, [message.get("content"), *calls]))      # next to a tool call, "content" can be missing
 
 
 def grade(example: dict[str, Any], message: dict[str, Any]) -> Verdict:
