@@ -85,9 +85,13 @@ async def test_filters_by_what_the_platform_did(call, shop):  # noqa: F811
     saved = await shop["file"](shop["pizza"], "Pizza", fallback=True, cache="hit", attempts=[{"ok": False, "status": 503}])
     drill = await shop["file"](shop["pizza"], "Pizza", fallback=True, attempts=[{"ok": False, "reason": "chaos"}])
     assert phone in await found("hidden") & await found("repaired") and saved in await found("fallback") & await found("cache")
-    done = (await call(VIEWER, "GET", f"/metrics?hours=24&team={shop['pizza']}")).json()["protected"]
+    await call(ADMIN, "PATCH", f"/teams/{shop['pizza']}", budget_inr=5)
+    ours = person((await call(ADMIN, "POST", f"/teams/{shop['pizza']}/keys", name="ours")).json()["api_key"])
+    done = (await call(ours, "GET", "/protected")).json()                                     # people of a team: their own team only
     assert done["hidden"] == {"PHONE": 2} and done["json_repaired"] == 1 and done["from_cache"] == 1
     assert done["rescued"] == 1 and drill in await found("fallback")                          # a fire drill is not a rescue
+    everybody = (await call(VIEWER, "GET", "/protected")).json()
+    assert everybody["days"] == 30 and everybody["from_cache"] > done["from_cache"]           # Dosa has one, too
 
 
 async def test_the_server_waits_for_a_fresh_record(call, visitors, shop):  # noqa: F811
@@ -101,15 +105,20 @@ async def test_the_server_waits_for_a_fresh_record(call, visitors, shop):  # noq
 
 
 async def test_health_counts_real_calls(call, shop):  # noqa: F811
-    providers = {p["name"]: p for p in (await call(VIEWER, "GET", "/health")).json()["providers"]}
-    before = providers["mock-a"]["failed"]
+    async def providers():
+        return {p["name"]: p for p in (await call(VIEWER, "GET", "/health")).json()["providers"]}
+    await control_app.state.pool.execute("DELETE FROM traces")
+    quiet = (await providers())["mock-a"]
+    assert (quiet["circuit"], quiet["retry_s"], quiet["calls"], quiet["p50_ms"], len(quiet["slots"])) == ("closed", 0, 0, None, 48)
     await control_app.state.redis.set("cb:mock-b:open_until", datetime.now(UTC).timestamp() * 1000 + 60_000)
-    await shop["file"](shop["pizza"], "Pizza", attempts=[{"provider": "mock-a", "ok": False, "status": 503},
-                                                         {"provider": "mock-a", "ok": False, "reason": "chaos"}])
-    providers = {p["name"]: p for p in (await call(VIEWER, "GET", "/health")).json()["providers"]}
+    await shop["file"](shop["pizza"], "Pizza", attempts=[
+        {"provider": "mock-a", "ok": False, "status": 503, "latency_ms": 30}, {"provider": "mock-a", "ok": False, "reason": "chaos"},
+        *({"provider": "mock-b", "ok": True, "latency_ms": ms} for ms in (100, 700, 900))])
+    now = await providers()
     await control_app.state.redis.delete("cb:mock-b:open_until")
-    assert providers["mock-a"]["failed"] == before + 1 and len(providers["mock-a"]["slots"]) == 48
-    assert (providers["mock-a"]["circuit"], providers["mock-b"]["circuit"]) == ("closed", "open")
+    assert (now["mock-a"]["calls"], now["mock-a"]["failed"], now["mock-a"]["p50_ms"]) == (1, 1, None)
+    assert (now["mock-b"]["calls"], now["mock-b"]["failed"], now["mock-b"]["p50_ms"]) == (3, 0, 700)
+    assert now["mock-b"]["circuit"] == "open" and 55 <= now["mock-b"]["retry_s"] <= 60
 
 
 async def test_the_start_page_tells_strangers_only_totals(control, shop):  # noqa: F811

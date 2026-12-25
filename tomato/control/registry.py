@@ -16,11 +16,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from tomato import evals, prompts
-from tomato.control.access import check_access, may_change, must_own, not_too_often
+from tomato.control.access import ADMINS, PLATFORM, check_access, may_change, must_own, not_too_often
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
 
 MAX_QUESTIONS = 500              # examples x versions x models in one run
+# What other visitors have made is left out of the lists unless somebody asks for it: it would bury the real things.
+# $1: show it all the same, $2: the caller.
+_KNOWN = f"($1 OR owner IN ('{ADMINS}', '{PLATFORM}', $2))"
 
 
 class Form(BaseModel):
@@ -86,12 +89,17 @@ async def _template(pool: asyncpg.Pool, name: str, version: int) -> str:
 
 
 @router.get("/prompts")
-async def list_prompts(request: Request):
+async def list_prompts(request: Request, strangers: bool = False):
     rows = await request.app.state.pool.fetch(
-        """SELECT p.*, count(v.version) AS versions,
+        f"""SELECT p.*, count(v.version) AS versions,
                   (SELECT max(live_at) FROM prompt_history h WHERE h.prompt = p.name) AS live_since
-           FROM prompts p JOIN prompt_versions v ON v.prompt = p.name GROUP BY p.name ORDER BY p.name""")
-    return {"prompts": [dict(r) for r in rows]}
+           FROM prompts p JOIN prompt_versions v ON v.prompt = p.name WHERE {_KNOWN} GROUP BY p.name ORDER BY p.name""",
+        strangers, request.state.caller.name)
+    return {"prompts": [{**dict(r), "locked": not may_change(request, r["owner"])} for r in rows]}
+
+
+async def _note_live(request: Request, conn: Any, name: str, version: int) -> None:
+    await conn.execute("INSERT INTO prompt_history (prompt, version, who) VALUES ($1, $2, $3)", name, version, request.state.caller.name)
 
 
 @router.post("/prompts", status_code=201)
@@ -104,7 +112,7 @@ async def create_prompt(request: Request, body: PromptIn):
             raise HTTPException(409, "A prompt with this name already exists.") from None
         await conn.execute("INSERT INTO prompt_versions (prompt, version, template, note) VALUES ($1, 1, $2, $3)",
                            body.name, body.template, body.note)
-        await conn.execute("INSERT INTO prompt_history (prompt, version) VALUES ($1, 1)", body.name)
+        await _note_live(request, conn, body.name, 1)
     return await get_prompt(request, body.name)
 
 
@@ -113,7 +121,7 @@ async def get_prompt(request: Request, name: str):
     pool = request.app.state.pool
     p = await _prompt(pool, name)
     versions = await pool.fetch("SELECT version, template, note, created_at FROM prompt_versions WHERE prompt = $1 ORDER BY version DESC", name)
-    history = await pool.fetch("SELECT version, live_at FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name)
+    history = await pool.fetch("SELECT version, live_at, who FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name)
     return {**dict(p), "versions": [{**dict(v), "variables": prompts.variables_in(v["template"])} for v in versions],
             "history": [dict(h) for h in history], "locked": not may_change(request, p["owner"])}
 
@@ -135,7 +143,7 @@ async def copy_prompt(request: Request, name: str, body: CopyIn):
         await conn.execute(
             """INSERT INTO prompt_versions (prompt, version, template, note)
                SELECT $2, version, template, note FROM prompt_versions WHERE prompt = $1""", name, body.name)
-        await conn.execute("INSERT INTO prompt_history (prompt, version) VALUES ($1, $2)", body.name, copied)
+        await _note_live(request, conn, body.name, copied)
     return await get_prompt(request, body.name)
 
 
@@ -166,13 +174,13 @@ async def _refuse_new_variables(pool: asyncpg.Pool, p: asyncpg.Record, version: 
     known = prompts.variables_in(await _template(pool, p["name"], p["live_version"]))
     new = [v for v in prompts.variables_in(await _template(pool, p["name"], version)) if v not in known]
     if new:
-        raise HTTPException(409, f"Version {version} needs {', '.join(new)}, which the live version {p['live_version']} doesn't. "
-                                 "Requests that don't send it would fail. (If all apps do, send \"force\": true.)")
+        raise HTTPException(409, f"Version {version} needs a value for {', '.join(new)}, the live version {p['live_version']} does not. "
+                                 "Apps that don't send it yet would get errors.")
 
 
 @router.post("/prompts/{name}/live")
 async def make_live(request: Request, name: str, body: LiveIn):
-    """Promote, or go back. Counts from the very next request on."""
+    """Promote, or go back. Counts from the very next request on. `force`: also if the version needs a new variable."""
     pool = request.app.state.pool
     p = await _prompt_to_change(request, name)
     await _template(pool, name, body.version)
@@ -184,7 +192,7 @@ async def make_live(request: Request, name: str, body: LiveIn):
                       test_version = NULLIF(test_version, $2),
                       test_percent = CASE WHEN test_version = $2 THEN 0 ELSE test_percent END
                WHERE name = $1""", name, body.version)
-        await conn.execute("INSERT INTO prompt_history (prompt, version) VALUES ($1, $2)", name, body.version)
+        await _note_live(request, conn, name, body.version)
     return await get_prompt(request, name)
 
 
@@ -221,10 +229,11 @@ async def online_results(request: Request, name: str, hours: int = 168):
 # ---------- datasets ----------
 
 @router.get("/datasets")
-async def list_datasets(request: Request):
+async def list_datasets(request: Request, strangers: bool = False):
     rows = await request.app.state.pool.fetch(
-        "SELECT name, description, jsonb_array_length(examples) AS size, updated_at FROM datasets ORDER BY name")
-    return {"datasets": [dict(r) for r in rows]}
+        f"SELECT name, description, jsonb_array_length(examples) AS size, updated_at, owner FROM datasets WHERE {_KNOWN} ORDER BY name",
+        strangers, request.state.caller.name)
+    return {"datasets": [{**dict(r), "locked": not may_change(request, r["owner"])} for r in rows]}
 
 
 @router.get("/datasets/{name}")
@@ -291,22 +300,29 @@ async def start_run(request: Request, body: RunIn):
 _SCORES = """SELECT version, model, count(*) AS asked, count(passed) AS answered, count(*) FILTER (WHERE passed) AS passed,
                     percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_ms, avg(cost_inr)::float8 AS cost_inr
              FROM eval_results WHERE run_id = $1 GROUP BY version, model ORDER BY version, model"""
+# The same question on the same model: how often was one version right and another one wrong?
+_DUELS = """SELECT a.version AS winner, b.version AS loser, count(*) AS n FROM eval_results a
+            JOIN eval_results b ON (b.run_id, b.example, b.model) = (a.run_id, a.example, a.model)
+            WHERE a.run_id = $1 AND a.passed AND NOT b.passed GROUP BY 1, 2"""
 
 
-def _run_view(run: asyncpg.Record, scores: list[asyncpg.Record]) -> dict[str, Any]:
+async def _run_view(request: Request, run: asyncpg.Record) -> dict[str, Any]:
+    pool = request.app.state.pool
+    scores = [dict(s) for s in await pool.fetch(_SCORES, run["id"])]
+    duels = {(d["winner"], d["loser"]): d["n"] for d in await pool.fetch(_DUELS, run["id"])}
     total = run["size"] * len(run["versions"]) * len(run["models"])
     return {"id": str(run["id"]), "owner": run["owner"], "prompt": run["prompt"], "dataset": run["dataset"], "versions": run["versions"],
             "models": run["models"], "status": run["status"], "created_at": run["created_at"], "finished_at": run["finished_at"],
-            "total": total, "done": sum(s["asked"] for s in scores), "scores": [dict(s) for s in scores]}
+            "total": total, "done": sum(s["asked"] for s in scores), "scores": scores, "verdict": evals.verdict(scores, duels),
+            "locked": not may_change(request, run["owner"])}
 
 
 @router.get("/evals")
-async def list_runs(request: Request, prompt: str | None = None):
-    pool = request.app.state.pool
-    runs = await pool.fetch(
-        """SELECT *, jsonb_array_length(examples) AS size FROM eval_runs WHERE $1::text IS NULL OR prompt = $1
-           ORDER BY created_at DESC LIMIT 20""", prompt)
-    return {"runs": [_run_view(r, await pool.fetch(_SCORES, r["id"])) for r in runs]}
+async def list_runs(request: Request, prompt: str | None = None, strangers: bool = False):
+    runs = await request.app.state.pool.fetch(
+        f"""SELECT *, jsonb_array_length(examples) AS size FROM eval_runs WHERE ($3::text IS NULL OR prompt = $3) AND {_KNOWN}
+           ORDER BY created_at DESC LIMIT 20""", strangers, request.state.caller.name, prompt)
+    return {"runs": [await _run_view(request, r) for r in runs]}
 
 
 @router.get("/evals/{run_id}")
@@ -319,7 +335,7 @@ async def get_run(request: Request, run_id: UUID):
     results = await pool.fetch(
         """SELECT example, version, model, passed, why, answer, latency_ms, cost_inr::float8 AS cost_inr, trace_id
            FROM eval_results WHERE run_id = $1 ORDER BY example, version, model""", run_id)
-    return {**_run_view(run, await pool.fetch(_SCORES, run_id)), "examples": json.loads(run["examples"]),
+    return {**await _run_view(request, run), "examples": json.loads(run["examples"]),
             "results": [dict(r) for r in results]}
 
 

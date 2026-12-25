@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
     app.state.limiter = RateLimiter(app.state.redis)
     app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)      # visitors: per hour
     app.state.reports = observability.SharedAnswers(settings.report_seconds)
-    app.state.slow_reports = observability.SharedAnswers(6 * settings.report_seconds)      # for the start page
+    app.state.slow_reports = observability.SharedAnswers(6 * settings.report_seconds)      # start page, month
     async with mcp_server.running(app.state):
         yield
     await app.state.redis.aclose()

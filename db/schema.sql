@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS prompt_history (
     version INTEGER NOT NULL,
     live_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE prompt_history ADD COLUMN IF NOT EXISTS who TEXT;    -- like teams.owner. NULL: from before we had this column
 ALTER TABLE traces ADD COLUMN IF NOT EXISTS prompt         TEXT;
 ALTER TABLE traces ADD COLUMN IF NOT EXISTS prompt_version INTEGER;
 CREATE INDEX IF NOT EXISTS traces_prompt_idx ON traces (prompt, created_at DESC) WHERE prompt IS NOT NULL;
