@@ -2,7 +2,7 @@
 
 Endpoints:
   POST /v1/chat/completions   OpenAI-compatible, with streaming and tool calls (see chat.py)
-  GET  /v1/models             models a client can ask for
+  GET  /v1/models             models a client can ask for (one of them: /v1/models/<name>)
   POST /v1/feedback           thumbs up or down for an earlier answer
   GET  /v1/usage              what the calling team has used this month
   GET  /v1/providers/health   circuit-breaker state of each provider
@@ -30,9 +30,13 @@ import asyncio
 import gc
 import math
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
@@ -46,7 +50,7 @@ from tomato.gateway.chat import ChatCall
 from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.limits import RateLimiter
 from tomato.gateway.lookout import Lookout
-from tomato.gateway.replies import openai_error
+from tomato.gateway.replies import openai_error, our_fault
 from tomato.gateway.rests import RestingModels
 from tomato.gateway.routing import all_models
 from tomato.gateway.trace import TraceSink
@@ -55,6 +59,9 @@ from tomato.logs import hide_personal_details_in_logs
 from tomato.providers import build_providers
 from tomato.redis_trips import SharedTrips
 
+# OpenAI's libraries expect a date for every model. This is the day we wrote our menu (catalog.py).
+MENU_SINCE = int(datetime(2026, 12, 22, tzinfo=UTC).timestamp())
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -62,13 +69,13 @@ async def lifespan(app: FastAPI):
     hide_personal_details_in_logs()
     settings = get_settings()
     app.state.settings = settings
-    app.state.pool = await create_pool(settings.database_url, ready=5)
+    app.state.pool = await create_pool(settings.database_url, ready=5, patience_s=3)
     await apply_schema(app.state.pool)
     # Redis normally answers in under a millisecond. If it takes longer than
     # half a second something is wrong, so give up and "fail open" (see
     # breaker.py and limits.py) instead of making every LLM call wait.
     app.state.redis = SharedTrips.from_url(settings.redis_url, decode_responses=True,
-                                           socket_timeout=0.5, socket_connect_timeout=0.5)
+                                           socket_timeout=0.5, socket_connect_timeout=0.5, max_connections=1000)
     app.state.providers = build_providers(settings)
     app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
                                        settings.cb_window_s, settings.cb_cooldown_ms)
@@ -101,7 +108,18 @@ async def lifespan(app: FastAPI):
     await app.state.pool.close()
 
 
-app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
+async def no_such_address(request: Request, e: Exception) -> JSONResponse:
+    """Wrong path or method. In the same shape as all other errors, because the reader is a program."""
+    assert isinstance(e, HTTPException)
+    return openai_error(e.status_code, f"There is no {request.method} {request.url.path}. To talk to a model: "
+                        "POST /v1/chat/completions", "invalid_request_error", "unknown_url", dict(e.headers or {}))
+
+
+async def crashed(_: Request, e: Exception) -> JSONResponse:
+    return our_fault(e).response({})
+
+
+app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan, exception_handlers={HTTPException: no_such_address, Exception: crashed})
 
 
 @app.get("/healthz")
@@ -153,13 +171,21 @@ async def feedback(request: Request):
     return {"status": "ok"}
 
 
+def _menu(request: Request) -> list[dict[str, Any]]:
+    names = [("auto", "tomato"), *((f"{p.name}/{m.name}", p.name) for p in request.app.state.providers.values() for m in p.config.models)]
+    return [{"id": name, "object": "model", "created": MENU_SINCE, "owned_by": owner} for name, owner in names]
+
+
 @app.get("/v1/models")
 async def list_models(request: Request):
-    data = [{"id": "auto", "object": "model", "owned_by": "tomato"}]
-    for p in request.app.state.providers.values():
-        data += [{"id": f"{p.name}/{m.name}", "object": "model", "owned_by": p.name}
-                 for m in p.config.models]
-    return {"object": "list", "data": data}
+    return {"object": "list", "data": _menu(request)}
+
+
+@app.get("/v1/models/{name:path}")
+async def one_model(request: Request, name: str):
+    found = [m for m in _menu(request) if m["id"] == name]
+    return found[0] if found else openai_error(404, f"There is no model '{name}' here.", "invalid_request_error", "model_not_found",
+                                               param="model")
 
 
 @app.get("/v1/providers/health")

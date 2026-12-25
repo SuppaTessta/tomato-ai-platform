@@ -54,7 +54,7 @@ async def clerk(desk, name="clerk-1"):
 
 async def test_a_note_is_filed_and_removed_from_the_queue(desk):
     t = await desk.send(provider="mock-a", model="m", cost_inr=0.000342, prompt_tokens=12, completion_tokens=5,
-                        latency_ms=12.34, overhead_ms=1.5, attempts=[{"provider": "mock-a", "ok": True}],
+                        latency_ms=12.34, overhead_ms=1.5, attempts=[{"provider": "mock-a", "model": "m", "ok": True}],
                         guardrails={"hidden": {"PHONE": 1}}, request={"messages": [{"role": "user", "content": "hi"}]})
     assert await (await clerk(desk)).run_once(10) == 1
     row = (await desk.filed())[t.id]

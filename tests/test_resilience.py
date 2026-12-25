@@ -8,8 +8,15 @@ With the default "cheapest" policy, mock-a is tried first and mock-b second.
 import dataclasses
 import json
 
+import pytest
+from fastapi import Request
+from starlette.requests import ClientDisconnect
+
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.chat import ChatCall
 from tomato.gateway.executor import backoff_seconds, parse_chaos
+from tomato.providers.base import error_from_status
+from tomato.providers.mock import MockProvider
 from tomato.teams import announce_change
 
 from .test_gateway_basic import auth, parse_sse
@@ -25,6 +32,7 @@ def test_parse_chaos_header():
     assert parse_chaos("fail-provider=gemini") == {"gemini"}
     assert parse_chaos("fail-provider=gemini,anthropic") == {"gemini", "anthropic"}
     assert parse_chaos("fail-provider=a; fail-provider=b") == {"a", "b"}
+    assert parse_chaos('Fail-Provider = "Gemini", ANTHROPIC,') == {"gemini", "anthropic"}
     assert parse_chaos(None) == set()
     assert parse_chaos("something-else=1") == set()
 
@@ -71,7 +79,23 @@ async def test_503_is_retried_then_falls_back(gateway, api_key):
     assert r.status_code == 200
     assert r.headers["x-tomato-provider"] == "mock-b"
     # mock-a tried twice (1 retry), then mock-b once.
-    assert r.headers["x-tomato-attempts"] == "3"
+    assert r.headers["x-tomato-attempts"] == "3" and r.headers["x-tomato-fallback"] == "true"
+
+
+async def test_a_retry_is_not_a_fallback(gateway, api_key, monkeypatch):
+    """The first choice stumbled and then answered itself. Nobody had to stand in."""
+    provider, calls = gateway_app.state.providers["mock-a"], []
+    real = provider.chat
+
+    async def stumbles_once(body):
+        calls.append(body)
+        if len(calls) == 1:
+            raise error_from_status("mock-a", 503, "one moment")
+        return await real(body)
+
+    monkeypatch.setattr(provider, "chat", stumbles_once)
+    r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
+    assert (r.headers["x-tomato-provider"], r.headers["x-tomato-attempts"], r.headers["x-tomato-fallback"]) == ("mock-a", "2", "false")
 
 
 async def test_401_skips_retry_and_falls_back(gateway, api_key):
@@ -131,6 +155,36 @@ async def test_pinned_provider_still_has_fallback(gateway, api_key):
             "messages": [{"role": "user", "content": "[mock-b:fail=500] hi"}]}
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-a"
+
+
+@pytest.mark.parametrize("ending", [False, True])
+async def test_a_stream_must_have_an_end(gateway, api_key, monkeypatch, ending):
+    """The connection closes in the middle of a sentence, without any error. Half an answer must not look like
+    a whole one: not to the customer, not to the circuit breaker, and not to the cache."""
+    async def stops_talking(self, body):
+        yield {"id": "x", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Your refund is"}, "finish_reason": None}]}
+        if ending:
+            yield {"id": "x", "choices": [{"index": 0, "delta": {"content": " here."}, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr(MockProvider, "stream", stops_talking)
+    for _ in range(3):
+        r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True), headers=auth(api_key))
+        assert ("failed mid-stream" in r.text) is not ending and r.text.endswith("data: [DONE]\n\n")
+    health = (await gateway.get("/v1/providers/health")).json()["providers"]
+    assert {p["name"]: p["circuit"] for p in health}["mock-a"] == ("closed" if ending else "open")
+
+
+async def test_hanging_up_while_still_sending_is_nobodys_fault(gateway, api_key):
+    """The customer's phone loses the network in the middle of the question."""
+    async def half_a_question():
+        yield b'{"messages": [{"role": "user", "con'
+        raise ClientDisconnect
+
+    request = Request({"type": "http", "method": "POST", "path": "/", "query_string": b"", "app": gateway_app,
+                       "headers": [(b"authorization", f"Bearer {api_key}".encode())]})
+    request.stream = half_a_question
+    call = ChatCall(request)
+    assert (await call.run()).status_code == 499 and call.trace.error_code == "client_left"
 
 
 # ---------- circuit breaker through the gateway ----------

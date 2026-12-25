@@ -21,20 +21,22 @@ filled in along the way and sent off when everything is over.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
 import time
-import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.requests import ClientDisconnect
 
 from tomato import prompts
 from tomato.catalog import cost_inr, embedding_cost_inr
+from tomato.gateway import form
 from tomato.gateway.background import start_task
 from tomato.gateway.cache import MAX_ANSWER, Found, Question, read_question
 from tomato.gateway.executor import (
@@ -45,7 +47,7 @@ from tomato.gateway.executor import (
     parse_chaos,
 )
 from tomato.gateway.limits import RateDecision
-from tomato.gateway.replies import Refusal
+from tomato.gateway.replies import Refusal, our_fault
 from tomato.gateway.routing import Target, all_models, candidates
 from tomato.gateway.trace import ReplyCollector, Trace
 from tomato.gateway.usage import count_tokens, what_goes_in
@@ -56,24 +58,12 @@ from tomato.guardrails.topics import latest_user_text
 log = logging.getLogger("tomato.gateway")
 
 MAX_BODY_BYTES = 10 * 1024 * 1024
+# OpenAI's libraries send a failed request again, two times. Where that can't help, we tell them.
+DONT_RETRY = {"x-should-retry": "false"}
 MAX_PICTURES = 10
-MAX_ANSWERS = 4                  # "n": several answers to one question, and each one costs
-
-
-def _parse(raw: bytes) -> Any:
-    """JSON from the client, strictly.
-
-    Python's reader is more generous than the JSON standard: it accepts NaN and halves of
-    characters ("\\ud800"). Neither can be sent on to a provider. If we let them in, every
-    provider call would crash on OUR side, it would look like all providers were failing, and
-    the circuit breakers would cut them off for all 40 teams.
-    """
-    def refuse(name: str) -> None:
-        raise ValueError(f"{name} is not allowed in JSON")
-    data = json.loads(raw, parse_constant=refuse)
-    if b"\\ud" in raw.lower():
-        json.dumps(data, ensure_ascii=False).encode("utf-8")      # raises if a half character is in there
-    return data
+# Whoever sets such a budget wants to see what happens when it is used up. Answers from the cache cost
+# nothing, so asking the same question again and again would never get there.
+TINY_BUDGET_INR = 0.5
 
 
 class ChatCall:
@@ -114,10 +104,15 @@ class ChatCall:
             if self.team:                         # strangers don't get a trace
                 self.finish(no.status, no.code or no.err_type)
             return no.response(self.headers())
-        except Exception:
+        except ClientDisconnect:                  # hung up while we were still reading the question
+            self.finish(499, "client_left")
+            return Response(status_code=499)
+        except Exception as e:
+            log.exception("request %s failed", self.trace.id)
+            sorry = our_fault(e)
             if self.team:
-                self.finish(500, "internal_error")
-            raise
+                self.finish(sorry.status, sorry.code)
+            return sorry.response(self.headers())
 
     # ---------- the steps ----------
 
@@ -126,7 +121,15 @@ class ChatCall:
         if team is None:
             raise Refusal(401, "Missing or invalid API key.", code="invalid_api_key")
         self.team = self.trace.team = team
-        self.trace.session_id = (self.request.headers.get("x-tomato-session") or "")[:100] or None
+        self.trace.session_id = self._session()
+
+    def _session(self) -> str | None:
+        """Many chat apps use the customer's phone number as the name of a session. Then we keep a
+        fingerprint of it: still the same for the same customer, but nobody can call it."""
+        name = (self.request.headers.get("x-tomato-session") or "")[:100]
+        if name and Redactor().text(name) != name:
+            return "hidden-" + hashlib.sha256(name.encode()).hexdigest()[:16]
+        return name or None
 
     async def check_limits(self) -> None:
         """Everything that we need from Redis before the first call, in one trip (redis_trips.py): the
@@ -144,7 +147,7 @@ class ChatCall:
                           "rate_limit_error", "rate_limit_exceeded",
                           {"Retry-After": str(self.rate.retry_after_s)})
         if over:
-            raise Refusal(429, over, "insufficient_quota", "budget_exceeded")
+            raise Refusal(429, over, "insufficient_quota", "budget_exceeded", DONT_RETRY)
 
     async def _count_this_request(self) -> RateDecision | None:
         if self.team["rpm"] is None:
@@ -156,29 +159,21 @@ class ChatCall:
         if len(raw) > MAX_BODY_BYTES:
             raise Refusal(413, "The request is larger than 10 MB.", code="request_too_large")
         try:
-            body = _parse(raw)
-        except (ValueError, RecursionError):      # UnicodeEncodeError is a ValueError, too
-            raise Refusal(400, "Request body must be valid JSON.") from None
-        if not isinstance(body, dict) or not isinstance(body.get("messages"), list) or not body["messages"]:
-            raise Refusal(400, "'messages' must be a non-empty list.")
-        for name in ("max_tokens", "max_completion_tokens"):
-            limit = body.get(name)
-            if limit is not None and (type(limit) is not int or limit < 1):
-                raise Refusal(400, f"'{name}' must be a whole number, 1 or more.")
-        answers = body.get("n")
-        if answers is not None and (type(answers) is not int or not 1 <= answers <= MAX_ANSWERS):
-            raise Refusal(400, f"'n' must be a whole number from 1 to {MAX_ANSWERS}.")
-        field, longest = "max_completion_tokens" if body.get("max_completion_tokens") else "max_tokens", self.state.settings.max_output_tokens
-        body[field] = min(body.get(field) or longest, longest)
-        try:
+            body = form.read_json(raw)
+            form.check(body)
             self.format = OutputFormat.from_request(body)
+        except form.BadForm as e:
+            raise Refusal(400, str(e), param=e.field) from None
         except BadFormat as e:
-            raise Refusal(400, str(e), code="invalid_response_format") from None
-        if self.format and answers not in (None, 1):
-            raise Refusal(400, "'n' must be 1 together with 'response_format'.")
+            raise Refusal(400, str(e), code="invalid_response_format", param="response_format") from None
+        # Two names for the same limit. Some companies refuse a request that has both.
+        old_name, longest = body.pop("max_tokens", None), self.state.settings.max_output_tokens
+        field = "max_completion_tokens" if body.get("max_completion_tokens") else "max_tokens"
+        body[field] = min(body.get(field) or old_name or longest, longest)
+        body["model"] = body.get("model") or "auto"
         self.body = body
         self.trace.stream = bool(body.get("stream"))
-        self.trace.requested_model = str(body.get("model", "auto"))[:200]
+        self.trace.requested_model = body["model"][:200]
 
     async def fill_prompt(self) -> None:
         """Replaces {"prompt": {"id": ...}} by an ordinary system message. This comes before the
@@ -266,6 +261,8 @@ class ChatCall:
             return "switched off"
         if self.request.headers.get("x-tomato-cache", "").strip().lower() == "off":
             return "the app asked for a fresh answer"
+        if self.team["budget_inr"] is not None and self.team["budget_inr"] < TINY_BUDGET_INR:
+            return "tiny budget"
         if self.chaos:                            # somebody is testing the fallback: let them see it work
             return "chaos test"
         if "hidden" in self.trace.guardrails:     # [PHONE_1] may stand for anybody's number
@@ -360,7 +357,7 @@ class ChatCall:
                 self.trace.guardrails["json"] = "failed"
                 self.trace.response = self.redactor.message(message)
                 raise Refusal(502, "The model's answer did not fit the requested JSON format, even after one "
-                                   "correction.", "provider_error", "invalid_json_output",
+                                   "correction.", "provider_error", "invalid_json_output", DONT_RETRY,
                               extra={"problems": problems})
         except BadFormat as e:                    # the schema turned out to be unusable
             raise Refusal(400, str(e), code="invalid_response_format") from None
@@ -376,7 +373,7 @@ class ChatCall:
         if found.how == "same meaning":           # next time, this wording is found without embedding and judge
             self.to_save = (found.answer, found.saved_inr, found.created_at)
         await self.state.budgets.record(self.team, 0, 0, 0, cache="hit")
-        result = {"id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
+        result = {"id": self.answer_id, "object": "chat.completion", "created": int(time.time()),
                   "model": found.answer["model"],
                   "choices": [{"index": 0, "message": found.answer["message"], "finish_reason": "stop"}],
                   "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
@@ -391,6 +388,9 @@ class ChatCall:
         anybody's personal details. The saving itself happens after the customer has been served."""
         message = choice.get("message") or {}
         text = message.get("content")
+        wanted = self.targets[0]
+        if wanted.pinned and self.answered_by != wanted:
+            return              # the app asked for this model by name. After the outage it wants that one again
         if (self.question and self.answered_by and choice.get("finish_reason") == "stop"
                 and isinstance(text, str) and 0 < len(text) <= MAX_ANSWER and not message.get("tool_calls")
                 and self.redactor.message(message).get("content") == text):
@@ -400,6 +400,7 @@ class ChatCall:
     async def answer_at_once(self) -> Response:
         result = await (self._checked_answer() if self.format else self._ask(self.body["messages"]))
         choice = (result.get("choices") or [{}])[0]
+        result["id"] = self.answer_id
         self.trace.response = self.redactor.message(choice.get("message"))
         self._remember(choice)
         self._note_overhead()
@@ -431,6 +432,11 @@ class ChatCall:
         return StreamingResponse(stream, media_type="text/event-stream", headers=self.headers())
 
     @property
+    def answer_id(self) -> str:
+        """The same shape for every company, and we find the trace with it."""
+        return f"chatcmpl-{self.trace.id.hex}"
+
+    @property
     def _wants_usage(self) -> bool:
         """OpenAI only sends token counts in a stream if the client asks for them."""
         return bool((self.body.get("stream_options") or {}).get("include_usage"))
@@ -455,11 +461,17 @@ class ChatCall:
             self.finish(outcome, code)
 
         self.trace.first_words_ms = self.trace.elapsed_ms()
+        head = {"id": self.answer_id}
         try:
             async for chunk in chunks():
                 reply.add(chunk)
-                if chunk.get("choices") or self._wants_usage:
-                    yield _sse(chunk)
+                if chunk.get("choices"):
+                    head |= {k: v for k, v in chunk.items() if k in ("object", "created", "model")}
+                    yield _sse({**head, "choices": chunk["choices"]})
+            if reply.finish_reason is None:
+                raise ConnectionError("the stream ended in the middle of the answer")
+            if self._wants_usage:                 # OpenAI sends it once, at the end, and only if somebody asked
+                yield _sse({**head, "choices": [], "usage": reply.usage})
             outcome, code = 200, None
         except Exception as e:  # noqa: BLE001
             # The provider broke mid-stream. Too late to switch provider or change the status
@@ -481,7 +493,7 @@ class ChatCall:
 
     async def _replay(self, result: dict[str, Any]) -> AsyncGenerator[bytes]:
         """A finished answer, sent as a stream."""
-        head = {"id": result.get("id"), "object": "chat.completion.chunk", "created": result.get("created"),
+        head = {"id": self.answer_id, "object": "chat.completion.chunk", "created": result.get("created"),
                 "model": result.get("model")}
         choice = result["choices"][0]
         delta = {k: v for k, v in choice["message"].items() if v is not None}
@@ -498,7 +510,7 @@ class ChatCall:
     # ---------- the paperwork ----------
 
     def headers(self) -> dict[str, str]:
-        out = {"X-Tomato-Trace-Id": str(self.trace.id)}
+        out = {"X-Tomato-Trace-Id": str(self.trace.id), "X-Request-Id": str(self.trace.id)}
         if self.trace.route:
             out["X-Tomato-Route"] = self.trace.route
         if self.trace.prompt:
@@ -518,7 +530,7 @@ class ChatCall:
             # ("chaos", "circuit_open", "last_resort") where no call was made.
             out |= {"X-Tomato-Provider": self.answered_by.provider.name,
                     "X-Tomato-Model": self.answered_by.model,
-                    "X-Tomato-Fallback": "true" if any(not a["ok"] for a in self.trace.attempts) else "false",
+                    "X-Tomato-Fallback": "true" if self.trace.fallback else "false",
                     "X-Tomato-Attempts": str(sum(1 for a in self.trace.attempts if "reason" not in a))}
         return out
 

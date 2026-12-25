@@ -129,8 +129,8 @@ async def eval_create_team(request: Request):
         raise HTTPException(400, "rpm must be a whole number, 0 or more")
     if budget is not None and (type(budget) not in (int, float) or not budget >= 0):      # "not >=" also catches NaN
         raise HTTPException(400, "budget_inr must be a number, 0 or more")
-    if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
-        raise HTTPException(400, "blocked_topics must be a list of texts")
+    if not isinstance(topics, list) or len(topics) > 20 or not all(isinstance(t, str) and len(t) <= 100 for t in topics):
+        raise HTTPException(400, "blocked_topics must be a list of at most 20 short texts")
 
     settings = request.app.state.settings
     if budget is None:

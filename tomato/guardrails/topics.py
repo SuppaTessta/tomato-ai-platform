@@ -11,13 +11,14 @@ The second check adds one short model call. Only teams that ban topics pay for i
 verdict is remembered for ten minutes: an agent that asks five questions about the same
 customer message is checked once.
 
-If the model check itself fails (every provider down), we let the message through and write
-"unchecked" into the trace. This is a house rule for conversations, not a lock on a door: it
+If the model check itself fails (every provider down, or no answer in time), we let the message
+through and write "unchecked" into the trace. This is a house rule for conversations, not a lock on a door: it
 should not take a team's app offline.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -31,6 +32,7 @@ log = logging.getLogger("tomato.guardrails")
 
 REMEMBER_S = 600
 MAX_CHARS = 6_000            # enough to know what a message is about
+PATIENCE_S = 8               # the customer has to wait for this check before the answer can even begin
 
 RULES = """You are a filter in front of an AI assistant. You get a numbered list of banned topics and \
 one message from a user. Decide whether the message asks about, or is mainly about, one of the banned topics.
@@ -100,7 +102,8 @@ class TopicGuard:
             return Verdict(known or None, "remembered")
 
         try:
-            answer = await ask(question(text, topics))
+            async with asyncio.timeout(PATIENCE_S):
+                answer = await ask(question(text, topics))
         except Exception as e:  # noqa: BLE001
             log.warning("topic check failed, letting the message through: %r", e)
             return Verdict(None, "unchecked")

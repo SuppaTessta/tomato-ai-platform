@@ -1,11 +1,14 @@
 """The guards, tested through the whole gateway. The mock provider repeats what it was told,
 so its answer shows us exactly what a provider would have seen."""
 
+import asyncio
 import json
 
 import pytest
 
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.chat import ChatCall
+from tomato.guardrails import topics
 
 
 async def team(control, **limits):
@@ -85,6 +88,15 @@ async def test_a_failing_topic_check_does_not_stop_the_team(gateway, control, tr
     r = await chat(gateway, me, ask("Is the paneer pizza spicy? " + trouble))
     assert r.status_code == (503 if "fail" in trouble else 200)          # 503 is the answer itself failing
     assert (await last_trace(r))["guardrails"]["topic"] == {"checked_by": "unchecked", "blocked": None}
+
+
+async def test_a_slow_topic_check_does_not_hold_the_customer_up(gateway, control, monkeypatch):
+    async def takes_forever(self, body):
+        await asyncio.sleep(60)
+    monkeypatch.setattr(topics, "PATIENCE_S", 0.05)
+    monkeypatch.setattr(ChatCall, "_ask_small_model", takes_forever)
+    r = await chat(gateway, await team(control, blocked_topics=["politics"]), ask("Is the paneer pizza spicy?"))
+    assert r.status_code == 200 and (await last_trace(r))["guardrails"]["topic"]["checked_by"] == "unchecked"
 
 
 async def test_one_slip_does_not_lock_the_conversation(gateway, control):
@@ -208,6 +220,16 @@ async def test_the_trace_tells_the_whole_story_without_personal_details(gateway,
     assert t["cost_inr"] > 0 and t["latency_ms"] >= t["overhead_ms"] > 0
     assert t["guardrails"]["hidden"] == {"PHONE": 2}
     assert "9876543210" not in json.dumps(t) and "9123456780" not in json.dumps(t)
+
+
+async def test_a_phone_number_as_the_name_of_a_session(gateway, control):
+    """WhatsApp bots do that. We still see which requests belong together, but not whom to call."""
+    me, names = await team(control), []
+    for session in ("whatsapp-9876543210", "whatsapp-9876543210", "whatsapp-9123456780"):
+        t = await last_trace(await chat(gateway, {**me, "X-Tomato-Session": session}, ask("hi")))
+        names.append(t["session_id"])
+        assert session[-10:] not in json.dumps(t)
+    assert names[0] == names[1] != names[2] and names[0].startswith("hidden-")
 
 
 async def test_a_number_from_the_model_reaches_the_client_but_not_our_records(gateway, control, monkeypatch):

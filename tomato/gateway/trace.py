@@ -62,6 +62,12 @@ class Trace:
         self.request: Any = None
         self.response: Any = None
 
+    @property
+    def fallback(self) -> bool:
+        """Did somebody else than our first choice give the answer?"""
+        first = self.attempts[0] if self.attempts else {}
+        return self.cache != "hit" and self.model is not None and (first.get("provider"), first.get("model")) != (self.provider, self.model)
+
     def elapsed_ms(self) -> float:
         return (time.perf_counter() - self._started) * 1000
 
@@ -79,7 +85,7 @@ class Trace:
             "cost_inr": round(self.cost_inr, 6), "latency_ms": round(self.latency_ms, 1),
             "first_words_ms": None if self.first_words_ms is None else round(self.first_words_ms, 1),
             "overhead_ms": None if self.overhead_ms is None else round(self.overhead_ms, 2),
-            "cache": self.cache, "cache_info": self.cache_info, "saved_inr": round(self.saved_inr, 6), "fallback": any(not a["ok"] for a in self.attempts),
+            "cache": self.cache, "cache_info": self.cache_info, "saved_inr": round(self.saved_inr, 6), "fallback": self.fallback,
             "attempts": self.attempts, "guardrails": self.guardrails,
             "request": shorten(self.request), "response": shorten(self.response),
         }

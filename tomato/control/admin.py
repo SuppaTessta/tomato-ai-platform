@@ -29,6 +29,7 @@ Policy = Literal["cheapest", "fastest", "best_quality"]
 Rupees = Annotated[float, Field(ge=0, le=10_000_000)]
 Tokens = Annotated[int, Field(ge=0, le=10**15)]
 PerMinute = Annotated[int, Field(ge=0, le=1_000_000)]
+Topics = Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=20)]
 VISITORS_TEAMS_PER_HOUR = 20
 
 
@@ -44,7 +45,7 @@ class TeamIn(BaseModel):
     routing_policy: Policy = "cheapest"
     budget_inr: Rupees | None = None
     token_budget: Tokens | None = None
-    blocked_topics: list[str] = []
+    blocked_topics: Topics = []
     rpm: PerMinute | None = None                     # for the team's first key
 
 
@@ -53,7 +54,7 @@ class TeamPatch(BaseModel):
     routing_policy: Policy | None = None
     budget_inr: Rupees | None = None
     token_budget: Tokens | None = None
-    blocked_topics: list[str] | None = None
+    blocked_topics: Topics | None = None
     cache_enabled: bool | None = None
     cache_threshold: float | None = Field(default=None, ge=0.5, le=1)
     cache_ttl_s: int | None = Field(default=None, ge=1, le=7 * 24 * 3600)
