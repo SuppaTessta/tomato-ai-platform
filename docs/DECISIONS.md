@@ -737,6 +737,10 @@ The tour (D85) passed all 17 stops with real AI on the first try. 35 requests co
   at the end of the line (`spare=True`), whatever the policy says.
 - **Rejected: free models first, Claude only if they fail.** 50 requests are gone after one load test,
   and every answer would come from another model. A simple question to Claude Haiku costs ₹0.0025.
+- **Rejected: Gemma, Google's open model, as a second spare.** On paper it is perfect: free, and 30 questions a minute.
+  Asked on 25 December, the big one needed 10 to 47 seconds, or gave up after that time. The small one was quick, but
+  said "high demand" to almost every question. And these failures would have opened Gemini's circuit, and shut out the
+  two models that work.
 - **Rejected: a cheap reseller** (many models with one key, a tenth of the official price). Its site
   doesn't say who runs it, and in 30 public tests by users only 4 passed. Every customer's message would
   go through strangers.

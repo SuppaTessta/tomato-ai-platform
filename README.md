@@ -138,6 +138,8 @@ ruff and mypy.
   passes and the record says "unchecked".
 - The cache is careful: with 36 test pairs in English and Hindi it gave no wrong answer, but missed 3 of 16 it could have
   used.
+- If Claude is down, Gemini takes over. Our free Gemini key allows about 30 questions a minute. After that, customers get a
+  503 that says when to come back.
 - The live server is one small free container. If it restarts, it is away for about ten seconds.
 
 ## Documents
