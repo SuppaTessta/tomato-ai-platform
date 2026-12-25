@@ -105,3 +105,18 @@ def test_a_model_that_cant_be_forced_to_use_a_tool_is_asked_in_words():
     assert sonnet["system"] == "Be brief.\n\nYour next answer must be a call of the tool 'refund'."
     anyone = to_anthropic_request({**body, "model": "claude-sonnet-5-6", "tool_choice": "required"})
     assert "one of the tools" in anyone["system"]
+
+
+def test_one_tool_at_a_time_if_the_app_asks_for_it():
+    tool = {"type": "function", "function": {"name": "find"}}
+    body = {"model": "m", "messages": [{"role": "user", "content": "go"}], "tools": [tool], "parallel_tool_calls": False}
+    assert to_anthropic_request(body)["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+    assert to_anthropic_request({**body, "tool_choice": "required"})["tool_choice"] == {"type": "any", "disable_parallel_tool_use": True}
+    assert to_anthropic_request({**body, "tool_choice": "none"})["tool_choice"] == {"type": "none"}
+
+
+def test_claude_refuses_blank_stop_words():
+    body = {"model": "m", "messages": [{"role": "user", "content": "go"}]}
+    assert to_anthropic_request({**body, "stop": ["\n\n", "END"]})["stop_sequences"] == ["END"]
+    assert to_anthropic_request({**body, "stop": "END"})["stop_sequences"] == ["END"]
+    assert "stop_sequences" not in to_anthropic_request({**body, "stop": "\n"})

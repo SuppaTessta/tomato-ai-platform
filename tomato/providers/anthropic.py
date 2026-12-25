@@ -133,9 +133,9 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
     # Deliberately NOT copied: temperature and top_p. Current Claude models refuse any
     # request that sets them, and many apps send temperature=0 out of habit. Answering
     # without the setting is more useful than failing.
-    if body.get("stop"):
-        stop = body["stop"]
-        req["stop_sequences"] = [stop] if isinstance(stop, str) else stop
+    stop = body.get("stop") or []
+    if words := [w for w in ([stop] if isinstance(stop, str) else stop) if w.strip()]:
+        req["stop_sequences"] = words        # Claude refuses blank ones, like a line break
     if body.get("tools"):
         req["tools"] = _convert_tools(body["tools"])
         choice = _convert_tool_choice(body.get("tool_choice"))
@@ -146,6 +146,8 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
                 f"the tool '{choice['name']}'." if choice["type"] == "tool" else "one of the tools."))
             choice = {"type": "auto"}
         if choice:
+            if body.get("parallel_tool_calls") is False and choice["type"] != "none":
+                choice["disable_parallel_tool_use"] = True
             req["tool_choice"] = choice
     if any(system_parts):
         req["system"] = "\n\n".join(p for p in system_parts if p)
