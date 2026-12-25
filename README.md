@@ -144,6 +144,7 @@ ruff and mypy.
 
 | | |
 |---|---|
+| [docs/PRODUCT.md](docs/PRODUCT.md) | for whom it is, how we know that it helps, what we left out, what comes next |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the parts, the data model, where the hot path ends, what happens when something fails |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 113 decisions, each with what was rejected and why |
 | [docs/API.md](docs/API.md) | addresses, headers, errors |

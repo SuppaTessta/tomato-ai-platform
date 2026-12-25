@@ -778,7 +778,7 @@ The tour (D85) passed all 17 stops with real AI on the first try. 35 requests co
 - Result, 50 in the same instant (`loadtest.py --burst`): the middle customer waits 22 ms instead of
   50, the slowest twentieth 30 ms instead of 64.
 - **Rejected: remembering for a few seconds which team a key belongs to.** Faster, but a key that was
-  just revoked would go on working. (Three days later we found a way without this weakness: D96.)
+  just revoked would go on working. (A day later we found a way without this weakness: D96.)
 - **Rejected: a second process on the small server.** Tried there: faster only when everything was
   warmed up. Each process had to learn Claude's 25 places by itself, and the slowest answers came
   almost a second later.
