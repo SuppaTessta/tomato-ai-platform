@@ -31,16 +31,14 @@ def test_where_the_month_ends(used, per_day, limit, forecast, share, runs_out):
 
 
 async def test_the_month_and_who_is_close_to_a_limit(control, call, shop):  # noqa: F811
-    budgets = control_app.state.budgets
     await control_app.state.redis.flushdb()
-    await control_app.state.pool.execute("DELETE FROM teams WHERE name NOT IN ('Pizza', 'Dosa')")     # left over from other tests
     await call(ADMIN, "PATCH", f"/teams/{shop['pizza']}", budget_inr=100, token_budget=1000)
-    await budgets.record({"team_id": shop["pizza"]}, 20, 600, 350)
-    month = (await call(ADMIN, "GET", "/month")).json()
-    pizza = next(t for t in month["teams"] if t["id"] == shop["pizza"])
-    assert month["spent_inr"] == 20 and month["forecast_inr"] > 20 and month["days"]
-    assert (pizza["spent_inr"], pizza["share"], pizza["limit"]) == (20, 0.95, "tokens")        # 20% of the money, 95% of the tokens
-    assert month["near"][0]["name"] == "Pizza"
+    key = (await call(ADMIN, "POST", f"/teams/{shop['pizza']}/keys", name="kitchen")).json()["api_key"]
+    await control_app.state.budgets.record({"team_id": shop["pizza"]}, 20, 600, 350)
+    everybody = (await call(ADMIN, "GET", "/month")).json()
+    assert everybody["spent_inr"] == 20 and everybody["forecast_inr"] > 20 and everybody["days"]
+    ours = (await call(person(key), "GET", "/month")).json()               # only this team, whatever other tests have left behind
+    assert [(t["name"], t["spent_inr"], t["share"], t["limit"]) for t in ours["near"]] == [("Pizza", 20, 0.95, "tokens")]     # 20% of the money, 95% of the tokens
 
 
 async def test_people_of_a_team_see_only_their_own_month(call, shop):  # noqa: F811
