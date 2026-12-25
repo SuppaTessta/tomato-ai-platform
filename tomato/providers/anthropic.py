@@ -170,46 +170,6 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
 # ---------- Anthropic response  ->  OpenAI response ----------
 
 
-def from_anthropic_response(data: dict[str, Any], model: str) -> dict[str, Any]:
-    text_parts: list[str] = []
-    tool_calls: list[dict] = []
-    for block in data.get("content", []):
-        if block["type"] == "text":
-            text_parts.append(block["text"])
-        elif block["type"] == "tool_use":
-            tool_calls.append(
-                {
-                    "id": block["id"],
-                    "type": "function",
-                    "function": {"name": block["name"], "arguments": json.dumps(block.get("input", {}))},
-                }
-            )
-    message: dict[str, Any] = {"role": "assistant", "content": "".join(text_parts) or None}
-    if tool_calls:
-        message["tool_calls"] = tool_calls
-    usage = data.get("usage", {})
-    prompt = (
-        usage.get("input_tokens", 0)
-        + usage.get("cache_creation_input_tokens", 0)
-        + usage.get("cache_read_input_tokens", 0)
-    )
-    completion = usage.get("output_tokens", 0)
-    return {
-        "id": "chatcmpl-" + data.get("id", uuid.uuid4().hex),
-        "object": "chat.completion",
-        "created": int(time.time()),
-        "model": model,
-        "choices": [
-            {
-                "index": 0,
-                "message": message,
-                "finish_reason": FINISH_REASONS.get(data.get("stop_reason") or "", "stop"),
-            }
-        ],
-        "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
-    }
-
-
 # ---------- Anthropic stream events  ->  OpenAI chunks ----------
 
 
@@ -225,6 +185,7 @@ class StreamTranslator:
         self.chunk_id = "chatcmpl-" + uuid.uuid4().hex
         self.created = int(time.time())
         self.block_to_tool: dict[int, int] = {}
+        self.no_arguments: set[int] = set()  # tool calls that have not got any so far
         self.prompt_tokens = 0
         self.completion_tokens = 0
 
@@ -236,6 +197,9 @@ class StreamTranslator:
             "model": self.model,
             "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
         }
+
+    def _arguments(self, block: int, text: str) -> dict:
+        return self._chunk({"tool_calls": [{"index": self.block_to_tool[block], "function": {"arguments": text}}]})
 
     def handle(self, event: dict[str, Any]) -> list[dict]:
         etype = event.get("type")
@@ -253,6 +217,7 @@ class StreamTranslator:
             if block["type"] == "tool_use":
                 tool_index = len(self.block_to_tool)
                 self.block_to_tool[event["index"]] = tool_index
+                self.no_arguments.add(event["index"])
                 return [
                     self._chunk(
                         {
@@ -273,20 +238,11 @@ class StreamTranslator:
             if delta["type"] == "text_delta":
                 return [self._chunk({"content": delta["text"]})]
             if delta["type"] == "input_json_delta" and delta.get("partial_json"):
-                tool_index = self.block_to_tool[event["index"]]
-                return [
-                    self._chunk(
-                        {
-                            "tool_calls": [
-                                {
-                                    "index": tool_index,
-                                    "function": {"arguments": delta["partial_json"]},
-                                }
-                            ]
-                        }
-                    )
-                ]
+                self.no_arguments.discard(event["index"])
+                return [self._arguments(event["index"], delta["partial_json"])]
             return []
+        if etype == "content_block_stop" and event["index"] in self.no_arguments:
+            return [self._arguments(event["index"], "{}")]  # a tool that needs none: OpenAI says so with {}
         if etype == "message_delta":
             # Usage numbers here are running totals, so we overwrite, not add.
             usage = event.get("usage", {})
@@ -326,9 +282,6 @@ class AnthropicProvider(HttpProvider):
             # The client's messages are malformed, or contain something this adapter can't
             # send (images). That's a 400, NOT a sign that Anthropic is unhealthy.
             raise ProviderError(self.name, f"can't translate this request: {e!r}", status=400, retry_same=False) from e
-
-    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        return from_anthropic_response(await self._post("v1/messages", self._translate(body)), body["model"])
 
     async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         translator = StreamTranslator(body["model"])

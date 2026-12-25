@@ -154,7 +154,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - **Trade-off:** availability over exactness. The response header
   `X-Tomato-Fallback: true` makes the switch visible to the client.
 
-### D20. Streaming fallback only before the first chunk; first-chunk timeout 15 s
+### D20. Streaming fallback only before the first chunk; first-chunk timeout 15 s (10 s since D114)
 - Once bytes reach the client we're committed (HTTP 200 already sent), so a
   mid-stream failure becomes an SSE error event and a breaker failure.
 - A provider that sends nothing for 15 s counts as failed, so a hung provider
@@ -1016,3 +1016,16 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - All 50 starting in the same instant, which is the worst case: p50 from 23.6 to 18.9 ms, p95 from 53.9 to 38.2 ms.
   That comes from D96 (keys are remembered) and from asking Redis once for everybody.
 - The goal of the brief is 50 ms. We stopped here: on the free server, the neighbours cost more than our code (D94).
+
+### D114. We always ask for a stream, also when the customer doesn't want one
+- Found on the live server on 25 December, in our own fire drill: Claude was shut, Gemini said nothing for 60 seconds, and only
+  then the spare was asked. The customer waited for 68 seconds.
+- **Why so long?** Without a stream, a company sends nothing until the whole answer is ready. From outside, a long answer that is
+  being written and a company that hangs look the same: silence. So we had to be patient with both.
+- **Now we ask for a stream in any case,** and put the pieces together for a customer who wants the answer in one go. The first words
+  must be there after 10 seconds, the last ones after 60. A model that is asked to think hard gets four times as long.
+- The wait in our own queue (D91) doesn't count. That is not the company's silence. Before, it did count, and in a crowd a healthy
+  company could be given up too early.
+- One way of asking instead of two also makes the program shorter.
+- **Rejected: less patience with whole answers.** It would cut long answers that are fine.
+- **Rejected: asking the next company while the first one is still silent.** It pays twice, and nobody can explain the bill.

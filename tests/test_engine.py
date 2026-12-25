@@ -17,9 +17,6 @@ from tomato.providers.base import HttpProvider, ProviderError
 class Line(HttpProvider):
     """The plumbing alone, without a translation."""
 
-    async def chat(self, body):
-        return await self._post("chat", body)
-
     async def stream(self, body):
         async for event in self._post_stream("chat", body):
             yield event

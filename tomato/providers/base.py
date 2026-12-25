@@ -12,8 +12,8 @@ import asyncio
 import json
 import re
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from typing import Any
 
@@ -21,6 +21,7 @@ import httpx
 from httpx_aiohttp import AiohttpTransport
 
 from tomato.config import ProviderConfig
+from tomato.providers.pieces import ReplyCollector, has_words
 from tomato.providers.slots import Slots
 
 # ---------- What went wrong, and what should we do about it? ----------
@@ -123,14 +124,28 @@ class Provider(ABC):
         self.name = config.name
 
     @abstractmethod
-    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Send a non-streaming request. Return an OpenAI-format response dict
-        that includes a "usage" field."""
-
-    @abstractmethod
     def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
-        """Send a streaming request. Yield OpenAI-format chunk dicts. The last
-        chunk carries "usage"."""
+        """Ask, and yield the answer as OpenAI-format chunk dicts. The last chunk carries "usage"."""
+
+    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Ask, and return the whole answer in OpenAI's format, with its "usage".
+
+        We ask the company for a stream in this case, too. Without one, a long answer that is being written and a
+        company that hangs look the same for a whole minute: silence."""
+        reply, silent = ReplyCollector(), True
+        async with aclosing(self.stream(body)) as chunks:
+            async for chunk in chunks:
+                reply.add(chunk)
+                if silent and has_words(chunk):
+                    silent = False
+                    progress.get()("begun")
+        if not reply.finish_reason:
+            raise ProviderError(self.name, "the answer broke off in the middle")
+        return reply.whole()
+
+    def longest_queue_s(self) -> float:
+        """How long a question may wait at our door before it is sent."""
+        return 0.0
 
     async def aclose(self) -> None:  # noqa: B027  (not every company needs it)
         """Release network connections (called when the service shuts down)."""
@@ -139,6 +154,9 @@ class Provider(ABC):
 QUEUE_S = 10.0  # who hasn't got a place by then is sent to the next company
 # How long the last request of this task waited for a free place. The executor writes it down.
 queue_time_s: ContextVar[float] = ContextVar("queue_time_s", default=0.0)
+# Hears how far a question of this task has come: "queued" at our own door, "sent" to the company, "begun" when the
+# first words are here. With that, the executor decides how long the company may take.
+progress: ContextVar[Callable[[str], None]] = ContextVar("progress", default=lambda step: None)
 
 
 class HttpProvider(Provider):
@@ -161,6 +179,9 @@ class HttpProvider(Provider):
             transport=AiohttpTransport(limits=httpx.Limits(max_connections=200, keepalive_expiry=60)),
         )
         self.slots = Slots()
+
+    def longest_queue_s(self) -> float:
+        return QUEUE_S
 
     @contextmanager
     def _network_errors(self):
@@ -191,19 +212,21 @@ class HttpProvider(Provider):
             ) from None
 
     @asynccontextmanager
-    async def _send(self, path: str, payload: dict[str, Any], silence_s: float | None) -> AsyncIterator[httpx.Response]:
+    async def _send(self, path: str, payload: dict[str, Any]) -> AsyncIterator[httpx.Response]:
         """Waits for a free place at the company, sends, and hands out the reply once it begins.
         The place is ours until the end of the `async with`: until the whole answer is read."""
         clock = asyncio.get_running_loop().time
         started, refused = clock(), 0
         while True:
+            progress.get()("queued")
             await self._wait_for_a_place(started + QUEUE_S, refused)
             queue_time_s.set(clock() - started)
+            progress.get()("sent")
             try:
                 with self._network_errors():
                     resp = await self.client.send(
                         self.client.build_request(
-                            "POST", path, json=payload, timeout=httpx.Timeout(silence_s, connect=5.0)
+                            "POST", path, json=payload, timeout=httpx.Timeout(self.STREAM_SILENCE_S, connect=5.0)
                         ),
                         stream=True,
                     )
@@ -224,18 +247,13 @@ class HttpProvider(Provider):
             await resp.aclose()
             self.slots.give_back()
 
-    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with self._send(path, payload, None) as resp:
-            with self._network_errors():
-                return json.loads(await resp.aread())
-
     async def _post_stream(self, path: str, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         """Yield each event of a streamed reply.
 
         Server-Sent Events are plain text lines like  data: {...}
         with "data: [DONE]" at the end (OpenAI style).
         """
-        async with self._send(path, payload, self.STREAM_SILENCE_S) as resp:
+        async with self._send(path, payload) as resp:
             with self._network_errors():
                 async for line in resp.aiter_lines():
                     data = line[5:].strip() if line.startswith("data:") else ""

@@ -105,7 +105,7 @@ the second round the others follow. What happens after a failure depends on what
 | 429 "too many per minute" | this model rests as long as it asks for, at most a minute, and the next one takes over |
 | 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
 | 503, 529 "overloaded" | once more, then the next one. Another model of the same company may still be fine |
-| timeout | the next one, at once: we have waited long enough |
+| no first word after 10 s, or no end after 60 s | the next one, at once: we have waited long enough |
 | 401, 403, 404 | the next one: our key or a model name is wrong |
 | 400, 413, 422 | one second opinion from another company. If it refuses, too, the request is wrong: tell the client |
 
@@ -213,7 +213,8 @@ Also: `datasets` (example questions with right answers), `feedback` (thumbs), an
 
 ## Translating between companies
 
-Inside, everything speaks OpenAI's format. One adapter per company translates:
+Inside, everything speaks OpenAI's format. We always ask the companies for a stream, and put the pieces together if the client wants the
+answer in one go. Only a stream shows whether a company is writing or hanging. One adapter per company translates:
 
 - **Anthropic** (`providers/anthropic.py`): a real translation. The system prompt becomes a field of its own, tool calls and their
   results become blocks, neighbours with the same role are merged, stream events become OpenAI's pieces.

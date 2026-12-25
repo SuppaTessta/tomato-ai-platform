@@ -5,7 +5,11 @@ WOULD send and answer the way the provider's documentation says it answers.
 No internet, no keys, no cost.
 """
 
+import asyncio
+import dataclasses
+import inspect
 import json
+import time
 
 import httpx
 import pytest
@@ -13,7 +17,9 @@ import pytest
 from tomato.catalog import CATALOG
 from tomato.config import ProviderConfig
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.executor import Executor
 from tomato.gateway.lookout import Lookout
+from tomato.gateway.routing import Target
 from tomato.providers import ADAPTERS, ProviderError
 
 from .test_gateway_basic import auth, parse_sse
@@ -30,10 +36,11 @@ def make_provider(name: str, answer):
     )
     provider.sent = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    async def handler(request: httpx.Request) -> httpx.Response:
         provider.sent.append(json.loads(request.content))
         provider.last_request = request
-        return answer(request)
+        reply = answer(request)
+        return in_pieces(await reply if inspect.isawaitable(reply) else reply)
 
     provider.client = httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url=provider.client.base_url, headers=provider.client.headers
@@ -46,6 +53,43 @@ def sse(*events: dict, done: bool = False) -> httpx.Response:
     return httpx.Response(
         200, text=text + ("data: [DONE]\n\n" if done else ""), headers={"content-type": "text/event-stream"}
     )
+
+
+def in_pieces(reply: httpx.Response) -> httpx.Response:
+    """We always ask for a stream. So a test may write down a whole answer, and the pretend company sends it in
+    pieces, as the real one would. Errors stay as they are."""
+    if reply.status_code != 200 or "json" not in reply.headers.get("content-type", ""):
+        return reply
+    a = reply.json()
+    if "stop_reason" in a:  # Claude
+        begin = {"type": "message_start", "message": {"id": a["id"], "usage": {**a["usage"], "output_tokens": 1}}}
+        events = [begin]
+        for i, block in enumerate(a["content"]):
+            if block["type"] == "tool_use":
+                delta = {
+                    "type": "input_json_delta",
+                    "partial_json": json.dumps(block["input"]) if block["input"] else "",
+                }
+            else:
+                delta = {"type": f"{block['type']}_delta", block["type"]: block[block["type"]]}
+            events += [
+                {"type": "content_block_start", "index": i, "content_block": {**block, "input": {}}},
+                {"type": "content_block_delta", "index": i, "delta": delta},
+                {"type": "content_block_stop", "index": i},
+            ]
+        end = {"type": "message_delta", "delta": {"stop_reason": a["stop_reason"]}, "usage": a["usage"]}
+        return sse(*events, end, {"type": "message_stop"})
+    if "choices" not in a:
+        return sse(a)
+    head = {k: v for k, v in a.items() if k not in ("choices", "usage", "object")}
+    pieces = []
+    for choice in a["choices"]:
+        delta = {k: v for k, v in choice["message"].items() if v is not None}
+        pieces += [
+            {**head, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+            {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}]},
+        ]
+    return sse(*pieces, {**head, "choices": [], "usage": a.get("usage")}, done=True)
 
 
 def claude_reply(_request) -> httpx.Response:
@@ -230,6 +274,47 @@ async def test_auto_uses_the_cheapest_and_chaos_moves_on(gateway, api_key, real_
         "/v1/chat/completions", json=body, headers={**auth(api_key), "X-Tomato-Chaos": "fail-provider=anthropic"}
     )
     assert r.status_code == 200 and r.headers["x-tomato-model"] == "gemini-3.1-flash-lite"
+
+
+def writes(*words: str, pause_s: float, then: float = 0):
+    """Claude writes an answer, one word after the other. `then`: how long it sleeps after the last one."""
+
+    async def pieces():
+        yield b'data: {"type": "message_start", "message": {"usage": {"input_tokens": 5}}}\n\n'
+        for word in words:
+            await asyncio.sleep(pause_s)
+            delta = {"type": "text_delta", "text": word}
+            yield f"data: {json.dumps({'type': 'content_block_delta', 'index': 0, 'delta': delta})}\n\n".encode()
+        await asyncio.sleep(then)
+        yield b'data: {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 9}}\n\n'
+        yield b'data: {"type": "message_stop"}\n\n'
+
+    return lambda _request: httpx.Response(200, content=pieces(), headers={"content-type": "text/event-stream"})
+
+
+@pytest.mark.parametrize(
+    ("claude", "who", "why"),
+    [
+        (writes(pause_s=0, then=30), "gemini", "no words within 0.2s"),
+        (writes(*["One", "word", "after", "the", "other", "takes", "time"], pause_s=0.08), "anthropic", None),
+        (writes(*["on and "] * 40, pause_s=0.08), "gemini", "no whole answer within 0.9s"),
+    ],
+    ids=["hangs", "writes slowly", "never comes to an end"],
+)
+async def test_a_company_that_hangs_is_not_one_that_writes_slowly(real_adapters, claude, who, why):
+    """Found on the live server on 25 Dec 2026: Gemini said nothing at all, and the customer waited for 60 seconds
+    until the next company was asked. A customer who wants no stream must not wait longer than one who does."""
+    real_adapters(
+        anthropic=claude, gemini=openai_reply("Hello from Gemini", {"prompt_tokens": 5, "completion_tokens": 3})
+    )
+    s = gateway_app.state
+    s.settings = dataclasses.replace(s.settings, first_chunk_timeout_s=0.2, provider_timeout_s=0.9)
+    models = [Target(p, p.config.models[0].name) for p in s.providers.values()]
+    started = time.monotonic()
+    target, answer, attempts = await Executor(s).chat(models, set(), {"messages": HI})
+    assert target.provider.name == who and time.monotonic() - started < 2
+    assert [a.error for a in attempts if not a.ok] == ([f"[anthropic] {why}"] if why else [])
+    assert why or answer["choices"][0]["message"]["content"] == "Onewordaftertheothertakestime"
 
 
 async def test_stream_that_dies_before_its_first_word_falls_back(gateway, api_key, real_adapters):

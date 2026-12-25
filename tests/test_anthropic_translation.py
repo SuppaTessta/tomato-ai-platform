@@ -2,11 +2,8 @@
 
 import json
 
-from tomato.providers.anthropic import (
-    StreamTranslator,
-    from_anthropic_response,
-    to_anthropic_request,
-)
+from tomato.providers.anthropic import StreamTranslator, to_anthropic_request
+from tomato.providers.pieces import ReplyCollector
 
 
 def test_request_moves_system_and_converts_tools():
@@ -66,22 +63,29 @@ def test_consecutive_tool_results_merge_into_one_user_message():
     assert len(req["messages"][2]["content"]) == 2
 
 
-def test_response_with_tool_use():
-    data = {
-        "id": "msg_1",
-        "stop_reason": "tool_use",
-        "content": [
-            {"type": "text", "text": "Checking."},
-            {"type": "tool_use", "id": "toolu_1", "name": "get_order", "input": {"id": 7}},
-        ],
-        "usage": {"input_tokens": 100, "output_tokens": 20},
-    }
-    out = from_anthropic_response(data, "claude-x")
-    choice = out["choices"][0]
-    assert choice["finish_reason"] == "tool_calls"
-    assert choice["message"]["content"] == "Checking."
-    assert json.loads(choice["message"]["tool_calls"][0]["function"]["arguments"]) == {"id": 7}
+def test_a_tool_without_arguments_gets_empty_ones():
+    """Claude then sends no arguments at all. OpenAI's way is "{}", and apps read it as JSON."""
+    t, whole = StreamTranslator("claude-x"), ReplyCollector()
+    block = {"type": "tool_use", "id": "toolu_1", "name": "list_orders", "input": {}}
+    for event in [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 100, "output_tokens": 1}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Checking."}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": block},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": ""}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 20}},
+        {"type": "message_stop"},
+    ]:
+        for chunk in t.handle(event):
+            whole.add(chunk)
+    out = whole.whole()
+    call = {"id": "toolu_1", "type": "function", "function": {"name": "list_orders", "arguments": "{}"}}
+    message = {"role": "assistant", "content": "Checking.", "tool_calls": [call]}
+    assert out["choices"] == [{"index": 0, "message": message, "finish_reason": "tool_calls"}]
     assert out["usage"] == {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+    assert out["object"] == "chat.completion" and out["model"] == "claude-x"
 
 
 def test_stream_translation_text_and_tool_and_usage():

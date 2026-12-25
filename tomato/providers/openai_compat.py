@@ -115,17 +115,6 @@ class OpenAICompatProvider(HttpProvider):
                 usage.setdefault("completion_tokens_details", {})["reasoning_tokens"] = hidden
         return data
 
-    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        data = self._check(await self._post("chat/completions", {**self._prepare(body), "stream": False}))
-        if not data.get("choices"):
-            raise ProviderError(self.name, "reply has no choices")
-        for choice in data["choices"]:
-            message = choice.get("message") or {}
-            message.pop("extra_content", None)
-            if message.get("tool_calls") and choice.get("finish_reason") == "stop":
-                choice["finish_reason"] = "tool_calls"
-        return data
-
     async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         # include_usage asks the provider to send its token counts.
         payload = {**self._prepare(body), "stream": True, "stream_options": {"include_usage": True}}

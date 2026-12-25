@@ -5,6 +5,7 @@ the same time, 35 of 300 got an error, although Claude was healthy.
 """
 
 import asyncio
+import dataclasses
 
 import httpx
 import pytest
@@ -57,6 +58,21 @@ class Restaurant:
             return claude_reply(request)
         finally:
             self.eating -= 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_the_wait_at_our_door_is_not_the_companys_silence(gateway, api_key, real_adapters, stream):  # noqa: F811
+    """One table, and a meal takes 0.15 seconds. Guest number 4 waits for 0.45 seconds, but Claude isn't slow."""
+    real_adapters(anthropic=Restaurant(tables=1, meal_s=0.15), gemini=GEMINI_OK)
+    s = gateway_app.state
+    s.settings = dataclasses.replace(s.settings, first_chunk_timeout_s=0.3)
+    replies = await asyncio.gather(
+        *(
+            gateway.post("/v1/chat/completions", json=chat(f"hi {i}", stream=stream), headers=auth(api_key))
+            for i in range(4)
+        )
+    )
+    assert [r.headers["x-tomato-provider"] for r in replies] == ["anthropic"] * 4
 
 
 async def crowd(gateway, key, size: int) -> list[httpx.Response]:

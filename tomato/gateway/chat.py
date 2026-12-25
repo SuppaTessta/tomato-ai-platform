@@ -50,11 +50,12 @@ from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal, our_fault
 from tomato.gateway.routing import Target, all_models, candidates
 from tomato.gateway.shadow import drop_copy
-from tomato.gateway.trace import ReplyCollector, Trace
+from tomato.gateway.trace import Trace
 from tomato.gateway.usage import count_tokens, what_goes_in
 from tomato.guardrails.pii import Redactor, redact_request
 from tomato.guardrails.structured import BadFormat, OutputFormat
 from tomato.guardrails.topics import latest_user_text
+from tomato.providers.pieces import ReplyCollector
 
 log = logging.getLogger("tomato.gateway")
 

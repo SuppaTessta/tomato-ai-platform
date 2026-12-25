@@ -77,21 +77,6 @@ class MockProvider(Provider):
         completion = _count_tokens(text or "tool")
         return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
 
-    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        await self._maybe_misbehave(body)
-        text, tool_call = self._plan(body)
-        message: dict[str, Any] = {"role": "assistant", "content": text}
-        if tool_call:
-            message["tool_calls"] = [tool_call]
-        return {
-            "id": "chatcmpl-" + uuid.uuid4().hex,
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": body["model"],
-            "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if tool_call else "stop"}],
-            "usage": self._usage(body, text),
-        }
-
     async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         await self._maybe_misbehave(body)
         text, tool_call = self._plan(body)
@@ -124,10 +109,10 @@ class MockProvider(Provider):
             yield chunk({}, "tool_calls")
         else:
             drip = re.search(rf"\[{re.escape(self.name)}:drip=(\d+)\]", text or "")
-            for word in (text or "").split(" "):
+            for word in re.findall(r"\s*\S+\s*$|\s*\S+", text or ""):
                 if drip:
                     await asyncio.sleep(int(drip.group(1)) / 1000)
-                yield chunk({"content": word + " "})
+                yield chunk({"content": word})
             yield chunk({}, "stop")
         yield {
             "id": cid,

@@ -43,7 +43,8 @@ from tomato.gateway.lookout import Look, Lookout
 from tomato.gateway.rests import RestingModels
 from tomato.gateway.routing import Target
 from tomato.providers import ProviderError
-from tomato.providers.base import queue_time_s
+from tomato.providers.base import progress, queue_time_s
+from tomato.providers.pieces import has_words
 
 T = TypeVar("T")
 
@@ -113,14 +114,31 @@ def backoff_seconds(attempt_no: int, settings: Settings, retry_after_s: float | 
     return random.uniform(0, min(cap, settings.backoff_base_ms / 1000 * (2**attempt_no)))
 
 
-def _has_words(chunk: dict[str, Any]) -> bool:
-    """Does this chunk carry anything besides "the assistant is about to speak"?"""
-    if chunk.get("usage"):
-        return True
-    return any(
-        choice.get("finish_reason") or any(v for k, v in (choice.get("delta") or {}).items() if k != "role")
-        for choice in chunk.get("choices") or []
-    )
+class Patience:
+    """How long a company may take: `silence_s` until its first words, `whole_s` until its last ones. The wait at our
+    own door doesn't count here, it has a limit of its own (slots.py)."""
+
+    def __init__(self, target: Target, silence_s: float, whole_s: float = 0.0):
+        self.name, self.silence_s, self.whole_s = target.provider.name, silence_s, whole_s
+        self.queue_s = target.provider.longest_queue_s()
+        self.clock = asyncio.get_running_loop().time
+        self.sent_at, self.begun = self.clock(), False
+        self.alarm = asyncio.timeout(self.queue_s + silence_s)
+        progress.set(self.note)
+
+    def note(self, step: str) -> None:
+        if step == "queued":  # also after the company has sent us back to the queue, because it is full
+            self.alarm.reschedule(self.clock() + self.queue_s + self.silence_s)
+        elif step == "sent":
+            self.sent_at = self.clock()
+            self.alarm.reschedule(self.sent_at + self.silence_s)
+        else:
+            self.begun = True
+            self.alarm.reschedule(self.sent_at + self.whole_s)
+
+    def is_over(self) -> ProviderError:
+        said = f"no whole answer within {self.whole_s:g}s" if self.begun else f"no words within {self.silence_s:g}s"
+        return ProviderError(self.name, said, retry_same=False)
 
 
 class Executor:
@@ -285,12 +303,13 @@ class Executor:
         self, targets: list[Target], chaos: set[str], body: dict[str, Any]
     ) -> tuple[Target, dict[str, Any], list[Attempt]]:
         async def call(t: Target) -> dict[str, Any]:
-            limit = self._time_limit(self.settings.provider_timeout_s, t, body)
+            silence_s, whole_s = self.settings.first_chunk_timeout_s, self.settings.provider_timeout_s
+            patience = Patience(t, self._time_limit(silence_s, t, body), self._time_limit(whole_s, t, body))
             try:
-                async with asyncio.timeout(limit):
+                async with patience.alarm:
                     return await t.provider.chat({**body, "model": t.model})
             except TimeoutError:
-                raise ProviderError(t.provider.name, f"no answer within {limit:g}s", retry_same=False) from None
+                raise patience.is_over() from None
 
         return await self._run(targets, chaos, call)
 
@@ -306,19 +325,19 @@ class Executor:
         """
 
         async def call(t: Target) -> tuple[list[dict], AsyncGenerator[dict]]:
-            limit = self._time_limit(self.settings.first_chunk_timeout_s, t, body)
+            patience = Patience(t, self._time_limit(self.settings.first_chunk_timeout_s, t, body))
             stream = t.provider.stream({**body, "model": t.model})
             early: list[dict] = []
             try:
-                async with asyncio.timeout(limit):
+                async with patience.alarm:
                     async for chunk in stream:
                         early.append(chunk)
-                        if _has_words(chunk):
+                        if has_words(chunk):
                             return early, stream
                 raise ProviderError(t.provider.name, "empty stream")
             except TimeoutError:
                 await stream.aclose()
-                raise ProviderError(t.provider.name, f"no words within {limit:g}s", retry_same=False) from None
+                raise patience.is_over() from None
             except BaseException:
                 await stream.aclose()
                 raise

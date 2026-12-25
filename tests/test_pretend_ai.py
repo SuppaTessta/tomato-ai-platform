@@ -15,10 +15,10 @@ from tomato.config import ProviderConfig
 from tomato.embeddings import GeminiEmbedder
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.cache import judge_question, may_mean_the_same
-from tomato.gateway.trace import ReplyCollector
 from tomato.guardrails import topics
 from tomato.guardrails.structured import OutputFormat
 from tomato.providers import ADAPTERS, ProviderError
+from tomato.providers.pieces import ReplyCollector
 from tomato.tools import pretend_ai
 from tomato.tools.check import DIFFERENT, SAME
 from tomato.tools.pretend_brain import NOT_SURE

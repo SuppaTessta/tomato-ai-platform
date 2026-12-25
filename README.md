@@ -156,7 +156,7 @@ ruff and mypy.
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | for whom it is, how we know that it helps, what we left out, what comes next |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the parts, the data model, where the hot path ends, what happens when something fails |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 113 decisions: what, why, and what was rejected. With a list of ten to read first |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 114 decisions: what, why, and what was rejected. With a list of ten to read first |
 | [docs/API.md](docs/API.md) | addresses, headers, errors |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | a free server, a server of your own |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | what to do when something is wrong |
