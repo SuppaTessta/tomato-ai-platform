@@ -2,7 +2,8 @@
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 import pytest
 
@@ -21,7 +22,7 @@ async def shop(control):
 
     async def file(team, name, minutes_ago=5, **facts):
         t = {"id": str(uuid.uuid4()), "team_id": str(team), "team_name": name, "key_id": None, "session_id": None,
-             "created_at": (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat(),
+             "created_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
              "route": "default", "policy": "cheapest", "requested_model": "auto", "prompt": None, "prompt_version": None, "stream": False,
              "provider": "mock-a", "model": "m1", "status": 200, "error_code": None, "prompt_tokens": 10,
              "completion_tokens": 5, "cost_inr": 1.0, "latency_ms": 100, "first_words_ms": None, "overhead_ms": 2,
@@ -79,7 +80,7 @@ async def test_the_timeline_has_no_gaps_and_adds_up(control, shop, hours, yester
     m = await numbers(control, team=shop["pizza"], hours=hours)
     assert 40 <= len(m["timeline"]) <= 62
     times = [datetime.fromisoformat(x["t"]) for x in m["timeline"]]
-    assert {(b - a).total_seconds() for a, b in zip(times, times[1:])} == {m["step_seconds"]}
+    assert {(b - a).total_seconds() for a, b in pairwise(times)} == {m["step_seconds"]}
     assert sum(x["requests"] for x in m["timeline"]) == m["totals"]["requests"] == 22 + yesterday_counts
 
 

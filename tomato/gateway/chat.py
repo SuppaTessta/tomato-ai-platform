@@ -25,8 +25,9 @@ import logging
 import math
 import time
 import uuid
+from collections.abc import AsyncGenerator
 from datetime import datetime
-from typing import Any, AsyncIterator
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -131,7 +132,8 @@ class ChatCall:
             self.state.cards.edition(), self.executor.look_around())
         if self.edition is not None and self.edition != edition:
             await self.check_card(fresh=True)     # an admin has changed something a moment ago
-            return await self.check_limits()
+            await self.check_limits()
+            return
         if self.rate and not self.rate.allowed:
             raise Refusal(429, f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
                                f"Try again in {self.rate.retry_after_s} s.",
@@ -419,11 +421,12 @@ class ChatCall:
         """OpenAI only sends token counts in a stream if the client asks for them."""
         return bool((self.body.get("stream_options") or {}).get("include_usage"))
 
-    async def _live(self, target: Target, early: list[dict], rest: AsyncIterator[dict]) -> AsyncIterator[bytes]:
+    async def _live(self, target: Target, early: list[dict], rest: AsyncGenerator[dict]) -> AsyncGenerator[bytes]:
         reply = ReplyCollector()
-        outcome, code = 499, "client_left"        # true unless we get to the end
+        outcome = 499                             # true unless we get to the end
+        code: str | None = "client_left"
 
-        async def chunks() -> AsyncIterator[dict[str, Any]]:
+        async def chunks() -> AsyncGenerator[dict[str, Any]]:
             for chunk in early:
                 yield chunk
             async for chunk in rest:
@@ -462,7 +465,7 @@ class ChatCall:
         await closing                             # normal ending: be sure it's counted before "done"
         yield b"data: [DONE]\n\n"
 
-    async def _replay(self, result: dict[str, Any]) -> AsyncIterator[bytes]:
+    async def _replay(self, result: dict[str, Any]) -> AsyncGenerator[bytes]:
         """A finished answer, sent as a stream."""
         head = {"id": result.get("id"), "object": "chat.completion.chunk", "created": result.get("created"),
                 "model": result.get("model")}
@@ -493,7 +496,7 @@ class ChatCall:
             out["X-Tomato-Hidden"] = ", ".join(f"{kind}={n}" for kind, n in hidden.items())
         if self.targets:
             out["X-Tomato-Cache"] = self.trace.cache
-        if self.trace.cache == "hit":
+        if self.trace.cache == "hit" and self.trace.cache_info:
             out |= {"X-Tomato-Provider": "cache", "X-Tomato-Model": self.trace.model or "",
                     "X-Tomato-Cache-Similarity": f"{self.trace.cache_info['similarity']:.3f}"}
         if self.answered_by:

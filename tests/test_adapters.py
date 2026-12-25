@@ -98,13 +98,13 @@ async def test_client_can_ask_claude_to_think():
 async def test_conversation_always_ends_with_a_user_message():
     p = make_provider("anthropic", claude_reply)
     await p.chat({"model": "claude-haiku-5-5",
-                  "messages": HI + [{"role": "assistant", "content": "Once upon a"}]})
+                  "messages": [*HI, {"role": "assistant", "content": "Once upon a"}]})
     assert p.sent[0]["messages"][-1]["role"] == "user"
 
 
 @pytest.mark.parametrize("messages", [
     [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}],
-    HI + [{"role": "tool", "content": "no tool_call_id"}],
+    [*HI, {"role": "tool", "content": "no tool_call_id"}],
     ["not a message at all"],
 ])
 async def test_untranslatable_request_is_a_400_and_never_leaves_the_building(messages):

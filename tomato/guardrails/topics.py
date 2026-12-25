@@ -18,12 +18,14 @@ should not take a team's app offline.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 log = logging.getLogger("tomato.guardrails")
 
@@ -108,8 +110,6 @@ class TopicGuard:
             log.warning("topic check gave an unusable answer: %r", (answer or "")[:80])
             return Verdict(None, "unchecked")
         topic = topics[int(number[1]) - 1] if int(number[1]) else None
-        try:
+        with contextlib.suppress(Exception):      # not remembered: then we ask again next time
             await self.redis.set(key, topic or "", ex=REMEMBER_S)
-        except Exception:  # noqa: BLE001
-            pass
         return Verdict(topic, "model")

@@ -13,6 +13,7 @@ this morning then gets another chance, instead of being avoided forever.
 
 from __future__ import annotations
 
+import contextlib
 import statistics
 
 import redis.asyncio as aioredis
@@ -27,14 +28,12 @@ class LatencyTracker:
 
     async def record(self, model: str, ms: float) -> None:
         key = f"lat:{model}"
-        try:
+        with contextlib.suppress(Exception):   # nice to have, never a reason to fail
             pipe = self.redis.pipeline()
             pipe.lpush(key, int(ms))
             pipe.ltrim(key, 0, SAMPLES - 1)    # keep only the newest 50
             pipe.expire(key, FORGET_AFTER_S)
             await pipe.execute()
-        except Exception:  # noqa: BLE001  (speed stats are nice-to-have, never fatal)
-            pass
 
     async def medians(self, models: list[str]) -> dict[str, float]:
         try:
@@ -45,4 +44,4 @@ class LatencyTracker:
         except Exception:  # noqa: BLE001
             return {}
         return {m: statistics.median(int(x) for x in vals)
-                for m, vals in zip(models, results) if vals}
+                for m, vals in zip(models, results, strict=True) if vals}

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 import redis.asyncio as aioredis
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -100,7 +101,7 @@ async def guest_key(request: Request):
 
 
 @app.post("/api/eval/team")
-async def eval_create_team(request: Request, payload: dict | None = Body(default=None)):
+async def eval_create_team(request: Request, payload: Annotated[dict | None, Body()] = None):
     require_eval_hooks(request)
     payload = payload or {}
     rpm = payload.get("rpm")

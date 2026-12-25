@@ -12,9 +12,10 @@ import asyncio
 import json
 import re
 from abc import ABC, abstractmethod
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from typing import Any, AsyncIterator
+from typing import Any
 
 import httpx
 from httpx_aiohttp import AiohttpTransport
@@ -117,11 +118,11 @@ class Provider(ABC):
         that includes a "usage" field."""
 
     @abstractmethod
-    def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         """Send a streaming request. Yield OpenAI-format chunk dicts. The last
         chunk carries "usage"."""
 
-    async def aclose(self) -> None:
+    async def aclose(self) -> None:  # noqa: B027  (not every company needs it)
         """Release network connections (called when the service shuts down)."""
 
 
@@ -206,7 +207,7 @@ class HttpProvider(Provider):
             with self._network_errors():
                 return json.loads(await resp.aread())
 
-    async def _post_stream(self, path: str, payload: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    async def _post_stream(self, path: str, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         """Yield each event of a streamed reply.
 
         Server-Sent Events are plain text lines like  data: {...}

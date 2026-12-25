@@ -98,7 +98,7 @@ async def check_cache(settings, providers) -> None:
     for (a, b), same in [*((pair, True) for pair in SAME), *((pair, False) for pair in DIFFERENT)]:
         try:
             (va, _), (vb, _) = await asyncio.gather(embedder.embed(a), embedder.embed(b))
-            closeness, cheap = sum(x * y for x, y in zip(va, vb)), may_mean_the_same(a, b)
+            closeness, cheap = sum(x * y for x, y in zip(va, vb, strict=True)), may_mean_the_same(a, b)
             verdict = await judge(a, b)
             hit = cheap and verdict and closeness >= LIMIT
             seen.append((same, closeness, cheap and verdict))

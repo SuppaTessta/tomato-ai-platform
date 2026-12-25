@@ -141,7 +141,8 @@ def test_random_mixtures_never_leak():
                 # Right after "order" a bare number may stay: that is the rule for orders.
                 if parts and parts[-1] in ("order", "नंबर", "is", "₹120", "2026"):
                     parts.append("and")
-                parts.append(shown); secrets.append(plain)
+                parts.append(shown)
+                secrets.append(plain)
             else:
                 parts.append(rnd.choice(words))
         text = rnd.choice([" ", ", ", " / "]).join(parts)

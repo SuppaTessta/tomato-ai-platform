@@ -22,8 +22,9 @@ from __future__ import annotations
 import json
 import re
 from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 # ---------- Numbers in Indian scripts ----------
 # ९८७६ and ৯৮৭৬ are the same digits as 9876. We search in a copy of the text where every

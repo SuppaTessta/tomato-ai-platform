@@ -76,7 +76,7 @@ class MockEmbedder:
     """For tests: texts that share many words are close together. No meaning, but predictable."""
 
     model = "mock-embedding"
-    _SMALL_WORDS = frozenset("a an the i my me do does is it to of please can could you how what".split())
+    _SMALL_WORDS = frozenset(["a", "an", "the", "i", "my", "me", "do", "does", "is", "it", "to", "of", "please", "can", "could", "you", "how", "what"])
 
     async def embed(self, text: str) -> tuple[list[float], int]:
         words = [w.rstrip("s") for w in re.findall(r"\w+", text.lower()) if w not in self._SMALL_WORDS] or ["?"]

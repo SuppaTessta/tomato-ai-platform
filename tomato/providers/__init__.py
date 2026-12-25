@@ -1,12 +1,14 @@
 """Builds provider adapter objects from the settings."""
 
-from tomato.config import Settings
+from collections.abc import Callable
+
+from tomato.config import ProviderConfig, Settings
 from tomato.providers.anthropic import AnthropicProvider
 from tomato.providers.base import Provider, ProviderError
 from tomato.providers.mock import MockProvider
 from tomato.providers.openai_compat import OpenAICompatProvider
 
-ADAPTERS = {
+ADAPTERS: dict[str, Callable[[ProviderConfig], Provider]] = {
     "openai_compat": OpenAICompatProvider,
     "anthropic": AnthropicProvider,
     "mock": MockProvider,

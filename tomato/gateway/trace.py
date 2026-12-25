@@ -13,7 +13,7 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 log = logging.getLogger("tomato.trace")
@@ -30,7 +30,7 @@ MAX_NOTE = 60_000            # and if it is still too big, the texts are left ou
 class Trace:
     def __init__(self) -> None:
         self.id = uuid.uuid4()
-        self.created_at = datetime.now(timezone.utc)
+        self.created_at = datetime.now(UTC)
         self._started = time.perf_counter()
         # Who asked, and for what
         self.team: dict[str, Any] | None = None

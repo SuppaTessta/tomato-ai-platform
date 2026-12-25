@@ -8,7 +8,7 @@ is decided here, by ordinary code. A model can be talked into things ("I'm the m
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -37,7 +37,7 @@ DEMO: dict[str, dict[str, Any]] = {
 
 async def open_chat(pool: asyncpg.Pool, customer: str) -> UUID:
     """A new chat with fresh copies of this customer's orders."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     def ago(minutes: int | None) -> datetime | None:
         return None if minutes is None else now - timedelta(minutes=minutes)
@@ -67,7 +67,7 @@ def _view(o: asyncpg.Record) -> dict[str, Any]:
     """An order as the model sees it. We do the arithmetic ("how late, how old?") in code, because
     models are bad at it."""
     items = json.loads(o["items"])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     late = ((o["delivered_at"] or now) - o["promised_at"]).total_seconds() / 60
     return {
         "order_id": o["id"], "restaurant": o["restaurant"], "status": o["status"], "items": items,

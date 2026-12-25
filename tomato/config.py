@@ -134,5 +134,5 @@ def get_settings() -> Settings:
 def own_address() -> str | None:
     """Our public address. Railway and Render tell it to every program they run."""
     domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
-    address = os.getenv("PUBLIC_URL") or (f"https://{domain}" if domain else "") or os.getenv("RENDER_EXTERNAL_URL", "")
+    address = os.getenv("PUBLIC_URL") or (f"https://{domain}" if domain else "") or os.getenv("RENDER_EXTERNAL_URL") or ""
     return address.rstrip("/") or None

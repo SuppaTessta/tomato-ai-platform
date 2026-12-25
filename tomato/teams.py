@@ -37,19 +37,18 @@ async def create_team_with_key(pool: asyncpg.Pool, name: str, *, rpm: int | None
     The plain key is returned ONCE here and never stored.
     """
     key = new_api_key()
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            team_id = await conn.fetchval(
-                """INSERT INTO teams (name, budget_inr, token_budget, blocked_topics,
+    async with pool.acquire() as conn, conn.transaction():
+        team_id = await conn.fetchval(
+            """INSERT INTO teams (name, budget_inr, token_budget, blocked_topics,
                                       routing_policy)
                    VALUES ($1, $2, $3, $4, $5) RETURNING id""",
-                name, budget_inr, token_budget, blocked_topics or [], routing_policy,
-            )
-            await conn.execute(
-                """INSERT INTO api_keys (team_id, key_hash, key_prefix, rpm)
+            name, budget_inr, token_budget, blocked_topics or [], routing_policy,
+        )
+        await conn.execute(
+            """INSERT INTO api_keys (team_id, key_hash, key_prefix, rpm)
                    VALUES ($1, $2, $3, $4)""",
-                team_id, hash_key(key), key_prefix(key), rpm,
-            )
+            team_id, hash_key(key), key_prefix(key), rpm,
+        )
     return {"team_id": str(team_id), "api_key": key}
 
 

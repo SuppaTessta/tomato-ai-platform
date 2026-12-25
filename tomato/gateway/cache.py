@@ -29,9 +29,10 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import asyncpg
 
@@ -101,7 +102,7 @@ def read_question(body: dict[str, Any], *around: Any) -> Question | str:
 # ---------- lock 4: cheap checks that embeddings are bad at ----------
 
 _NUMBER_WORDS = {w: str(n) for n, w in enumerate(
-    "zero one two three four five six seven eight nine ten eleven twelve".split())}
+    ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"])}
 _NOT = re.compile(r"\b(?:no|not|never|none|without|except|cannot|non|nahi|nahin|bina|mat)\b|n['’]t\b|नहीं|बिना|मत|নয়|না\b|ছাড়া",
                   re.IGNORECASE)
 

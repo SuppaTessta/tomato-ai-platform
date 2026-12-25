@@ -37,7 +37,7 @@ class Cards:
     async def edition(self) -> str | None:
         """None: Redis can't tell us, so nothing that we remember can be trusted."""
         try:
-            return await self.redis.get(EDITION) or "0"
+            return str(await self.redis.get(EDITION) or 0)
         except Exception as e:  # noqa: BLE001
             log.warning("could not read the edition: %r", e)
             return None

@@ -25,6 +25,7 @@ import os
 import random
 import statistics
 import time
+from typing import Any
 
 # How the pretend model behaves: every answer is a little different, like in real life.
 FIRST_WORD_S, WORDS, PAUSE_S = (0.2, 0.8), (20, 60), (0.015, 0.035)
@@ -59,7 +60,9 @@ class Customer:
 
     def __init__(self, gateway: str, key: str):
         self.host, self.port = gateway.removeprefix("http://").rstrip("/").split(":")
-        self.key, self.reader, self.writer = key, None, None
+        self.key = key
+        self.reader: Any = None
+        self.writer: Any = None
 
     async def ask(self, n: int) -> dict:
         """Asks one question and returns the gateway's share of the time, in milliseconds."""
@@ -71,7 +74,9 @@ class Customer:
         request = (f"POST /v1/chat/completions HTTP/1.1\r\nHost: {self.host}\r\nAuthorization: Bearer {self.key}\r\n"
                    f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body
         self.writer.write(request)
-        sent, delays, way_in = time.time(), [], None
+        sent = time.time()
+        way_in: Any = None
+        delays: list[float] = []
         status = int((await self.reader.readline()).split()[1])
         while True:
             line = await self.reader.readline()
@@ -147,7 +152,8 @@ def main() -> None:
     wish = args.parse_args()
     if wish.what == "provider":
         import uvicorn
-        uvicorn.run("tomato.tools.loadtest:pretend_provider", host="0.0.0.0", port=9000, log_level="warning", workers=1)
+        # On all addresses, because the gateway sits in another container.
+        uvicorn.run("tomato.tools.loadtest:pretend_provider", host="0.0.0.0", port=9000, log_level="warning")  # noqa: S104
     else:
         asyncio.run(run(wish.gateway, wish.streams, wish.requests, wish.burst))
 

@@ -20,7 +20,8 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from typing import Any, AsyncIterator
+from collections.abc import AsyncGenerator
+from typing import Any
 
 from tomato import catalog
 from tomato.providers.base import HttpProvider, ProviderError
@@ -178,7 +179,7 @@ def from_anthropic_response(data: dict[str, Any], model: str) -> dict[str, Any]:
         "model": model,
         "choices": [{
             "index": 0, "message": message,
-            "finish_reason": FINISH_REASONS.get(data.get("stop_reason"), "stop"),
+            "finish_reason": FINISH_REASONS.get(data.get("stop_reason") or "", "stop"),
         }],
         "usage": {"prompt_tokens": prompt, "completion_tokens": completion,
                   "total_tokens": prompt + completion},
@@ -279,7 +280,7 @@ class AnthropicProvider(HttpProvider):
         return from_anthropic_response(await self._post("v1/messages", self._translate(body)),
                                        body["model"])
 
-    async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         translator = StreamTranslator(body["model"])
         async for event in self._post_stream("v1/messages", {**self._translate(body), "stream": True}):
             for chunk in translator.handle(event):

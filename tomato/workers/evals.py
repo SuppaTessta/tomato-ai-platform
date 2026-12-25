@@ -17,6 +17,7 @@ asked. (SKIP LOCKED: should two runners overlap for a moment, they don't take th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import signal
@@ -141,10 +142,8 @@ async def work(stop: asyncio.Event) -> None:
                 log.warning("trying again in 2 s: %r", e)
                 worked = None
             if worked is None:
-                try:
+                with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), 2)
-                except asyncio.TimeoutError:
-                    pass
     await pool.close()
     log.info("stopped")
 

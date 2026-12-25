@@ -9,7 +9,8 @@ Google's OpenAI-compatible address) and OpenRouter.
 
 from __future__ import annotations
 
-from typing import Any, AsyncIterator
+from collections.abc import AsyncGenerator
+from typing import Any
 
 from tomato import catalog
 from tomato.providers.base import HttpProvider, ProviderError
@@ -59,7 +60,7 @@ class OpenAICompatProvider(HttpProvider):
             raise ProviderError(self.name, "reply has no choices")
         return data
 
-    async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         # include_usage asks the provider to send its token counts in a final chunk.
         payload = {**self._prepare(body), "stream": True, "stream_options": {"include_usage": True}}
         async for chunk in self._post_stream("chat/completions", payload):

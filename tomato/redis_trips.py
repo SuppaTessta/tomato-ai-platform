@@ -46,7 +46,8 @@ class SharedTrips(aioredis.Redis):
         self._readings: dict[tuple, Order] = {}       # those of them that others may join
         self._walking: set[asyncio.Task[None]] = set()
 
-    def execute_command(self, *command: Any, **options: Any) -> asyncio.Future:
+    # (A future instead of a coroutine: `await` works with both.)
+    def execute_command(self, *command: Any, **options: Any) -> asyncio.Future:  # type: ignore[override]
         """Every single command of the library comes through here."""
         loop = asyncio.get_running_loop()
         if not self._orders:

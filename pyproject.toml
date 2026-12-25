@@ -1,0 +1,39 @@
+# Settings of the tools that look after the code. They run on every push, see .github/workflows/checks.yml.
+# The libraries themselves are listed in requirements.txt.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"                                # tests may simply be "async def"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",                                   # typing mistakes, names that don't exist, things nobody uses
+    "I",                                             # imports in order
+    "B", "BLE", "PIE", "RUF",                        # typical bugs
+    "UP", "SIM", "C4", "RET",                        # there is a simpler or newer way to write this
+    "ASYNC",                                         # would block everybody else who is waiting
+    "S",                                             # security
+]
+ignore = [
+    "RUF001",                                        # letters that look like others: we handle Hindi and Bengali on purpose
+    "S101",                                          # assert: tests are made of it, elsewhere it helps the type checker
+    "S311",                                          # simple dice for pauses and samples. Keys come from `secrets`
+    "SIM108", "SIM117",                              # one long line instead of two short ones is not simpler
+    "S608",                                          # SQL built from pieces: only our own constants, values always travel as $1
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ASYNC110", "S105", "S106", "S603"]     # passwords of pretend users, waiting loops
+
+[tool.mypy]
+python_version = "3.13"
+files = ["tomato"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true

@@ -36,7 +36,8 @@ reliable it is. It is now {{now}} in India.
 async def ask(gateway: httpx.AsyncClient, control: httpx2.AsyncClient, question: str) -> dict[str, Any]:
     """{"answer", "used": [{"tool", "arguments"}], "session"}
     `control` is a connection to the control plane with the key of whoever is asking."""
-    session, used = f"ask-{uuid.uuid4()}", []
+    session = f"ask-{uuid.uuid4()}"
+    used: list[dict[str, str]] = []
     messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
     address = str(control.base_url).rstrip("/") + "/mcp"
     async with Client(streamable_http_client(address, http_client=control)) as platform:

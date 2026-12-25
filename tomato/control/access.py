@@ -40,7 +40,7 @@ def role_of(request: Request) -> Role:
     """Whose key is this? 401 if we don't know it."""
     settings = request.app.state.settings
     keys: dict[Role, str] = {}
-    if settings.admin_token and settings.admin_token != "change-me":
+    if settings.admin_token and settings.admin_token != "change-me":  # noqa: S105
         keys["admin"] = settings.admin_token
     if settings.tester_token:
         keys["tester"] = settings.tester_token

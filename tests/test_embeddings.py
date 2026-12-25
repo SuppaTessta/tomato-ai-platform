@@ -46,12 +46,12 @@ async def test_the_older_model_is_told_the_task_in_a_field():
 async def test_unusable_answers_raise(reply, status):
     e = GeminiEmbedder("secret", "gemini-embedding-2")
     pretend(e, reply, status)
-    with pytest.raises(Exception):
+    with pytest.raises((httpx.HTTPError, KeyError, ValueError)):
         await e.embed("Hi")
 
 
 async def test_the_mock_knows_common_words():
     async def closeness(a, b):
         (x, _), (y, _) = await MockEmbedder().embed(a), await MockEmbedder().embed(b)
-        return sum(p * q for p, q in zip(x, y))
+        return sum(p * q for p, q in zip(x, y, strict=True))
     assert await closeness("cancel my order", "Please cancel the order") > 0.8 > await closeness("cancel my order", "spicy pizza")

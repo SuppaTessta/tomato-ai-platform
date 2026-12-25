@@ -72,10 +72,11 @@ def candidates(requested_model: str, policy: str, providers: dict[str, Provider]
                 pinned = Target(p, m.name, pinned=True)
 
     menu = [(p, m) for p in pool.values() for m in p.config.models]
-    menu.sort(key=lambda pm: _rank(policy, *pm, latency_ms or {}))
+    menu.sort(key=lambda pm: _rank(policy, pm[0], pm[1], latency_ms or {}))
 
     chain = [pinned] if pinned else []
-    others, spares = [], []
+    others: list[Target] = []
+    spares: list[Target] = []
     for provider, model in menu:
         if pinned and (provider.name, model.name) == (pinned.provider.name, pinned.model):
             continue

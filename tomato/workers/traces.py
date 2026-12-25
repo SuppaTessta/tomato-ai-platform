@@ -95,7 +95,7 @@ class TraceFiler:
         return len(notes)
 
     async def _new(self, wait_ms: int) -> list[Note]:
-        reply = await self.redis.xreadgroup(GROUP, self.name, {STREAM: ">"}, count=BATCH, block=wait_ms)
+        reply: Any = await self.redis.xreadgroup(GROUP, self.name, {STREAM: ">"}, count=BATCH, block=wait_ms)
         if isinstance(reply, dict):              # newer redis-py versions answer with a dictionary
             reply = list(reply.items())
         return _flatten(reply[0][1]) if reply else []

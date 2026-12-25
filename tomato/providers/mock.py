@@ -11,7 +11,8 @@ import json
 import re
 import time
 import uuid
-from typing import Any, AsyncIterator
+from collections.abc import AsyncGenerator
+from typing import Any
 
 from tomato.providers.base import Provider, ProviderError, error_from_status
 
@@ -88,7 +89,7 @@ class MockProvider(Provider):
             "usage": self._usage(body, text),
         }
 
-    async def stream(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         await self._maybe_misbehave(body)
         text, tool_call = self._plan(body)
         cid, created, model = "chatcmpl-" + uuid.uuid4().hex, int(time.time()), body["model"]

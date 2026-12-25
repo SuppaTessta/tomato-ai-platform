@@ -30,8 +30,9 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
+from typing import Any, TypeVar
 
 from tomato import catalog
 from tomato.config import Settings
@@ -189,7 +190,7 @@ class Executor:
             elif done := await attempt(target):
                 return target, done[0], attempts
 
-        back_in_s, first_back = min(resting, key=lambda r: r[0], default=(None, None))
+        back_in_s, first_back = min(resting, key=lambda r: r[0], default=(0.0, None))
         if first_back and back_in_s <= self.settings.backoff_max_ms / 1000:
             skipped.append(first_back)
         for target in skipped:
@@ -203,7 +204,7 @@ class Executor:
 
         if refused is not None:
             raise ClientRequestError(refused, attempts)
-        raise AllProvidersFailed(attempts, back_in_s)
+        raise AllProvidersFailed(attempts, back_in_s if first_back else None)
 
     async def _try_provider(self, target: Target, call: Callable[[Target], Awaitable[T]],
                             attempts: list[Attempt]) -> T:
@@ -274,7 +275,7 @@ class Executor:
         return await self._run(targets, chaos, call)
 
     async def open_stream(self, targets: list[Target], chaos: set[str], body: dict[str, Any]
-                          ) -> tuple[Target, tuple[list[dict], AsyncIterator[dict]], list[Attempt]]:
+                          ) -> tuple[Target, tuple[list[dict], AsyncGenerator[dict]], list[Attempt]]:
         """Start a stream and wait for its first WORDS. Returns the chunks received so far
         plus the still-running stream.
 
@@ -282,7 +283,7 @@ class Executor:
         first send an empty "I'm starting" chunk and only then fail, so we hold everything
         back until there is something worth sending.
         """
-        async def call(t: Target) -> tuple[list[dict], AsyncIterator[dict]]:
+        async def call(t: Target) -> tuple[list[dict], AsyncGenerator[dict]]:
             limit = self._time_limit(self.settings.first_chunk_timeout_s, t, body)
             stream = t.provider.stream({**body, "model": t.model})
             early: list[dict] = []

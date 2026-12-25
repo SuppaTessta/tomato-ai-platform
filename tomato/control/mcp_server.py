@@ -15,9 +15,10 @@ tricked by it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, time, timedelta
-from typing import Any, AsyncIterator, Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException, Request
 from mcp.server import MCPServer
