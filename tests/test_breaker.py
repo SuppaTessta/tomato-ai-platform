@@ -41,10 +41,20 @@ async def test_a_healthy_provider_may_fail_now_and_then(breaker):
 
 
 async def test_a_sick_provider_is_shut_too(breaker):
-    """It accepts every call and then dies in the middle of every second answer. There are never three
-    failures in a row, but asking it does more harm than good."""
+    """Every second call fails. There are never three failures in a row, but asking it does more harm than good."""
     assert await report(breaker, "+-+-") == [False, False]
     assert await report(breaker, "+-") == [True]
+
+
+async def test_a_stream_that_breaks_off_was_no_success(breaker):
+    """Its first words counted as a success. If it dies in the middle, that is taken back. Otherwise a company that
+    breaks off every second stream looks as if two of three calls were fine, and is never given a break."""
+    opened = []
+    for _ in range(3):
+        await breaker.record_success("p")  # this stream reaches its end
+        await breaker.record_success("p")  # this one begins well ...
+        opened.append(await breaker.record_failure("p", broke_off=True))  # ... and stops in the middle
+    assert opened == [False, False, True]
 
 
 async def test_after_an_outage_everything_is_forgotten(breaker):

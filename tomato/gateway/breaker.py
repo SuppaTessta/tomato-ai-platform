@@ -84,10 +84,12 @@ class CircuitBreaker:
             log.warning("breaker admit() failed open for %s: %r", provider, e)
             return True
 
-    async def _count(self, key: str, ok: bool) -> tuple[int, int, int]:
+    async def _count(self, key: str, ok: bool, broke_off: bool = False) -> tuple[int, int, int]:
         """Notes how a call ended. Returns (failures in a row, all failures, all successes)."""
         pipe = self.redis.pipeline()
         pipe.hincrby(key, "good" if ok else "bad", 1)
+        if broke_off:
+            pipe.hincrby(key, "good", -1)
         pipe.hset(key, "row", 0) if ok else pipe.hincrby(key, "row", 1)
         pipe.expire(key, self.window_s, nx=True)  # nx: the 30 s begin with the first call
         pipe.hmget(key, "row", "bad", "good")
@@ -111,12 +113,13 @@ class CircuitBreaker:
         except Exception as e:  # noqa: BLE001
             log.warning("breaker release_probe failed for %s: %r", provider, e)
 
-    async def record_failure(self, provider: str) -> bool:
-        """Count a failure. Returns True if the breaker is now OPEN."""
+    async def record_failure(self, provider: str, broke_off: bool = False) -> bool:
+        """Count a failure. Returns True if the breaker is now OPEN. `broke_off`: a stream that died in the
+        middle. Its first words were counted as a success, and that is taken back."""
         calls_key, open_key, probe_key = self._keys(provider)
         try:
             was_probing = await self.redis.get(open_key) is not None
-            row, bad, good = await self._count(calls_key, ok=False)
+            row, bad, good = await self._count(calls_key, ok=False, broke_off=broke_off)
             down, sick = row >= self.threshold, bad >= self.threshold and bad >= good
             if was_probing or down or sick:
                 open_until = time.time() * 1000 + self.cooldown_ms

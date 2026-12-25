@@ -528,8 +528,17 @@ class ChatCall:
             # this provider just failed.
             log.warning("stream from %s broke: %r", target.label, e)
             outcome, code = 502, "stream_broken"
-            await self.state.breaker.record_failure(target.provider.name)
-            yield _sse({"error": {"message": f"{target.provider.name} failed mid-stream.", "type": "provider_error"}})
+            await self.state.breaker.record_failure(target.provider.name, broke_off=True)
+            yield _sse(
+                {
+                    "error": {
+                        "message": f"{target.provider.name} failed mid-stream.",
+                        "type": "provider_error",
+                        "param": None,
+                        "code": code,
+                    }
+                }
+            )
         finally:
             # `finally` also runs when the client hangs up half-way, so a team can't dodge its
             # budget by disconnecting early. In that case this function is being cancelled, so

@@ -163,27 +163,31 @@ async def test_pinned_provider_still_has_fallback(gateway, api_key):
     assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-a"
 
 
-@pytest.mark.parametrize("ending", [False, True])
-async def test_a_stream_must_have_an_end(gateway, api_key, monkeypatch, ending):
+@pytest.mark.parametrize(
+    ("breaks", "streams", "circuit"), [("never", 3, "closed"), ("always", 3, "open"), ("every second time", 6, "open")]
+)
+async def test_a_stream_must_have_an_end(gateway, api_key, monkeypatch, breaks, streams, circuit):
     """The connection closes in the middle of a sentence, without any error. Half an answer must not look like
     a whole one: not to the customer, not to the circuit breaker, and not to the cache."""
+    broken: list[bool] = []
 
     async def stops_talking(self, body):
+        broken.append(breaks == "always" or (breaks != "never" and len(broken) % 2 == 1))
         yield {
             "id": "x",
             "choices": [
                 {"index": 0, "delta": {"role": "assistant", "content": "Your refund is"}, "finish_reason": None}
             ],
         }
-        if ending:
+        if not broken[-1]:
             yield {"id": "x", "choices": [{"index": 0, "delta": {"content": " here."}, "finish_reason": "stop"}]}
 
     monkeypatch.setattr(MockProvider, "stream", stops_talking)
-    for _ in range(3):
+    for _ in range(streams):
         r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True), headers=auth(api_key))
-        assert ("failed mid-stream" in r.text) is not ending and r.text.endswith("data: [DONE]\n\n")
+        assert ("stream_broken" in r.text) is broken[-1] and r.text.endswith("data: [DONE]\n\n")
     health = (await gateway.get("/v1/providers/health")).json()["providers"]
-    assert {p["name"]: p["circuit"] for p in health}["mock-a"] == ("closed" if ending else "open")
+    assert {p["name"]: p["circuit"] for p in health}["mock-a"] == circuit
 
 
 async def test_hanging_up_while_still_sending_is_nobodys_fault(gateway, api_key):
