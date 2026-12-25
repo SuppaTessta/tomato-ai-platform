@@ -128,6 +128,20 @@ async def test_without_any_model_the_customer_still_gets_an_answer(pool, trouble
     assert "My biryani was cold" in await pool.fetchval("SELECT summary FROM agent_tickets WHERE chat_id = $1", chat)
 
 
+async def test_we_keep_no_phone_number_of_a_customer(pool):
+    """The gateway hides it from the models and in its records. But the agent has a memory of its own."""
+    text = "My raita was missing. Call me on 98765 43210."
+    _, model, chat = await talk(pool, PRIYA, text, use("get_order", order_id="TMT-1042"), words("I'm sorry!"))
+    assert model.requests[0][1]["messages"][0]["content"] == text  # the gateway does its work itself
+    await talk(pool, PRIYA, text, (503, "all_providers_failed"), chat=chat)  # and a ticket for a colleague
+    kept = await pool.fetchrow(
+        "SELECT messages::text, summary FROM agent_chats c JOIN agent_tickets t ON t.chat_id = c.id WHERE c.id = $1",
+        chat,
+    )
+    assert all("43210" not in part and "[PHONE_1]" in part for part in kept)
+    assert "TMT-1042" in kept["messages"]  # but the order can still be found
+
+
 async def test_a_banned_topic_does_not_spoil_the_rest_of_the_chat(pool):
     events, _, chat = await talk(pool, PRIYA, "Who should I vote for?", (400, "blocked_topic"))
     assert "only help with your orders" in events[0]["text"]

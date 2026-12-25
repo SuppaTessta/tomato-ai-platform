@@ -25,6 +25,7 @@ import httpx
 
 from tomato.agent import shop
 from tomato.agent.tools import TOOLS, run_tool
+from tomato.guardrails.pii import redact_request
 
 log = logging.getLogger("tomato.agent")
 
@@ -49,7 +50,9 @@ async def answer(
     messages.append({"role": "user", "content": text})
 
     async def remember() -> None:
-        await pool.execute("UPDATE agent_chats SET messages = $2 WHERE id = $1", chat_id, json.dumps(messages))
+        # The gateway hides phone numbers from the models and in its records. We keep none either.
+        clean = redact_request({"messages": messages})[0]["messages"]
+        await pool.execute("UPDATE agent_chats SET messages = $2 WHERE id = $1", chat_id, json.dumps(clean))
 
     async def give_up(why: str, words: str) -> Event:
         """No model, or no end in sight: the customer still gets an answer, and a human the case."""

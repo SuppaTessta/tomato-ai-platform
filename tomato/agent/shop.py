@@ -14,6 +14,8 @@ from uuid import UUID
 
 import asyncpg
 
+from tomato.guardrails.pii import Redactor
+
 MAX_AGE_HOURS = 48  # later than this, a human has to look at it
 MAX_WITHOUT_HUMAN_INR = 500  # per order
 
@@ -235,6 +237,8 @@ async def refund(
 
 async def hand_over(pool: asyncpg.Pool, chat_id: UUID, summary: str) -> dict[str, Any]:
     number = await pool.fetchval(
-        "INSERT INTO agent_tickets (chat_id, summary) VALUES ($1, $2) RETURNING id", chat_id, summary[:1000]
+        "INSERT INTO agent_tickets (chat_id, summary) VALUES ($1, $2) RETURNING id",
+        chat_id,
+        Redactor().text(summary)[:1000],  # a colleague gets the case, but no phone number lies around here
     )
     return {"ok": True, "ticket": f"T-{number}", "note": "A colleague will answer within 24 hours."}
