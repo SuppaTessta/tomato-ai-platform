@@ -167,6 +167,6 @@ def test_logs_are_cleaned_too(caplog):
 def test_a_nasty_long_text_does_not_block_the_server():
     import time
     for text in ("a" * 200_000, "9" * 200_000, "9 " * 100_000, "a@" * 100_000, "do ek " * 40_000):
-        start = time.perf_counter()
+        start = time.process_time()       # only our own calculating, however busy the computer is
         hide(text)
-        assert time.perf_counter() - start < 1.0
+        assert time.process_time() - start < 1.0
