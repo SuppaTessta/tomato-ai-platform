@@ -927,3 +927,53 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 ### D107. Small notes, and what a full disk does (changes D53)
 - A note about a request is at most 20 kB, and at most 2,000 wait. Together that fits into the 64 MB of Redis
   on the free server, which also keeps the budgets. Long texts are cut again until the note fits.
+- Records are kept for 60 days, and on the small server never more than the newest 50,000. If the disk is nearly
+  full anyway (80 MB left), new ones are thrown away. A full disk would stop Postgres, and with it everything.
+- When Redis is full, it refuses to write but still hands out notes. So the clerk must not begin by writing something,
+  or both would wait for each other for ever.
+
+### D108. Shadow tests: the last open point of the brief (replaces D82)
+- "Would a cheaper model do?" A comparison (D69) answers that with examples that we wrote ourselves. A shadow test
+  answers it with what customers really ask. After a customer has got the answer, a copy of the request goes into a
+  tray in Redis. A clerk asks the **candidate**, and a **judge** compares both answers (`workers/shadows.py`).
+- **No customer waits for it or notices it.** The gateway only drops the copy. If the clerk is slow or gone, the tray
+  throws the oldest copies away. Measured: 1.90 ms of processor time per request before, 1.91 ms now.
+- **Nothing happens twice.** If the candidate wants to use a tool, that is only written down. Otherwise a customer
+  could get two refunds.
+- **A fair judge:** the best model on the menu that is not one of the two sides, because nobody judges their own work
+  well. A coin decides whose answer it reads first, because judges like the first one a little better. It
+  doesn't learn the names.
+- The report shows who was better, time, cost and missing answers. Below 20 judged pairs it says "too little to decide".
+- What we do ourselves (topic check, cache lookup) is not counted as time of today's model, because the candidate
+  doesn't have it either.
+- It has its own team and budget (₹100 a month), so a test can't eat the money of the team that it looks at.
+- **Not copied:** requests with pictures (the judge can only read), and answers from the cache.
+- **Rejected: the cheapest model as judge** (it may know less than the ones it judges); **asking the candidate at the
+  same time as today's model** (then every customer would pay with speed for a test).
+
+### D109. What a visitor sees first
+- The first page used to be a login. Now it is a page that says what this is, shows live numbers and one real request
+  with all its steps, and a table that leads from each point of the brief to the place where one can see it.
+- **The playground:** nine experiments, one click each. Behind every answer stands what the gateway did: who answered,
+  what it cost, what was hidden, which steps took how long.
+- **The overview answers questions** instead of showing eight numbers: Is everything healthy? What will this month cost?
+  Who is close to a limit? What did the platform do for the teams?
+- **A comparison says who won, and how sure that is.** Both versions answered the same questions, so only the
+  questions count on which they differ: if a coin could easily have produced this result, the page says "not sure".
+- **Rejected: a tour with arrows and pop-ups** (everybody clicks them away); **a video** (out of date after the next change).
+
+### D110. A pretend AI company, for trying the platform without a key
+- `deploy/demo.yml` starts the container of the live server together with `tools/pretend_ai.py`, a small program that
+  speaks the real formats of Anthropic, Google and OpenRouter. One command, no key, no bill.
+- The same file runs on every push (`.github/workflows/checks.yml`): build the container, start it, take the whole tour. So
+  the first command of the README is tested every day.
+- **It can't get behind the live site by accident:** it takes only the word "pretend" as key, and the real companies
+  don't take that word. The word also stands in every id that it sends.
+- **Rejected: a switch in our settings** (somebody forgets it); **recorded answers of real models** (out of date soon,
+  and we would have to publish somebody's texts).
+
+### D111. Taking things away
+- Removed today: prices with dates, a setting for the chaos header, the third login, several answers per
+  request (`n`), a page of automatic API documentation that showed all internals. None of them was needed, and
+  every line must be understood by the one who has to repair it at night.
+- ruff and mypy check every push. mypy's first run found one real mistake; ruff formats all files the same way.

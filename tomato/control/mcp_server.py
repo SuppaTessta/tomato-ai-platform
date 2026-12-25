@@ -7,9 +7,9 @@ use our tools. Then you can simply ask it "which team spent the most yesterday?"
 Connect Claude Code with:
   claude mcp add --transport http tomato https://<address>/mcp --header "Authorization: Bearer <key>"
 
-All tools only read. The door asks for the same keys as the control room (see access.py). Texts of
-customers are not part of the answers: an assistant that reads what strangers wrote could be
-tricked by it.
+All tools only read. The door asks for the same keys as the control room (see access.py). Nothing that
+a stranger has written is part of the answers, not even the name of a team or a prompt: an assistant
+that reads "ignore your rules" somewhere could be tricked by it.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from starlette.responses import JSONResponse
 
 from tomato.budgets import IST
 from tomato.control import shadows
-from tomato.control.access import caller_of
+from tomato.control.access import ADMINS, PLATFORM, caller_of
 
 Period = Literal["today", "yesterday", "last 7 days", "last 30 days", "this month"]
 
@@ -51,6 +51,9 @@ def dates(period: Period, now: datetime | None = None) -> tuple[datetime, dateti
 
 
 _PERIOD_AND_TEAM = "created_at >= $1 AND created_at < $2 AND ($3::text IS NULL OR team_name ILIKE $3)"
+# Traces keep the name of their team, but not who made it.
+_NAME = f"""CASE WHEN team_id IN (SELECT id FROM teams WHERE owner IN ('{ADMINS}', '{PLATFORM}')) THEN team_name
+                 ELSE 'visitors, tests and deleted teams' END"""
 
 
 def build(state: Any) -> MCPServer:
@@ -67,7 +70,7 @@ def build(state: Any) -> MCPServer:
     @server.tool(annotations=look)
     async def spending(period: Period = "yesterday", by: Literal["team", "model"] = "team") -> dict[str, Any]:
         """What was spent on AI, by team or by model, most expensive first. In Indian rupees."""
-        column = {"team": "team_name", "model": "coalesce(provider || '/' || model, 'no model was asked')"}[by]
+        column = {"team": _NAME, "model": "coalesce(provider || '/' || model, 'no model was asked')"}[by]
         rows = await state.pool.fetch(
             f"""SELECT {column} AS name, sum(cost_inr)::float8 AS spent_inr, count(*) AS requests,
                        sum(prompt_tokens + completion_tokens)::bigint AS tokens
@@ -104,7 +107,7 @@ def build(state: Any) -> MCPServer:
         Teams made by automatic tests and by visitors are left out."""
         rows = await state.pool.fetch(
             """SELECT id, name, routing_policy, budget_inr::float8 AS budget_inr, blocked_topics, cache_enabled FROM teams
-               WHERE owner IN ('admin', 'platform') ORDER BY name LIMIT 200""")
+               WHERE owner IN ($1, $2) ORDER BY name LIMIT 200""", ADMINS, PLATFORM)
         out = []
         for r in rows:
             used = await state.budgets.usage(str(r["id"]))
@@ -120,7 +123,7 @@ def build(state: Any) -> MCPServer:
         to the whole story in the control room (#requests/<trace_id>)."""
         wanted = {"any": "true", "answered": "status < 400", "refused": "status BETWEEN 400 AND 498", "failed": "status >= 500"}[outcome]
         rows = await state.pool.fetch(
-            f"""SELECT id AS trace_id, created_at, team_name AS team, provider, model, status, error_code, latency_ms,
+            f"""SELECT id AS trace_id, created_at, {_NAME} AS team, provider, model, status, error_code, latency_ms,
                        cost_inr::float8 AS cost_inr, fallback, cache, prompt, prompt_version
                 FROM traces WHERE {_PERIOD_AND_TEAM} AND {wanted} ORDER BY created_at DESC LIMIT $4""",
             *dates(period), team or None, max(1, min(limit, 100)))
@@ -130,15 +133,16 @@ def build(state: Any) -> MCPServer:
     @server.tool(annotations=look)
     async def prompt_versions(name: str = "") -> dict[str, Any]:
         """Which version of each prompt is live, since when, and whether a new one is being tried on some conversations.
-        With `name`: also the history of that prompt."""
+        With `name`: also the history of that prompt. Prompts made by visitors are left out."""
         rows = await state.pool.fetch(
             """SELECT p.name, p.description, p.live_version, p.test_version, p.test_percent,
                       (SELECT max(live_at) FROM prompt_history h WHERE h.prompt = p.name) AS live_since,
                       (SELECT count(*) FROM prompt_versions v WHERE v.prompt = p.name) AS versions
-               FROM prompts p WHERE $1::text IS NULL OR p.name = $1 ORDER BY p.name LIMIT 200""", name or None)
+               FROM prompts p WHERE p.owner IN ($2, $3) AND ($1::text IS NULL OR p.name = $1) ORDER BY p.name LIMIT 200""",
+            name or None, ADMINS, PLATFORM)
         out: dict[str, Any] = {"prompts": [{**dict(r), "live_since": r["live_since"] and r["live_since"].astimezone(IST).isoformat(timespec="minutes")}
                                            for r in rows]}
-        if name:
+        if name and rows:
             out["history"] = [{"version": h["version"], "live_at": h["live_at"].astimezone(IST).isoformat(timespec="minutes")} for h in await state.pool.fetch(
                 "SELECT version, live_at FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name)]
         return out
@@ -150,7 +154,7 @@ def build(state: Any) -> MCPServer:
         how often which answer was better, and a conclusion in words. `team`: the name of one team, empty means all."""
         wanted = ("team", "status", "why", "percent", "pairs", "live", "candidate", "verdicts", "conclusion")
         return {"tests": [{"started": test["created_at"].astimezone(IST).isoformat(timespec="minutes"), **{name: test[name] for name in wanted}}
-                          for test in await shadows.reports(state.pool, team_name=team or None)]}
+                          for test in await shadows.reports(state.pool, team_name=team or None) if test["team_owner"] in (ADMINS, PLATFORM)]}
 
     return server
 

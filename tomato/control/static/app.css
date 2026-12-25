@@ -76,10 +76,6 @@ main > .group { justify-self: start; max-width: 100%; }
 .error { color: var(--bad); font-weight: 600; }
 
 /* numbers */
-.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.tile .name { color: var(--soft); font-size: 14px; }
-.tile .value { font-size: 28px; line-height: 1.2; font-weight: 700; }
-.tile .more { color: var(--soft); font-size: 13px; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; }
 .stack { display: grid; gap: 18px; align-content: start; } .stack:empty { display: none; }
 .short { height: 200px; overflow: auto; }
@@ -147,7 +143,6 @@ mark { background: light-dark(#ffd9d1, #5a2018); color: inherit; font-weight: 60
 
 /* prompts and evals */
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13.5px/1.55 ui-monospace, Consolas, monospace; background: var(--page); border-radius: 8px; padding: 12px 14px; max-height: 340px; overflow: auto; }
-.version { display: grid; gap: 10px; } .version .card-head { margin: 0; }
 .tag.live { background: var(--good); border-color: var(--good); color: var(--card); }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; } .buttons:empty { display: none; }
 .small { width: 76px; }
@@ -157,7 +152,6 @@ textarea.field { width: 100%; padding: 10px 12px; resize: vertical; }
 .ticks { display: flex; flex-wrap: wrap; gap: 6px 18px; font-weight: 400; }
 .tick { display: inline-flex; align-items: center; gap: 7px; font-weight: 400; }
 .long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; min-width: 180px; max-width: 460px; white-space: normal; }
-.wide { width: 170px; }
 a.link { text-decoration: underline; }
 
 /* shadow tests */
@@ -178,7 +172,6 @@ a.link { text-decoration: underline; }
 .ideas h2 { font-size: 13px; font-weight: 600; color: var(--soft); } .ideas button { text-align: left; font-size: 14.5px; font-weight: 550; min-height: 34px; padding: 4px 12px; justify-self: start; }
 .checks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 7px; } .checks li { display: grid; grid-template-columns: 16px 1fr; gap: 9px; } .checks .icon { margin-top: 3px; color: var(--good); }
 .say { grid-template-columns: 1fr auto; }
-.ask { gap: 0; } .ask > div > p:first-child { margin-top: 12px; font-size: 16px; }
 .line { display: flex; justify-content: space-between; gap: 12px; } .line.total { font-weight: 700; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 
 /* teams */
