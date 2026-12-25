@@ -29,9 +29,10 @@ function allRuns(page) {
   return () => { data.stop(); closePanel(); };
 }
 
-export const runTable = runs => table({ words: ["Prompt", "Compared", "Result", "Started"] }, runs.map(r => Object.assign([
-  h("span", { class: "state" }, h("b", {}, r.prompt), yours(r)), `${inWords(r.versions)} on ${r.models.length} ${r.models.length > 1 ? "models" : "model"}`,
-  h("span", { class: "state" }, inShort(r)), dated(r.created_at),
+// `named`: with the name of the prompt. On the page of one prompt everybody knows it.
+export const runTable = (runs, named = true) => table({ words: [...(named ? ["Prompt"] : []), "Compared", "Result", "Started"] }, runs.map(r => Object.assign([
+  ...(named ? [h("span", { class: "state" }, h("b", {}, r.prompt), yours(r))] : []),
+  `${inWords(r.versions)} on ${r.models.length} ${r.models.length > 1 ? "models" : "model"}`, h("span", { class: "state" }, inShort(r)), dated(r.created_at),
 ], { id: r.id })), row => { location.hash = `comparisons/${row.id}`; });
 
 const START = [{ input: "My biryani arrived cold.", check: "contains", expected: ["sorry"] }];

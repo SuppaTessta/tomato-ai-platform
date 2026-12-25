@@ -1,192 +1,176 @@
-// The prompt registry: which instructions do the apps use, and is there a better version?
-import { api, count, day, h, millis, percent, repeat, rupees, session, when } from "./dom.js";
-import { hideTip } from "./charts.js";
-import { bigText, card, closePanel, form, input, menu, note, openPanel, problem, sureButton, table, tag, ticks, topBar } from "./ui.js";
+// The prompt registry: which instructions do the apps get, since when, and what did somebody change?
+import { api, count, h, millis, percent, repeat, rupees, session } from "./dom.js";
+import { runTable } from "./evals.js";
+import { badge, bigText, card, closePanel, form, input, note, openPanel, problem, redraw, strip, sureButton, table } from "./ui.js";
+import { copyButton, dated, liveButton, newComparison, titled, yours } from "./versions.js";
 
 const go = address => { location.hash = address; };
-const NAME = { required: true, maxlength: 64, pattern: "[a-z0-9][a-z0-9._\\-]*", placeholder: "refund-agent" };
-const list = text => text.split(" ").filter(Boolean);
 
-export function prompts(page, [name]) {
-  return name ? onePrompt(page, name) : allPrompts(page);
+export function prompts(page, [name, version]) {
+  return name ? onePrompt(page, name, Number(version)) : allPrompts(page);
 }
 
 // ---------- the list ----------
 
 function allPrompts(page) {
-  const body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…"));
-  const add = () => openPanel("New prompt", form("Create prompt", {
-    name: ["Name", input("", "", NAME), "Small letters, digits and dashes. Apps use this name"],
-    description: ["What is it for?", input("", "", { maxlength: 300 })],
-    template: ["The instructions", bigText("", 12, { required: true }), "Write {{city}} where a value from the app belongs"],
-  }, async f => {
-    await api("/prompts", "POST", f);
-    go(`prompts/${f.name}`);
-  }));
-  page.replaceChildren(topBar("Prompts", session.mayEdit && h("button", { class: "go", type: "button", onclick: add }, "New prompt")), body);
-
+  const body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…")), trouble = h("div", { class: "stack" });
+  page.replaceChildren(titled("Prompts", "Instructions that apps use by their name. A new version goes live with one click, without a deploy.",
+    { controls: [session.mayEdit && h("button", { class: "go", type: "button", onclick: newPrompt }, "New prompt")] }), trouble, body);
+  let shown = false;
   const data = repeat(15, async stillWanted => {
-    const answer = await Promise.all([api("/prompts"), api("/datasets")])
-      .then(([p, d]) => [promptTable(p.prompts), datasetCard(d.datasets, data)], e => [problem(e)]);
-    if (stillWanted()) body.replaceChildren(...answer);
+    try {
+      const all = (await api("/prompts")).prompts;
+      if (!stillWanted()) return;
+      redraw(body, all.length ? h("div", { class: "card blocks" }, promptTable(all)) : note("No prompts yet. A prompt is a set of instructions that apps use by its name."));
+      redraw(trouble);
+      shown = true;
+    } catch (e) {
+      if (stillWanted()) shown ? redraw(trouble, strip(`${e.message} This list is as it was before.`)) : redraw(body, problem(e));
+    }
   });
   return () => { data.stop(); closePanel(); };
 }
 
-function promptTable(all) {
-  if (!all.length) return note("No prompts yet. A prompt is a set of instructions that apps use by its name.");
-  const rows = all.map(p => Object.assign([
-    h("b", {}, p.name), h("span", { class: "long" }, p.description || "–"), `version ${p.live_version}`,
-    p.test_version ? `version ${p.test_version} for ${p.test_percent}%` : h("span", { class: "soft" }, "no"),
-    p.live_since ? when(p.live_since) : "–", p.versions,
-  ], { id: p.name }));
-  return h("div", { class: "card" }, table(
-    { words: ["Name", "What it is for", "Live", "In a test", "Live since"], numbers: ["Versions"] }, rows, row => go(`prompts/${row.id}`)));
-}
+const promptTable = all => table({ words: ["Name", "What it is for", "Live", "In a test"], numbers: ["Versions"] },
+  [...all.filter(yours), ...all.filter(p => !yours(p))].map(p => Object.assign([
+    h("span", { class: "state" }, h("b", {}, p.name), yours(p)), h("span", { class: "long" }, p.description || "–"),
+    `Version ${p.live_version} is live since ${dated(p.live_since)}`,
+    p.test_version ? `Version ${p.test_version} gets ${p.test_percent}%` : "–", p.versions,
+  ], { id: p.name })), row => go(`prompts/${row.id}`));
 
-// ---------- datasets ----------
-
-const EXAMPLE = [{ input: "My biryani arrived cold.", check: "contains", expected: ["sorry"] }];
-
-function datasetCard(all, data) {
-  const edit = async name => {
-    const d = name ? await api(`/datasets/${name}`) : { description: "", examples: EXAMPLE };
-    const remove = name && !d.locked && h("div", {}, sureButton("Delete this dataset", "Sure?", () => api(`/datasets/${name}`, "DELETE").then(() => { closePanel(); data.now(); })));
-    openPanel(name || "New dataset", [form(session.mayEdit && !d.locked && "Save dataset", {
-      ...(!name && { name: ["Name", input("", "", { ...NAME, placeholder: "refund-cases" })] }),
-      description: ["What does it test?", input("", d.description, { maxlength: 300 })],
-      examples: ["Examples, as JSON", bigText(JSON.stringify(d.examples, null, 2), 26, { required: true, spellcheck: false, class: "field code" }),
-        "check: contains (all these words), equals, json (these values), tool (the agent uses this tool) or judge (a model decides whether the answer fits the description)"],
-    }, async f => {
-      let examples;
-      try { examples = JSON.parse(f.examples); } catch (e) { throw new Error(`This is not valid JSON. ${e.message}`); }
-      await api(`/datasets/${name || f.name}`, "PUT", { description: f.description, examples });
-      closePanel();
-      data.now();
-    }), remove]);
-  };
-  const rows = all.map(d => Object.assign([h("b", {}, d.name), h("span", { class: "long" }, d.description || "–"), d.size], { id: d.name }));
-  return card("Datasets",
-    h("p", { class: "soft" }, "Example questions with the right answers. They show whether a new version is really better."),
-    rows.length > 0 && table({ words: ["Name", "What it tests"], numbers: ["Examples"] }, rows, row => edit(row.id)),
-    session.mayEdit && h("div", { class: "after" }, h("button", { type: "button", onclick: () => edit() }, "New dataset")));
-}
+const newPrompt = () => openPanel("New prompt", form("Create prompt", {
+  name: ["Name", input("", "", { required: true, maxlength: 64, pattern: "[a-z0-9][a-z0-9._\\-]*", placeholder: "refund-agent" }), "Small letters, digits and dashes. Apps use this name"],
+  description: ["What is it for?", input("", "", { maxlength: 300 })],
+  template: ["The instructions", bigText("", 12, { required: true }), "Write {{city}} where a value from the app belongs"],
+}, async f => {
+  await api("/prompts", "POST", f);
+  go(`prompts/${f.name}`);
+}));
 
 // ---------- one prompt ----------
 
-function onePrompt(page, name) {
-  const body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…"));
-  page.replaceChildren(topBar(name, h("button", { type: "button", onclick: () => go("prompts") }, "All prompts")), body);
-  const load = async () => {
+// `wanted`: the number of the version to show, from the address. Without one: the live version.
+function onePrompt(page, name, wanted) {
+  const head = h("div", {}), body = h("div", { class: "stack" }, h("p", { class: "loading" }, "Loading…"));
+  let p = null, results = [], runs = [];
+  page.replaceChildren(head, body);
+
+  async function load() {
     try {
-      const [p, users, runs, sets, models] = await Promise.all([api(`/prompts/${name}`), api(`/prompts/${name}/results`),
-        api(`/evals?prompt=${name}`), api("/datasets"), api("/models")]);
-      hideTip();
-      body.replaceChildren(...[
-        p.description && h("p", { class: "soft" }, p.description),
-        h("div", { class: "two" },
-          h("div", { class: "stack" }, versions(p, load)),
-          h("div", { class: "stack" }, realUsers(p, users.versions), compare(p, sets.datasets, models.models, runs.runs), howToUse(p))),
-      ].filter(Boolean));
+      const [prompt, online, evals] = await Promise.all([api(`/prompts/${name}`), api(`/prompts/${name}/results`), api(`/evals?prompt=${name}`)]);
+      [p, results, runs] = [prompt, online.versions, evals.runs];
+      draw();
     } catch (e) {
-      body.replaceChildren(problem(e));
+      redraw(body, problem(e));
     }
+  }
+  const choose = version => {
+    wanted = version;
+    history.replaceState(null, "", `#prompts/${name}/${version}`); // so the address can be sent to a colleague
+    draw();
   };
+
+  const remove = () => api(`/prompts/${name}`, "DELETE").then(() => go("prompts"));
+
+  function draw() {
+    const chosen = p.versions.find(v => v.version === wanted) || p.versions.find(v => v.version === p.live_version);
+    redraw(head, titled(p.name, [`Version ${p.live_version} is live since ${dated(p.history[0].live_at)}. `, p.description], { back: ["#prompts", "All prompts"], controls: [
+      session.mayEdit && h("button", { type: "button", onclick: () => newComparison(p.name) }, "Compare versions"),
+      session.mayEdit && !p.locked && h("button", { type: "button", onclick: () => writeVersion(p, chosen, load) }, "Write a new version")] }));
+    redraw(body, h("div", { class: "two" },
+      h("div", { class: "stack" }, oneVersion(p, chosen, load), howToUse(p), !p.locked && session.mayEdit && h("div", {}, sureButton("Delete this prompt", "Apps that use it get errors. Sure?", remove))),
+      h("div", { class: "stack" }, versionList(p, chosen, choose), realUsers(p, results, load),
+        runs.length > 0 && card("Comparisons", h("div", { class: "blocks" }, runTable(runs.slice(0, 4), false))), historyOf(p))));
+  }
   load();
   return closePanel;
 }
 
-function versions(p, load) {
-  const act = (path, body) => () => api(`/prompts/${p.name}/${path}`, "POST", body).then(load);
-  const live = p.versions.find(v => v.version === p.live_version);
+const writeVersion = (p, chosen, done) => openPanel(`New version of ${p.name}`, form("Save as a new version", {
+  note: ["What is new?", input("", "", { maxlength: 300, placeholder: "Says sorry first" })],
+  template: ["The instructions", bigText(chosen.template, 24, { required: true }), "Saving does not change what apps get. You make it live afterwards"],
+}, async f => {
+  const { version } = await api(`/prompts/${p.name}/versions`, "POST", f);
+  closePanel();
+  await done();
+  go(`prompts/${p.name}/${version}`);
+}));
 
-  const one = v => {
-    const isLive = v.version === p.live_version, isTest = v.version === p.test_version;
-    const share = input("", 10, { type: "number", min: 1, max: 100, "aria-label": "Share of the conversations in percent", class: "field small" });
-    // The server refuses a version that needs a variable the apps may not send yet (409). An admin
-    // who knows better can insist.
-    const promote = () => act("live", { version: v.version })().catch(e => {
-      if (e.status !== 409) throw e;
-      const anyway = act("live", { version: v.version, force: true });
-      alertIn(buttons, e, h("button", { class: "danger", type: "button", onclick: anyway }, "Make it live anyway"));
-    });
-    const buttons = session.mayEdit && !isLive && h("div", { class: "buttons" },
-      sureButton("Make live", "Apps get this version at once. Sure?", promote, "go"),
-      isTest
-        ? h("button", { type: "button", onclick: act("test", { version: v.version, percent: 0 }) }, "End the test")
-        : [h("button", { type: "button", onclick: () => act("test", { version: v.version, percent: Number(share.value) })().catch(e => alertIn(buttons, e)) }, "Try on"),
-          share, h("span", {}, "% of the conversations")]);
-    return h("section", { class: "card version" },
-      h("div", { class: "card-head" }, h("h2", {}, `Version ${v.version}`),
-        isLive && h("span", { class: "tag live" }, "live"), isTest && tag(`in a test: ${p.test_percent}%`), h("span", { class: "soft" }, day(v.created_at))),
-      v.note && h("p", {}, v.note),
-      h("pre", {}, v.template),
-      buttons);
-  };
-
-  const write = () => openPanel(`New version of ${p.name}`, form("Save as a new version", {
-    note: ["What is new?", input("", "", { maxlength: 300, placeholder: "Says sorry first" })],
-    template: ["The instructions", bigText(live.template, 24, { required: true }), "Saving doesn't change what apps get. You make it live afterwards"],
-  }, async f => {
-    await api(`/prompts/${p.name}/versions`, "POST", f);
-    closePanel();
-    load();
-  }));
-  const top = p.locked && session.mayEdit
-    ? h("p", { class: "soft" }, "This prompt does not belong to you. You can compare its versions, but to change it, make a copy of your own.")
-    : session.mayEdit && h("div", {}, h("button", { type: "button", onclick: write }, "Write a new version"));
-  const remove = !p.locked && h("div", {}, sureButton("Delete this prompt", "Apps that use it get errors. Sure?", () => api(`/prompts/${p.name}`, "DELETE").then(() => go("prompts"))));
-  return [top, p.versions.map(one), remove];
+// All versions, the newest first. A click shows one of them at the left.
+function versionList(p, chosen, choose) {
+  return card("Versions", h("div", { class: "versions" }, p.versions.map(v =>
+    h("button", { type: "button", "aria-current": v === chosen ? "true" : null, onclick: () => choose(v.version) },
+      h("span", { class: "state" }, h("b", {}, `Version ${v.version}`), v.version === p.live_version && badge("good", "live", "check"),
+        v.version === p.test_version && badge("info", `in a test: ${p.test_percent}%`)),
+      h("span", { class: "fine" }, `Written ${dated(v.created_at)}${v.note ? `: ${v.note}` : ""}`)))));
 }
 
-const alertIn = (place, error, ...more) => {
-  place.parentElement.querySelector(".error")?.remove();
-  place.after(h("div", { class: "error" }, h("p", {}, error.message), more));
-};
-
-function realUsers(p, rows) {
-  const text = "The last 7 days. Test runs don't count.";
-  if (!rows.length) return card("With real users", h("p", { class: "soft" }, "No app has used this prompt in the last 7 days."));
-  const cells = rows.map(r => [
-    `version ${r.version}${r.version === p.live_version ? " (live)" : ""}`, count(r.requests), percent(r.requests ? r.errors / r.requests : null),
-    millis(r.p50_ms), rupees(r.cost_inr * 1000), r.thumbs_up + r.thumbs_down ? `${r.thumbs_up} of ${r.thumbs_up + r.thumbs_down}` : "–"]);
-  return card("With real users", h("p", { class: "soft" }, text),
-    table({ words: ["Version"], numbers: ["Requests", "Errors", "p50", "Cost of 1,000", "Thumbs up"] }, cells));
+// The text of one version. If it is not the live one: what is different, and what one can do with it.
+function oneVersion(p, v, load) {
+  const live = p.versions.find(x => x.version === p.live_version);
+  if (v === live) {
+    return card(`Version ${v.version}: this is what apps get`, h("pre", { tabindex: 0 }, v.template),
+      p.locked && session.mayEdit && h("div", { class: "next after" }, copyButton(p.name), h("p", { class: "soft" }, "This prompt is not yours. In a copy you can change everything.")));
+  }
+  const lines = changes(live.template, v.template), changed = lines.filter(([sign]) => sign !== " ").length;
+  return card(`Version ${v.version}, compared with the live version ${live.version}`,
+    h("p", { class: "soft" }, changed ? "Lines with + are new, lines with − are gone." : "Both have the same text."),
+    h("pre", { class: "diff", tabindex: 0 }, lines.map(([sign, line]) => h("span", { class: { "+": "new", "−": "gone" }[sign] }, `${sign} ${line}\n`))),
+    p.locked ? session.mayEdit && h("div", { class: "next after" }, copyButton(p.name), h("p", { class: "soft" }, "This prompt is not yours. In a copy you can make this version live."))
+      : session.mayEdit && h("div", { class: "next after" }, liveButton(p.name, v.version, load), tryOut(p, v, load)));
 }
 
-function compare(p, sets, models, runs) {
-  // Ticked at first: the newest two versions, and the first model of two different companies.
-  const company = m => m.split("/")[0];
-  const twoCompanies = models.filter((m, i) => models.findIndex(x => company(x) === company(m)) === i).slice(0, 2);
-  const numbers = p.versions.map(v => [String(v.version), `Version ${v.version}`]);
-  const start = session.mayEdit && sets.length > 0 && form("Start the comparison", {
-    dataset: ["Examples", menu("", sets.map(d => [d.name, `${d.name} (${d.size})`]))],
-    versions: ["Versions", ticks(numbers, numbers.slice(0, 2).map(([n]) => n))],
-    models: ["Models", ticks(models.map(m => [m, m]), twoCompanies)],
-  }, async f => {
-    const run = await api("/evals", "POST", { prompt: p.name, dataset: f.dataset, versions: list(f.versions).map(Number), models: list(f.models) });
-    go(`comparisons/${run.id}`);
-  });
-  const rows = runs.map(r => Object.assign([when(r.created_at), r.dataset, r.versions.map(v => `v${v}`).join(", "), status(r)], { id: r.id }));
-  return card("Compare on examples",
-    h("p", { class: "soft" }, "Asks every example with every version on every model, and counts the right answers."),
-    start || (session.mayEdit && h("p", {}, "There are no examples yet. Create a dataset on the page “Prompts” first.")),
-    rows.length > 0 && h("div", { class: "after" }, table({ words: ["Started", "Examples", "Versions", "Result"] }, rows, row => go(`comparisons/${row.id}`))));
+// Gives this version to some of the conversations, to see how it does with real users.
+function tryOut(p, v, load) {
+  const share = input("", v.version === p.test_version ? p.test_percent : 10, { type: "number", min: 1, max: 100, "aria-label": "Share of the conversations in percent", class: "field small" });
+  const complaint = h("p", { class: "error", role: "alert" });
+  const start = () => api(`/prompts/${p.name}/test`, "POST", { version: v.version, percent: Number(share.value) }).then(load, e => { complaint.textContent = e.message; });
+  return h("div", { class: "buttons" }, h("button", { type: "button", onclick: start }, "Try it on"), share, "% of the conversations", complaint);
 }
+
+// ---------- what is different? ----------
+
+// Compares two texts line by line: [" ", line] is in both, ["−", line] only in the old one, ["+", line] only in the new one.
+// same[i][j] = how many lines old[i...] and fresh[j...] have in common, in the same order. We fill it from the end to the
+// start, and then walk through it from the start: always in the direction where more common lines are left.
+function changes(before, after) {
+  const old = before.split("\n"), fresh = after.split("\n"), out = [];
+  const same = Array.from({ length: old.length + 1 }, () => Array(fresh.length + 1).fill(0));
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = fresh.length - 1; j >= 0; j--) same[i][j] = old[i] === fresh[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  }
+  let i = 0, j = 0;
+  while (i < old.length || j < fresh.length) {
+    if (i < old.length && old[i] === fresh[j]) { out.push([" ", old[i]]); i++; j++; }
+    else if (j === fresh.length || (i < old.length && same[i + 1][j] >= same[i][j + 1])) out.push(["−", old[i++]]);
+    else out.push(["+", fresh[j++]]);
+  }
+  return out;
+}
+
+// ---------- how it does, and what happened ----------
+
+function realUsers(p, rows, load) {
+  const end = () => api(`/prompts/${p.name}/test`, "POST", { version: p.test_version, percent: 0 }).then(load);
+  const test = p.test_version && [
+    h("div", { class: "split", "aria-hidden": "true" }, h("i", { style: { flexGrow: 100 - p.test_percent } }), h("i", { class: "test", style: { flexGrow: p.test_percent } })),
+    h("div", { class: "line" }, h("span", {}, `Version ${p.live_version}: ${100 - p.test_percent}% of the conversations`), h("span", {}, `Version ${p.test_version}: ${p.test_percent}%`))];
+  const thumbs = r => (r.thumbs_up + r.thumbs_down ? `${r.thumbs_up} of ${r.thumbs_up + r.thumbs_down}` : "–");
+  return card("With real users", test, h("p", { class: test ? "soft after" : "soft" }, rows.length ? "The last 7 days, without comparisons." : "No app has used this prompt in the last 7 days."),
+    rows.length > 0 && h("div", { class: "blocks" }, table({ words: ["Version"], numbers: ["Requests", "Errors", "p50", "Cost of 1,000", "Thumbs up"] }, rows.map(r => [
+      `Version ${r.version}`, count(r.requests), percent(r.requests ? r.errors / r.requests : null), millis(r.p50_ms), rupees(r.cost_inr * 1000), thumbs(r)]))),
+    test && !p.locked && session.mayEdit && h("div", { class: "after" }, sureButton("End the test", "All apps get the live version again. Sure?", end, "")));
+}
+
+const WHO = { admin: "by an admin", platform: "by the platform, at its first start" };
+const by = who => (who ? `, ${who === session.team ? "by you" : WHO[who] || "by a visitor"}` : ""); // nobody: from before we wrote it down
+const historyOf = p => card("What was live when?",
+  h("ul", { class: "rows history" }, p.history.map(x => h("li", {}, h("b", {}, dated(x.live_at)), ` version ${x.version} went live${by(x.who)}`))),
+  p.copied_from && h("p", { class: "fine after" }, "A copy of ", h("a", { href: `#prompts/${p.copied_from}` }, p.copied_from)));
 
 function howToUse(p) {
-  const variables = Object.fromEntries((p.versions.find(v => v.version === p.live_version)?.variables || []).map(v => [v, "…"]));
-  const wish = { id: p.name, ...(Object.keys(variables).length && { variables }) };
-  return card("How an app uses it", h("pre", {}, JSON.stringify({ model: "auto", prompt: wish, messages: [{ role: "user", content: "…" }] }, null, 2)));
-}
-
-// ---------- shared with the page of one test run ----------
-
-export const accuracy = s => (s.answered ? s.passed / s.answered : null);
-export function status(run) {
-  if (run.status === "waiting") return "waiting";
-  if (run.status === "running") return `${run.done} of ${run.total}`;
-  if (run.status === "stopped") return "stopped";
-  const best = [...run.scores].sort((a, b) => (accuracy(b) ?? -1) - (accuracy(a) ?? -1))[0];
-  return best && accuracy(best) !== null ? `best: version ${best.version}, ${percent(accuracy(best))}` : "no answers";
+  const names = p.versions.find(v => v.version === p.live_version).variables;
+  const wish = { id: p.name, ...(names.length && { variables: Object.fromEntries(names.map(name => [name, "…"])) }) };
+  return h("details", { class: "card more" }, h("summary", {}, "How an app uses it"),
+    h("pre", { class: "after", tabindex: 0 }, JSON.stringify({ model: "auto", prompt: wish, messages: [{ role: "user", content: "…" }] }, null, 2)));
 }
