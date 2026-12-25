@@ -49,10 +49,12 @@ _deadline: ContextVar[float] = ContextVar("deadline")
 
 def _on_time(rule: Callable) -> Callable:
     """Every rule of a schema looks at the clock before it starts."""
+
     def run(validator: Any, value: Any, instance: Any, schema: Any) -> Iterator[ValidationError]:
         if time.monotonic() > _deadline.get():
             raise TooSlow
         yield from rule(validator, value, instance, schema) or ()
+
     return run
 
 
@@ -63,8 +65,10 @@ def _pattern(validator: Any, pattern: str, instance: Any, schema: Any) -> Iterat
         yield ValidationError(f"{instance!r} does not match {pattern!r}")
 
 
-_Checker = extend(Draft202012Validator, {name: _on_time(rule) for name, rule in
-                                         {**Draft202012Validator.VALIDATORS, "pattern": _pattern}.items()})
+_Checker = extend(
+    Draft202012Validator,
+    {name: _on_time(rule) for name, rule in {**Draft202012Validator.VALIDATORS, "pattern": _pattern}.items()},
+)
 
 
 def _keys_and_texts(schema: Any) -> Iterator[tuple[str, str]]:
@@ -80,7 +84,7 @@ def _keys_and_texts(schema: Any) -> Iterator[tuple[str, str]]:
 
 
 def _refuse_constant(name: str) -> None:
-    raise ValueError(f"{name} is not allowed in JSON")       # Python would accept NaN; JSON doesn't
+    raise ValueError(f"{name} is not allowed in JSON")  # Python would accept NaN; JSON doesn't
 
 
 def find_json(reply: str) -> tuple[str, Any]:
@@ -93,7 +97,7 @@ def find_json(reply: str) -> tuple[str, Any]:
     starts = [i for i in (reply.find("{"), reply.find("[")) if i >= 0]
     end = max(reply.rfind("}"), reply.rfind("]"))
     if starts and end > min(starts):
-        candidates.append(reply[min(starts):end + 1])
+        candidates.append(reply[min(starts) : end + 1])
     first_error: ValueError | None = None
     for text in candidates:
         try:
@@ -129,7 +133,7 @@ class OutputFormat:
             raise BadFormat("'response_format.json_schema.schema' must be a JSON Schema object.")
         if len(json.dumps(schema)) > MAX_SCHEMA_CHARS:
             raise BadFormat(f"The JSON Schema is too long (over {MAX_SCHEMA_CHARS} characters).")
-        if '"patternProperties"' in json.dumps(schema):       # names can't get a time limit
+        if '"patternProperties"' in json.dumps(schema):  # names can't get a time limit
             raise BadFormat("'patternProperties' is not supported.")
         try:
             for key, text in _keys_and_texts(schema):
@@ -163,9 +167,16 @@ class OutputFormat:
     @staticmethod
     def ask_again(messages: list[Any], reply: str | None, problems: list[str]) -> list[Any]:
         """The conversation for the one repair attempt."""
-        return [*messages, {"role": "assistant", "content": reply or "(empty)"}, {"role": "user", "content":
-                "Your reply does not have the required format. Problems:\n- " + "\n- ".join(problems) +
-                "\nSend the corrected JSON, complete, and nothing else."}]
+        return [
+            *messages,
+            {"role": "assistant", "content": reply or "(empty)"},
+            {
+                "role": "user",
+                "content": "Your reply does not have the required format. Problems:\n- "
+                + "\n- ".join(problems)
+                + "\nSend the corrected JSON, complete, and nothing else.",
+            },
+        ]
 
     # ---- the check ----
 

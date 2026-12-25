@@ -77,13 +77,15 @@ async def lifespan(app: FastAPI):
     # Redis normally answers in under a millisecond. If it takes longer than
     # half a second something is wrong, so give up and "fail open" (see
     # breaker.py and limits.py) instead of making every LLM call wait.
-    app.state.redis = SharedTrips.from_url(settings.redis_url, decode_responses=True,
-                                           socket_timeout=0.5, socket_connect_timeout=0.5, max_connections=1000)
+    app.state.redis = SharedTrips.from_url(
+        settings.redis_url, decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.5, max_connections=1000
+    )
     app.state.providers = build_providers(settings)
     if pretend := [p.name for p in app.state.providers.values() if p.config.is_pretend]:
         log.warning("PRETEND AI: there is no real model behind %s", ", ".join(pretend))
-    app.state.breaker = CircuitBreaker(app.state.redis, settings.cb_failure_threshold,
-                                       settings.cb_window_s, settings.cb_cooldown_ms)
+    app.state.breaker = CircuitBreaker(
+        app.state.redis, settings.cb_failure_threshold, settings.cb_window_s, settings.cb_cooldown_ms
+    )
     app.state.rests = RestingModels(app.state.redis)
     app.state.lookout = Lookout(app.state.redis, app.state.providers)
     app.state.cards = Cards(app.state.pool, app.state.redis)
@@ -116,15 +118,24 @@ async def lifespan(app: FastAPI):
 async def no_such_address(request: Request, e: Exception) -> JSONResponse:
     """Wrong path or method. In the same shape as all other errors, because the reader is a program."""
     assert isinstance(e, HTTPException)
-    return openai_error(e.status_code, f"There is no {request.method} {request.url.path}. To talk to a model: "
-                        "POST /v1/chat/completions", "invalid_request_error", "unknown_url", dict(e.headers or {}))
+    return openai_error(
+        e.status_code,
+        f"There is no {request.method} {request.url.path}. To talk to a model: POST /v1/chat/completions",
+        "invalid_request_error",
+        "unknown_url",
+        dict(e.headers or {}),
+    )
 
 
 async def crashed(_: Request, e: Exception) -> JSONResponse:
     return our_fault(e).response({})
 
 
-app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan, exception_handlers={HTTPException: no_such_address, Exception: crashed})
+app = FastAPI(
+    title="Tomato AI Gateway",
+    lifespan=lifespan,
+    exception_handlers={HTTPException: no_such_address, Exception: crashed},
+)
 
 
 @app.get("/healthz")
@@ -137,20 +148,27 @@ async def usage(request: Request):
     """What this team has used so far this month, and its limits."""
     team, _ = await request.app.state.cards.find(request, fresh=True)
     if team is None:
-        return openai_error(401, "Missing or invalid API key.", "invalid_request_error",
-                            "invalid_api_key")
+        return openai_error(401, "Missing or invalid API key.", "invalid_request_error", "invalid_api_key")
     try:
         used = await request.app.state.budgets.usage(str(team["team_id"]))
     except Exception:  # noqa: BLE001
         return openai_error(503, "Usage numbers are temporarily unavailable.", "server_error")
     return {
-        "team": team["team_name"], "period": used.period, "requests": used.requests,
-        "prompt_tokens": used.prompt_tokens, "completion_tokens": used.completion_tokens,
-        "total_tokens": used.tokens, "spent_inr": round(used.spent_inr, 6),
+        "team": team["team_name"],
+        "period": used.period,
+        "requests": used.requests,
+        "prompt_tokens": used.prompt_tokens,
+        "completion_tokens": used.completion_tokens,
+        "total_tokens": used.tokens,
+        "spent_inr": round(used.spent_inr, 6),
         "budget_inr": float(team["budget_inr"]) if team["budget_inr"] is not None else None,
-        "token_budget": team["token_budget"], "rpm": team["rpm"],
-        "cache": {"lookups": used.cache_lookups, "hits": used.cache_hits,
-                  "hit_rate": round(used.cache_hits / used.cache_lookups, 4) if used.cache_lookups else None},
+        "token_budget": team["token_budget"],
+        "rpm": team["rpm"],
+        "cache": {
+            "lookups": used.cache_lookups,
+            "hits": used.cache_hits,
+            "hit_rate": round(used.cache_hits / used.cache_lookups, 4) if used.cache_lookups else None,
+        },
     }
 
 
@@ -167,12 +185,16 @@ async def feedback(request: Request):
     except (ValueError, KeyError, TypeError):
         trace_id, good = None, None
     if trace_id is None or not isinstance(good, bool):
-        return openai_error(400, "Send {\"trace_id\": \"...\", \"good\": true or false}.", "invalid_request_error")
+        return openai_error(400, 'Send {"trace_id": "...", "good": true or false}.', "invalid_request_error")
     # The trace itself may still be on its way to the database. So we store the team, too, and
     # reports only count feedback that comes from the team the trace belongs to.
     await request.app.state.pool.execute(
         """INSERT INTO feedback (trace_id, team_id, good) VALUES ($1, $2, $3)
-           ON CONFLICT (trace_id, team_id) DO UPDATE SET good = excluded.good""", trace_id, team["team_id"], good)
+           ON CONFLICT (trace_id, team_id) DO UPDATE SET good = excluded.good""",
+        trace_id,
+        team["team_id"],
+        good,
+    )
     return {"status": "ok"}
 
 
@@ -191,21 +213,38 @@ async def list_models(request: Request):
 @app.get("/v1/models/{name:path}")
 async def one_model(request: Request, name: str):
     found = [m for m in _menu(request) if m["id"] == name]
-    return found[0] if found else openai_error(404, f"There is no model '{name}' here.", "invalid_request_error", "model_not_found",
-                                               param="model")
+    return (
+        found[0]
+        if found
+        else openai_error(
+            404, f"There is no model '{name}' here.", "invalid_request_error", "model_not_found", param="model"
+        )
+    )
 
 
 @app.get("/v1/providers/health")
 async def providers_health(request: Request):
     providers = request.app.state.providers
-    look, medians = await asyncio.gather(request.app.state.lookout.look(),
-                                         request.app.state.latency.medians(all_models(providers)))
-    return {"providers": [
-        {"name": n, "circuit": CircuitBreaker.state(look.open_until.get(n)),
-         "models": [{"name": m.name, "median_latency_ms": medians.get(f"{n}/{m.name}"),
-                     "resting_s": math.ceil(look.seconds_to_rest(f"{n}/{m.name}"))}
-                    for m in p.config.models]}
-        for n, p in providers.items()]}
+    look, medians = await asyncio.gather(
+        request.app.state.lookout.look(), request.app.state.latency.medians(all_models(providers))
+    )
+    return {
+        "providers": [
+            {
+                "name": n,
+                "circuit": CircuitBreaker.state(look.open_until.get(n)),
+                "models": [
+                    {
+                        "name": m.name,
+                        "median_latency_ms": medians.get(f"{n}/{m.name}"),
+                        "resting_s": math.ceil(look.seconds_to_rest(f"{n}/{m.name}")),
+                    }
+                    for m in p.config.models
+                ],
+            }
+            for n, p in providers.items()
+        ]
+    }
 
 
 @app.post("/v1/chat/completions")

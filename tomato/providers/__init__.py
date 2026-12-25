@@ -18,10 +18,7 @@ ADAPTERS: dict[str, Callable[[ProviderConfig], Provider]] = {
 def build_providers(settings: Settings) -> dict[str, Provider]:
     """Return {"gemini": <adapter>, "anthropic": <adapter>, ...} for every
     provider that has a key configured."""
-    return {
-        cfg.name: ADAPTERS[cfg.kind](cfg)
-        for cfg in settings.providers()
-    }
+    return {cfg.name: ADAPTERS[cfg.kind](cfg) for cfg in settings.providers()}
 
 
 __all__ = ["Provider", "ProviderError", "build_providers"]

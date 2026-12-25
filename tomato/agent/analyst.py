@@ -41,15 +41,31 @@ async def ask(gateway: httpx.AsyncClient, control: httpx2.AsyncClient, question:
     messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
     address = str(control.base_url).rstrip("/") + "/mcp"
     async with Client(streamable_http_client(address, http_client=control)) as platform:
-        tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.input_schema}}
-                 for t in (await platform.list_tools()).tools]
+        tools = [
+            {
+                "type": "function",
+                "function": {"name": t.name, "description": t.description, "parameters": t.input_schema},
+            }
+            for t in (await platform.list_tools()).tools
+        ]
         for _ in range(MAX_ROUNDS):
-            r = await gateway.post("/v1/chat/completions", headers={"X-Tomato-Session": session}, json={
-                "model": "auto", "tools": tools, "messages": messages,
-                "prompt": {"id": PROMPT, "variables": {"now": f"{datetime.now(IST):%A, %d %B %Y, %H:%M}"}}})
+            r = await gateway.post(
+                "/v1/chat/completions",
+                headers={"X-Tomato-Session": session},
+                json={
+                    "model": "auto",
+                    "tools": tools,
+                    "messages": messages,
+                    "prompt": {"id": PROMPT, "variables": {"now": f"{datetime.now(IST):%A, %d %B %Y, %H:%M}"}},
+                },
+            )
             if r.status_code != 200:
                 log.warning("the gateway refused: %s %s", r.status_code, r.text[:200])
-                return {"answer": "I can't answer right now. Please try again in a minute.", "used": used, "session": session}
+                return {
+                    "answer": "I can't answer right now. Please try again in a minute.",
+                    "used": used,
+                    "session": session,
+                }
             message = r.json()["choices"][0]["message"]
             messages.append({k: v for k, v in message.items() if k in ("role", "content", "tool_calls") and v})
             if not message.get("tool_calls"):
@@ -59,9 +75,9 @@ async def ask(gateway: httpx.AsyncClient, control: httpx2.AsyncClient, question:
                 try:
                     result = await platform.call_tool(name, json.loads(given or "{}"))
                     text = "\n".join(c.text for c in result.content if c.type == "text")
-                    if not result.is_error:      # unknown tool, wrong arguments: the model reads why and tries again
+                    if not result.is_error:  # unknown tool, wrong arguments: the model reads why and tries again
                         used.append({"tool": name, "arguments": given})
-                except ValueError as e:          # the model wrote broken JSON
+                except ValueError as e:  # the model wrote broken JSON
                     text = f"The arguments are not valid JSON: {e}"
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": text[:20_000]})
     return {"answer": "I could not find the answer.", "used": used, "session": session}

@@ -28,10 +28,19 @@ CLAUDE_SHUT = {"X-Tomato-Chaos": "fail-provider=anthropic"}
 
 def busy(wait: str = "34.07s") -> httpx.Response:
     """What Google really answers, shortened."""
-    return httpx.Response(429, json=[{"error": {
-        "code": 429, "status": "RESOURCE_EXHAUSTED",
-        "message": f"You exceeded your current quota.\n* Quota exceeded, limit: 15, model: {OLD}\nPlease retry in {wait}.",
-        "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": wait}]}}])
+    return httpx.Response(
+        429,
+        json=[
+            {
+                "error": {
+                    "code": 429,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": f"You exceeded your current quota.\n* Quota exceeded, limit: 15, model: {OLD}\nPlease retry in {wait}.",
+                    "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": wait}],
+                }
+            }
+        ],
+    )
 
 
 def gemini(**models):
@@ -41,6 +50,7 @@ def gemini(**models):
     def answer(request: httpx.Request) -> httpx.Response:
         reply = by_name[json.loads(request.content)["model"]]
         return reply(request) if callable(reply) else reply
+
     return answer
 
 
@@ -48,10 +58,17 @@ async def ask(gateway, key, **headers):
     return await gateway.post("/v1/chat/completions", json=chat("hi"), headers={**auth(key), **CLAUDE_SHUT, **headers})
 
 
-@pytest.mark.parametrize("body, header, wait", [
-    ('{"retryDelay": "34s"}', None, 34), ("Please retry in 1m2.5s.", None, 62.5), ("Please retry in 2h1m.", None, 7260),
-    ("Please retry in 250ms.", None, 0.25), ("slow down", None, None), ("Please retry in 34s.", "2", 2),
-])
+@pytest.mark.parametrize(
+    "body, header, wait",
+    [
+        ('{"retryDelay": "34s"}', None, 34),
+        ("Please retry in 1m2.5s.", None, 62.5),
+        ("Please retry in 2h1m.", None, 7260),
+        ("Please retry in 250ms.", None, 0.25),
+        ("slow down", None, None),
+        ("Please retry in 34s.", "2", 2),
+    ],
+)
 def test_how_long_should_we_wait(body, header, wait):
     assert error_from_status("gemini", 429, body, header).retry_after_s == wait
 
@@ -72,7 +89,7 @@ async def test_after_its_rest_the_model_is_asked_again(gateway, api_key, real_ad
     real_adapters(anthropic=claude_reply, gemini=gemini(old=lambda r: busy("2.3s") if busy_now else OK(r)))
     assert (await ask(gateway, api_key)).headers["x-tomato-model"] == NEW
     busy_now = False
-    assert (await ask(gateway, api_key)).headers["x-tomato-model"] == NEW        # still resting
+    assert (await ask(gateway, api_key)).headers["x-tomato-model"] == NEW  # still resting
     await asyncio.sleep(2.4)
     assert (await ask(gateway, api_key)).headers["x-tomato-model"] == OLD
 

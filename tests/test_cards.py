@@ -31,13 +31,22 @@ def asked(gateway, monkeypatch):
 
 
 async def crowd(gateway, *keys, **headers):
-    return await asyncio.gather(*(gateway.post("/v1/chat/completions", json=chat(f"hi {i}"), headers=auth(k) | headers)
-                                  for i, k in enumerate(keys)))
+    return await asyncio.gather(
+        *(
+            gateway.post("/v1/chat/completions", json=chat(f"hi {i}"), headers=auth(k) | headers)
+            for i, k in enumerate(keys)
+        )
+    )
 
 
 async def make_team(control, **settings):
-    made = (await control.post("/api/admin/teams", json={"name": f"t-{id(settings)}-{asyncio.get_running_loop().time()}", **settings},
-                               headers=ADMIN)).json()
+    made = (
+        await control.post(
+            "/api/admin/teams",
+            json={"name": f"t-{id(settings)}-{asyncio.get_running_loop().time()}", **settings},
+            headers=ADMIN,
+        )
+    ).json()
     return made["api_key"], made["team"]
 
 
@@ -87,10 +96,20 @@ async def test_every_change_in_the_control_room_is_announced(gateway, control):
     redis = gateway_app.state.redis
     _, team = await make_team(control)
     base, key = f"/api/admin/teams/{team['id']}", f"/api/admin/keys/{team['keys'][0]['id']}"
-    changes = [("PATCH", base, {"budget_inr": 5}), ("PATCH", key, {"rpm": 5}), ("PUT", base + "/routes/r", {"policy": "cheapest"}),
-               ("DELETE", base + "/routes/r", None), ("DELETE", key, None), ("DELETE", base, None)]
+    changes = [
+        ("PATCH", base, {"budget_inr": 5}),
+        ("PATCH", key, {"rpm": 5}),
+        ("PUT", base + "/routes/r", {"policy": "cheapest"}),
+        ("DELETE", base + "/routes/r", None),
+        ("DELETE", key, None),
+        ("DELETE", base, None),
+    ]
     # A new team or key was never known before, and the answers in the cache are not part of a card.
-    harmless = {("POST", "/api/admin/teams"), ("POST", "/api/admin/teams/{team_id}/keys"), ("DELETE", "/api/admin/teams/{team_id}/cache")}
+    harmless = {
+        ("POST", "/api/admin/teams"),
+        ("POST", "/api/admin/teams/{team_id}/keys"),
+        ("DELETE", "/api/admin/teams/{team_id}/cache"),
+    }
     all_changes = {(m, r.path) for r in router.routes for m in r.methods if m != "GET"}
     assert len(all_changes - harmless) == len(changes)
     for method, path, body in changes:
@@ -103,7 +122,7 @@ async def test_a_change_during_the_question_is_noticed_at_the_next_request(gatew
     key, team = await make_team(control, rpm=5)
     pool, real = gateway_app.state.pool, gateway_app.state.pool.fetchrow
 
-    async def slow(*args):                        # the answer is on its way, and out of date when it arrives
+    async def slow(*args):  # the answer is on its way, and out of date when it arrives
         row = await real(*args)
         await control.patch(f"/api/admin/keys/{team['keys'][0]['id']}", json={"rpm": 9}, headers=ADMIN)
         monkeypatch.setattr(gateway_app.state.cards, "pool", pool)
@@ -138,8 +157,10 @@ async def test_without_postgres_the_teams_we_know_are_still_served(gateway, cont
     monkeypatch.setattr(gateway_app.state.cards, "_ask_postgres", dead)
     monkeypatch.setattr(cards_module, "REMEMBER_S", 0)
     assert (await crowd(gateway, api_key))[0].status_code == 200
-    r = (await crowd(gateway, stranger))[0]                # whoever we don't know has to wait
-    assert r.status_code == 503 and r.json()["error"]["code"] == "database_unavailable" and r.headers["retry-after"] == "5"
+    r = (await crowd(gateway, stranger))[0]  # whoever we don't know has to wait
+    assert (
+        r.status_code == 503 and r.json()["error"]["code"] == "database_unavailable" and r.headers["retry-after"] == "5"
+    )
 
 
 async def test_a_postgres_that_hangs_costs_one_customer_three_seconds_not_all(gateway, api_key, monkeypatch):
@@ -149,12 +170,12 @@ async def test_a_postgres_that_hangs_costs_one_customer_three_seconds_not_all(ga
     async def hangs(key):
         asked.append(key)
         await asyncio.sleep(0.05)
-        raise TimeoutError                                 # what asyncpg says after `patience_s` (db.py)
+        raise TimeoutError  # what asyncpg says after `patience_s` (db.py)
 
     cards = gateway_app.state.cards
     monkeypatch.setattr(cards, "_ask_postgres", hangs)
-    (key, (edition, _, team)), = cards._known.items()
-    cards._known[key] = (edition, -1e9, team)              # we have known this team for too long: ask again
+    ((key, (edition, _, team)),) = cards._known.items()
+    cards._known[key] = (edition, -1e9, team)  # we have known this team for too long: ask again
     for _ in range(3):
         assert (await crowd(gateway, api_key))[0].status_code == 200
     assert len(asked) == 1
@@ -195,7 +216,7 @@ async def test_a_failed_question_is_not_remembered(gateway, api_key, monkeypatch
 
 async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
     """Counting, budget, edition, resting models and circuits: everything travels together."""
-    await crowd(gateway, api_key)                 # now the key is known
+    await crowd(gateway, api_key)  # now the key is known
     await all_done(gateway_app.state.background)
     trips, walk = [], type(gateway_app.state.redis)._walk
 
@@ -213,4 +234,10 @@ async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
 
     monkeypatch.setattr(provider, "chat", noting)
     assert (await crowd(gateway, api_key))[0].status_code == 200
-    assert before == [1] and sorted(trips[0]) == ["GET", "HMGET", "HMGET", "HMGET", "MGET"]      # this key has no rate limit
+    assert before == [1] and sorted(trips[0]) == [
+        "GET",
+        "HMGET",
+        "HMGET",
+        "HMGET",
+        "MGET",
+    ]  # this key has no rate limit

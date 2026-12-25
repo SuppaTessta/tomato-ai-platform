@@ -16,8 +16,8 @@ import redis.asyncio as aioredis
 
 log = logging.getLogger("tomato.budgets")
 
-IST = ZoneInfo("Asia/Kolkata")   # Tomato is an Indian company: months start at midnight IST
-MICRO = 1_000_000                # money is stored as whole micro-rupees (see BudgetTracker)
+IST = ZoneInfo("Asia/Kolkata")  # Tomato is an Indian company: months start at midnight IST
+MICRO = 1_000_000  # money is stored as whole micro-rupees (see BudgetTracker)
 
 
 def current_period() -> str:
@@ -63,8 +63,8 @@ class BudgetTracker:
 
     def __init__(self, redis: aioredis.Redis, platform_budget_inr: float = 0, strangers_day_inr: float = 0):
         self.redis = redis
-        self.platform_budget_inr = platform_budget_inr      # for all teams together, 0 = no limit
-        self.strangers_day_inr = strangers_day_inr          # per day, for all teams that strangers made, 0 = no limit
+        self.platform_budget_inr = platform_budget_inr  # for all teams together, 0 = no limit
+        self.strangers_day_inr = strangers_day_inr  # per day, for all teams that strangers made, 0 = no limit
 
     @staticmethod
     def _key(team_id: str, period: str) -> str:
@@ -74,12 +74,26 @@ class BudgetTracker:
         """Raises if Redis is unreachable: "we don't know" must never be
         reported as "zero spent"."""
         period = period or current_period()
-        micro, *counts = await self.redis.hmget(self._key(team_id, period), "micro_inr", "prompt_tokens",
-                                                "completion_tokens", "requests", "cache_lookups", "cache_hits")
+        micro, *counts = await self.redis.hmget(
+            self._key(team_id, period),
+            "micro_inr",
+            "prompt_tokens",
+            "completion_tokens",
+            "requests",
+            "cache_lookups",
+            "cache_hits",
+        )
         return TeamUsage(period, int(micro or 0) / MICRO, *(int(n or 0) for n in counts))
 
-    async def record(self, team: dict, inr: float, prompt_tokens: int,
-                     completion_tokens: int, requests: int = 1, cache: str | None = None) -> None:
+    async def record(
+        self,
+        team: dict,
+        inr: float,
+        prompt_tokens: int,
+        completion_tokens: int,
+        requests: int = 1,
+        cache: str | None = None,
+    ) -> None:
         """`requests=0` adds the cost of a helper call (topic check, repair) without counting it
         as one more request. `cache` says whether the cache was asked: "hit", "miss" or "off"."""
         key, everybody = self._key(str(team["team_id"]), current_period()), self._key("all", current_period())
@@ -97,7 +111,7 @@ class BudgetTracker:
             if cache in ("hit", "miss"):
                 pipe.hincrby(key, "cache_lookups", 1)
                 pipe.hincrby(key, "cache_hits", 1 if cache == "hit" else 0)
-            pipe.expire(key, 60 * 60 * 24 * 62)   # keep about two months, then clean up
+            pipe.expire(key, 60 * 60 * 24 * 62)  # keep about two months, then clean up
             await pipe.execute()
         except Exception as e:  # noqa: BLE001
             log.error("budget record failed for team %s: %r", team["team_id"], e)
@@ -116,7 +130,8 @@ class BudgetTracker:
             return None
         try:
             everybody, used, strangers = await asyncio.gather(
-                self.usage("all"), self.usage(str(team["team_id"])), self.usage("strangers", today()))
+                self.usage("all"), self.usage(str(team["team_id"])), self.usage("strangers", today())
+            )
         except Exception as e:  # noqa: BLE001
             log.warning("budget check failed open: %r", e)
             return None
@@ -125,9 +140,13 @@ class BudgetTracker:
         if team.get("stranger") and self.strangers_day_inr and strangers.spent_inr >= self.strangers_day_inr:
             return "Today's budget for all test teams together is used up. It starts again at midnight, Indian time."
         if team.get("budget_inr") is not None and used.spent_inr >= float(team["budget_inr"]):
-            return (f"Team monthly budget of {rupees(float(team['budget_inr']))} is used up "
-                    f"(spent {rupees(used.spent_inr)} in {used.period}).")
+            return (
+                f"Team monthly budget of {rupees(float(team['budget_inr']))} is used up "
+                f"(spent {rupees(used.spent_inr)} in {used.period})."
+            )
         if team.get("token_budget") is not None and used.tokens >= int(team["token_budget"]):
-            return (f"Team monthly token budget of {team['token_budget']} is used up "
-                    f"({used.tokens} tokens in {used.period}).")
+            return (
+                f"Team monthly token budget of {team['token_budget']} is used up "
+                f"({used.tokens} tokens in {used.period})."
+            )
         return None

@@ -20,8 +20,8 @@ def test_cost_formula():
 
 def test_very_long_prompts_cost_more():
     haiku = ("anthropic", "claude-haiku-5-5")
-    assert cost_inr(*haiku, 100_000, 0, 1) == pytest.approx(0.01)      # $0.10 per million
-    assert cost_inr(*haiku, 100_001, 0, 1) == pytest.approx(0.05, rel=0.01)   # $0.50
+    assert cost_inr(*haiku, 100_000, 0, 1) == pytest.approx(0.01)  # $0.10 per million
+    assert cost_inr(*haiku, 100_001, 0, 1) == pytest.approx(0.05, rel=0.01)  # $0.50
 
 
 def test_unknown_model_is_billed_like_an_expensive_one():
@@ -29,15 +29,18 @@ def test_unknown_model_is_billed_like_an_expensive_one():
     assert typical_cost("anthropic", "some-model-we-never-heard-of") > max(every_known)
 
 
-@pytest.mark.parametrize("model, asked, got", [
-    (("anthropic", "claude-haiku-5-5"), None, "none"),       # cheapest and fastest by default
-    (("anthropic", "claude-haiku-5-5"), "minimal", "none"),  # nearest level it has
-    (("anthropic", "claude-sonnet-5-6"), "none", "low"),     # can't stop thinking entirely
-    (("gemini", "gemini-3.5-flash-lite"), "xhigh", "high"),
-    (("gemini", "gemini-3.5-flash-lite"), "banana", "minimal"),  # nonsense = the default
-    (("gemini", "gemini-3.5-flash-lite"), "max", "high"),    # the most that it has
-    (("anthropic", "a-new-model"), "high", "high"),          # unknown: pass the wish along
-])
+@pytest.mark.parametrize(
+    "model, asked, got",
+    [
+        (("anthropic", "claude-haiku-5-5"), None, "none"),  # cheapest and fastest by default
+        (("anthropic", "claude-haiku-5-5"), "minimal", "none"),  # nearest level it has
+        (("anthropic", "claude-sonnet-5-6"), "none", "low"),  # can't stop thinking entirely
+        (("gemini", "gemini-3.5-flash-lite"), "xhigh", "high"),
+        (("gemini", "gemini-3.5-flash-lite"), "banana", "minimal"),  # nonsense = the default
+        (("gemini", "gemini-3.5-flash-lite"), "max", "high"),  # the most that it has
+        (("anthropic", "a-new-model"), "high", "high"),  # unknown: pass the wish along
+    ],
+)
 def test_thinking_level_is_one_the_model_accepts(model, asked, got):
     assert find(*model).effort_for(asked) == got
 
@@ -47,15 +50,23 @@ def everyone():
     return {n: make_provider(n, None) for n in ("gemini", "openrouter", "anthropic")}
 
 
-HAIKU, SONNET, OLD, NEW, SPARE = ("claude-haiku-5-5", "claude-sonnet-5-6", "gemini-3.1-flash-lite",
-                                  "gemini-3.5-flash-lite", "openrouter/free")
+HAIKU, SONNET, OLD, NEW, SPARE = (
+    "claude-haiku-5-5",
+    "claude-sonnet-5-6",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "openrouter/free",
+)
 
 
-@pytest.mark.parametrize("policy, expected", [
-    ("cheapest", [HAIKU, OLD, NEW, SONNET, SPARE]),
-    ("best_quality", [SONNET, NEW, HAIKU, OLD, SPARE]),
-    ("fastest", [OLD, SONNET, NEW, HAIKU, SPARE]),
-])
+@pytest.mark.parametrize(
+    "policy, expected",
+    [
+        ("cheapest", [HAIKU, OLD, NEW, SONNET, SPARE]),
+        ("best_quality", [SONNET, NEW, HAIKU, OLD, SPARE]),
+        ("fastest", [OLD, SONNET, NEW, HAIKU, SPARE]),
+    ],
+)
 def test_order_of_models_per_policy(everyone, policy, expected):
     # First the best model of each company, then their other models. The spare comes last under
     # every policy, although it costs nothing and nobody has timed it yet.

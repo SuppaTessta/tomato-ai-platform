@@ -58,7 +58,7 @@ class RateDecision:
     allowed: bool
     limit: int
     remaining: int
-    retry_after_s: int     # how long until a slot frees up (0 if allowed)
+    retry_after_s: int  # how long until a slot frees up (0 if allowed)
 
 
 class RateLimiter:
@@ -69,8 +69,8 @@ class RateLimiter:
     async def hit(self, key_id: str, limit: int, request_id: str | None = None) -> RateDecision:
         try:
             allowed, remaining, retry_ms = await self._script(
-                keys=[f"rl:key:{key_id}"],
-                args=[self.window_ms, limit, request_id or uuid.uuid4().hex])
+                keys=[f"rl:key:{key_id}"], args=[self.window_ms, limit, request_id or uuid.uuid4().hex]
+            )
         except Exception as e:  # noqa: BLE001
             log.warning("rate limiter failed open: %r", e)
             return RateDecision(True, limit, limit, 0)

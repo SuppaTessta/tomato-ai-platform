@@ -44,8 +44,10 @@ class Prompt:
         """
         missing = [v for v in variables_in(self.template) if v not in values]
         if missing:
-            raise PromptError(f"Prompt '{self.name}' version {self.version} needs these variables: "
-                              f"{', '.join(missing)}.", "prompt_variable_missing")
+            raise PromptError(
+                f"Prompt '{self.name}' version {self.version} needs these variables: {', '.join(missing)}.",
+                "prompt_variable_missing",
+            )
         return _VARIABLE.sub(lambda m: str(values[m[1]]), self.template)
 
 
@@ -54,7 +56,7 @@ def is_name(text: str) -> bool:
 
 
 def variables_in(template: str) -> list[str]:
-    return list(dict.fromkeys(_VARIABLE.findall(template)))     # each name once, in order
+    return list(dict.fromkeys(_VARIABLE.findall(template)))  # each name once, in order
 
 
 def in_test_group(prompt: str, conversation: str, percent: int) -> bool:
@@ -70,7 +72,7 @@ def in_test_group(prompt: str, conversation: str, percent: int) -> bool:
 def read_request(wish: Any) -> tuple[str, int | None, dict[str, Any]]:
     """Check the "prompt" field of a request: (name, version or None, variables)."""
     if not isinstance(wish, dict) or not isinstance(wish.get("id"), str):
-        raise PromptError("'prompt' must look like {\"id\": \"name\", \"variables\": {...}}.", "invalid_prompt")
+        raise PromptError('\'prompt\' must look like {"id": "name", "variables": {...}}.', "invalid_prompt")
     values = wish.get("variables") or {}
     if not isinstance(values, dict) or not all(isinstance(v, (str, int, float)) for v in values.values()):
         raise PromptError("'prompt.variables' must be an object with texts or numbers.", "invalid_prompt")
@@ -83,15 +85,15 @@ def read_request(wish: Any) -> tuple[str, int | None, dict[str, Any]]:
 async def find(pool: asyncpg.Pool, name: str, version: int | None, conversation: str) -> Prompt:
     """The wanted version, or the live one. Read from the database on every request (about one
     millisecond), so a new version counts from the very next request on, in every gateway process."""
-    row = await pool.fetchrow(
-        "SELECT live_version, test_version, test_percent FROM prompts WHERE name = $1", name)
+    row = await pool.fetchrow("SELECT live_version, test_version, test_percent FROM prompts WHERE name = $1", name)
     if row is None:
         raise PromptError(f"There is no prompt '{name[:80]}'.", "unknown_prompt")
     if version is None:
         testing = row["test_version"] is not None and in_test_group(name, conversation, row["test_percent"])
         version = row["test_version"] if testing else row["live_version"]
     template = await pool.fetchval(
-        "SELECT template FROM prompt_versions WHERE prompt = $1 AND version = $2", name, version)
+        "SELECT template FROM prompt_versions WHERE prompt = $1 AND version = $2", name, version
+    )
     if template is None:
         raise PromptError(f"Prompt '{name}' has no version {version}.", "unknown_prompt")
     return Prompt(name, version, template)

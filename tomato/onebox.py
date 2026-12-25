@@ -32,7 +32,7 @@ from tomato.workers import evals, shadows, traces
 
 log = logging.getLogger("tomato.onebox")
 
-MAX_REQUEST = 11 * 1024 * 1024       # like in deploy/Caddyfile: larger requests are refused at the door
+MAX_REQUEST = 11 * 1024 * 1024  # like in deploy/Caddyfile: larger requests are refused at the door
 AWAKE_EVERY_S = 240
 
 
@@ -43,7 +43,9 @@ async def doorman(scope, receive, send) -> None:
     await part(scope, receive, send)
 
 
-async def keep_working(name: str, clerk: Callable[[asyncio.Event], Awaitable[None]], stop: asyncio.Event, pause_s: float = 2) -> None:
+async def keep_working(
+    name: str, clerk: Callable[[asyncio.Event], Awaitable[None]], stop: asyncio.Event, pause_s: float = 2
+) -> None:
     """What Docker's "restart: unless-stopped" does for a container: whoever falls over is put back on his feet."""
     while not stop.is_set():
         try:
@@ -72,11 +74,21 @@ async def lifespan(_):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     for noisy in ("httpx", "httpx2"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
-    async with (gateway.router.lifespan_context(gateway), control.router.lifespan_context(control),
-                agent.router.lifespan_context(agent), httpx.AsyncClient(timeout=30) as http):
+    async with (
+        gateway.router.lifespan_context(gateway),
+        control.router.lifespan_context(control),
+        agent.router.lifespan_context(agent),
+        httpx.AsyncClient(timeout=30) as http,
+    ):
         stop = asyncio.Event()
-        clerks = [asyncio.create_task(keep_working(name, clerk, stop)) for name, clerk in
-                  (("filing clerk", traces.work), ("eval runner", evals.work), ("shadow clerk", shadows.work))]
+        clerks = [
+            asyncio.create_task(keep_working(name, clerk, stop))
+            for name, clerk in (
+                ("filing clerk", traces.work),
+                ("eval runner", evals.work),
+                ("shadow clerk", shadows.work),
+            )
+        ]
         address = own_address()
         wake_up_calls = [asyncio.create_task(stay_awake(address, http))] if address else []
         log.info("ready, public address: %s", address or "unknown")

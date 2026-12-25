@@ -23,8 +23,8 @@ STREAM = "traces"
 # OLDEST away. A lost note is a pity; a Redis without memory would stop everything. The one on
 # our small server has 64 MB, and 2,000 notes of the biggest size are 40 MB.
 MAX_WAITING = 2_000
-MAX_NOTE = 20_000                 # bytes
-MAX_ITEMS = 40                    # of a long conversation we keep the newest messages
+MAX_NOTE = 20_000  # bytes
+MAX_ITEMS = 40  # of a long conversation we keep the newest messages
 TEXT_SIZES = (4_000, 1_000, 200)  # longer texts are cut. If the note is still too big, they are cut again
 
 
@@ -35,20 +35,20 @@ class Trace:
         self._started = time.perf_counter()
         # Who asked, and for what
         self.team: dict[str, Any] | None = None
-        self.session_id: str | None = None        # groups the many calls of one agent run
+        self.session_id: str | None = None  # groups the many calls of one agent run
         self.route: str | None = None
         self.policy: str | None = None
         self.requested_model: str | None = None
         self.stream = False
-        self.prompt: str | None = None            # from the prompt registry, and which version it was
+        self.prompt: str | None = None  # from the prompt registry, and which version it was
         self.prompt_version: int | None = None
         # What happened
         self.provider: str | None = None
         self.model: str | None = None
         self.attempts: list[dict[str, Any]] = []
-        self.cache = "off"                        # off, miss, hit
-        self.cache_info: dict[str, Any] | None = None     # how it was found, or why we didn't look
-        self.saved_inr = 0.0                      # what a cached answer would have cost again
+        self.cache = "off"  # off, miss, hit
+        self.cache_info: dict[str, Any] | None = None  # how it was found, or why we didn't look
+        self.saved_inr = 0.0  # what a cached answer would have cost again
         self.guardrails: dict[str, Any] = {}
         self.prompt_tokens = 0
         self.completion_tokens = 0
@@ -58,7 +58,7 @@ class Trace:
         self.error_code: str | None = None
         self.latency_ms = 0.0
         self.first_words_ms: float | None = None  # streams: when the client saw something
-        self.overhead_ms: float | None = None     # our own share of the time, without the providers
+        self.overhead_ms: float | None = None  # our own share of the time, without the providers
         # The texts, with personal details already hidden
         self.request: Any = None
         self.response: Any = None
@@ -67,7 +67,11 @@ class Trace:
     def fallback(self) -> bool:
         """Did somebody else than our first choice give the answer?"""
         first = self.attempts[0] if self.attempts else {}
-        return self.cache != "hit" and self.model is not None and (first.get("provider"), first.get("model")) != (self.provider, self.model)
+        return (
+            self.cache != "hit"
+            and self.model is not None
+            and (first.get("provider"), first.get("model")) != (self.provider, self.model)
+        )
 
     def elapsed_ms(self) -> float:
         return (time.perf_counter() - self._started) * 1000
@@ -75,20 +79,36 @@ class Trace:
     def as_dict(self, longest_text: int = TEXT_SIZES[0]) -> dict[str, Any]:
         team = self.team or {}
         return {
-            "id": str(self.id), "created_at": self.created_at.isoformat(),
-            "team_id": str(team.get("team_id")), "team_name": team.get("team_name"),
-            "key_id": str(team.get("key_id")), "session_id": self.session_id,
-            "route": self.route, "policy": self.policy, "requested_model": self.requested_model,
-            "prompt": self.prompt, "prompt_version": self.prompt_version,
-            "stream": self.stream, "provider": self.provider, "model": self.model,
-            "status": self.status, "error_code": self.error_code,
-            "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens,
-            "cost_inr": round(self.cost_inr, 6), "latency_ms": round(self.latency_ms, 1),
+            "id": str(self.id),
+            "created_at": self.created_at.isoformat(),
+            "team_id": str(team.get("team_id")),
+            "team_name": team.get("team_name"),
+            "key_id": str(team.get("key_id")),
+            "session_id": self.session_id,
+            "route": self.route,
+            "policy": self.policy,
+            "requested_model": self.requested_model,
+            "prompt": self.prompt,
+            "prompt_version": self.prompt_version,
+            "stream": self.stream,
+            "provider": self.provider,
+            "model": self.model,
+            "status": self.status,
+            "error_code": self.error_code,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "cost_inr": round(self.cost_inr, 6),
+            "latency_ms": round(self.latency_ms, 1),
             "first_words_ms": None if self.first_words_ms is None else round(self.first_words_ms, 1),
             "overhead_ms": None if self.overhead_ms is None else round(self.overhead_ms, 2),
-            "cache": self.cache, "cache_info": self.cache_info, "saved_inr": round(self.saved_inr, 6), "fallback": self.fallback,
-            "attempts": self.attempts, "guardrails": self.guardrails,
-            "request": shorten(self.request, longest_text), "response": shorten(self.response, longest_text),
+            "cache": self.cache,
+            "cache_info": self.cache_info,
+            "saved_inr": round(self.saved_inr, 6),
+            "fallback": self.fallback,
+            "attempts": self.attempts,
+            "guardrails": self.guardrails,
+            "request": shorten(self.request, longest_text),
+            "response": shorten(self.response, longest_text),
         }
 
 
@@ -112,7 +132,9 @@ def written(trace: Trace) -> bytes:
         note = json.dumps(trace.as_dict(longest), ensure_ascii=False).encode()
         if len(note) <= MAX_NOTE:
             return note
-    return json.dumps({**trace.as_dict(), "request": {"left_out": f"more than {MAX_NOTE:,} bytes"}, "response": None}).encode()
+    return json.dumps(
+        {**trace.as_dict(), "request": {"left_out": f"more than {MAX_NOTE:,} bytes"}, "response": None}
+    ).encode()
 
 
 class TraceSink:
@@ -147,8 +169,9 @@ class ReplyCollector:
             if delta.get("content"):
                 self._text.append(delta["content"])
             for part in delta.get("tool_calls") or []:
-                call = self._tools.setdefault(part.get("index", 0), {
-                    "id": None, "type": "function", "function": {"name": "", "arguments": ""}})
+                call = self._tools.setdefault(
+                    part.get("index", 0), {"id": None, "type": "function", "function": {"name": "", "arguments": ""}}
+                )
                 call["id"] = part.get("id") or call["id"]
                 fn = part.get("function") or {}
                 call["function"]["name"] += fn.get("name") or ""

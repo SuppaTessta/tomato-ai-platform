@@ -28,14 +28,14 @@ from fastapi import HTTPException, Request
 
 from tomato.security import hash_key
 
-ADMINS, PLATFORM = "admin", "platform"       # owners that are not visitors. The second one: our own programs
+ADMINS, PLATFORM = "admin", "platform"  # owners that are not visitors. The second one: our own programs
 
 
 @dataclass(frozen=True)
 class Caller:
     role: Literal["admin", "viewer", "team", "visitor"]
-    name: str = ""                   # who will own what they create
-    team_id: UUID | None = None      # the team whose key it is
+    name: str = ""  # who will own what they create
+    team_id: UUID | None = None  # the team whose key it is
 
 
 def _same(given: str, expected: str) -> bool:
@@ -55,7 +55,9 @@ async def caller_of(request: Request) -> Caller:
         return Caller("viewer")
     team = await request.app.state.pool.fetchrow(
         """SELECT t.id, t.owner FROM api_keys k JOIN teams t ON t.id = k.team_id
-           WHERE k.key_hash = $1 AND k.revoked_at IS NULL""", hash_key(given))
+           WHERE k.key_hash = $1 AND k.revoked_at IS NULL""",
+        hash_key(given),
+    )
     if team is None:
         raise HTTPException(401, "This key is not known.")
     return Caller("team" if team["owner"] in (ADMINS, PLATFORM) else "visitor", team["owner"], team["id"])
@@ -77,8 +79,9 @@ def may_change(request: Request, owner: str) -> bool:
 
 def must_own(request: Request, owner: str, what: str) -> None:
     if not may_change(request, owner):
-        raise HTTPException(403, f"'{what}' does not belong to you, so you can't change it. "
-                                 "Create one of your own to try this.")
+        raise HTTPException(
+            403, f"'{what}' does not belong to you, so you can't change it. Create one of your own to try this."
+        )
 
 
 def may_read(caller: Caller, owner: str | None) -> bool:
@@ -107,5 +110,8 @@ async def not_too_often(request: Request, what: str, per_hour: int) -> None:
         return
     decision = await request.app.state.visits.hit(f"{what}:{address_of(request)}", per_hour)
     if not decision.allowed:
-        raise HTTPException(429, f"Visitors may do this {per_hour} times per hour. Please come back a little later.",
-                            {"Retry-After": str(decision.retry_after_s)})
+        raise HTTPException(
+            429,
+            f"Visitors may do this {per_hour} times per hour. Please come back a little later.",
+            {"Retry-After": str(decision.retry_after_s)},
+        )

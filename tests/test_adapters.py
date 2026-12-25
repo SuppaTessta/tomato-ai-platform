@@ -26,7 +26,8 @@ def make_provider(name: str, answer):
     """A real adapter whose network calls go to `answer(request)`. Requests are kept in
     provider.sent so a test can look at them."""
     provider = ADAPTERS[KINDS[name]](
-        ProviderConfig(name, KINDS[name], f"https://{name}.test/api", "secret-key", CATALOG[name]))
+        ProviderConfig(name, KINDS[name], f"https://{name}.test/api", "secret-key", CATALOG[name])
+    )
     provider.sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -34,31 +35,45 @@ def make_provider(name: str, answer):
         provider.last_request = request
         return answer(request)
 
-    provider.client = httpx.AsyncClient(transport=httpx.MockTransport(handler),
-                                        base_url=provider.client.base_url,
-                                        headers=provider.client.headers)
+    provider.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url=provider.client.base_url, headers=provider.client.headers
+    )
     return provider
 
 
 def sse(*events: dict, done: bool = False) -> httpx.Response:
     text = "".join(f"event: {e.get('type', 'x')}\ndata: {json.dumps(e)}\n\n" for e in events)
-    return httpx.Response(200, text=text + ("data: [DONE]\n\n" if done else ""),
-                          headers={"content-type": "text/event-stream"})
+    return httpx.Response(
+        200, text=text + ("data: [DONE]\n\n" if done else ""), headers={"content-type": "text/event-stream"}
+    )
 
 
 def claude_reply(_request) -> httpx.Response:
-    return httpx.Response(200, json={
-        "id": "msg_1", "stop_reason": "end_turn",
-        "content": [{"type": "thinking", "thinking": "", "signature": "abc"},
-                    {"type": "text", "text": "Hello from Claude"}],
-        "usage": {"input_tokens": 12, "output_tokens": 5}})
+    return httpx.Response(
+        200,
+        json={
+            "id": "msg_1",
+            "stop_reason": "end_turn",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "abc"},
+                {"type": "text", "text": "Hello from Claude"},
+            ],
+            "usage": {"input_tokens": 12, "output_tokens": 5},
+        },
+    )
 
 
 def openai_reply(text: str, usage: dict):
-    return lambda _request: httpx.Response(200, json={
-        "id": "x", "object": "chat.completion", "model": "m", "usage": usage,
-        "choices": [{"index": 0, "finish_reason": "stop",
-                     "message": {"role": "assistant", "content": text}}]})
+    return lambda _request: httpx.Response(
+        200,
+        json={
+            "id": "x",
+            "object": "chat.completion",
+            "model": "m",
+            "usage": usage,
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
+        },
+    )
 
 
 HI = [{"role": "user", "content": "hi"}]
@@ -66,10 +81,10 @@ HI = [{"role": "user", "content": "hi"}]
 
 # ---------- Anthropic ----------
 
+
 async def test_claude_never_receives_settings_it_refuses():
     p = make_provider("anthropic", claude_reply)
-    out = await p.chat({"model": "claude-haiku-5-5", "messages": HI, "temperature": 0,
-                        "top_p": 0.9, "max_tokens": 50})
+    out = await p.chat({"model": "claude-haiku-5-5", "messages": HI, "temperature": 0, "top_p": 0.9, "max_tokens": 50})
     sent = p.sent[0]
     assert "temperature" not in sent and "top_p" not in sent
     assert sent["thinking"] == {"type": "disabled"} and sent["max_tokens"] == 50
@@ -84,7 +99,7 @@ async def test_model_that_always_thinks_gets_extra_room():
     # used up by the notes and the answer would come back empty.
     p = make_provider("anthropic", claude_reply)
     await p.chat({"model": "claude-sonnet-5-6", "messages": HI, "max_tokens": 50})
-    assert "thinking" not in p.sent[0]                       # it refuses "disabled"
+    assert "thinking" not in p.sent[0]  # it refuses "disabled"
     assert p.sent[0]["output_config"] == {"effort": "medium"}
     assert p.sent[0]["max_tokens"] == 8050
 
@@ -97,16 +112,18 @@ async def test_client_can_ask_claude_to_think():
 
 async def test_conversation_always_ends_with_a_user_message():
     p = make_provider("anthropic", claude_reply)
-    await p.chat({"model": "claude-haiku-5-5",
-                  "messages": [*HI, {"role": "assistant", "content": "Once upon a"}]})
+    await p.chat({"model": "claude-haiku-5-5", "messages": [*HI, {"role": "assistant", "content": "Once upon a"}]})
     assert p.sent[0]["messages"][-1]["role"] == "user"
 
 
-@pytest.mark.parametrize("messages", [
-    [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}],
-    [*HI, {"role": "tool", "content": "no tool_call_id"}],
-    ["not a message at all"],
-])
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}],
+        [*HI, {"role": "tool", "content": "no tool_call_id"}],
+        ["not a message at all"],
+    ],
+)
 async def test_untranslatable_request_is_a_400_and_never_leaves_the_building(messages):
     p = make_provider("anthropic", claude_reply)
     with pytest.raises(ProviderError) as e:
@@ -116,26 +133,36 @@ async def test_untranslatable_request_is_a_400_and_never_leaves_the_building(mes
 
 
 async def test_claude_stream_hides_thinking():
-    p = make_provider("anthropic", lambda _r: sse(
-        {"type": "message_start", "message": {"usage": {"input_tokens": 9, "output_tokens": 1}}},
-        {"type": "content_block_start", "index": 0,
-         "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
-        {"type": "content_block_delta", "index": 0,
-         "delta": {"type": "signature_delta", "signature": "abc"}},
-        {"type": "content_block_stop", "index": 0},
-        {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
-        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Hi!"}},
-        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 40}},
-        {"type": "message_stop"}))
+    p = make_provider(
+        "anthropic",
+        lambda _r: sse(
+            {"type": "message_start", "message": {"usage": {"input_tokens": 9, "output_tokens": 1}}},
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+            },
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "abc"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Hi!"}},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 40}},
+            {"type": "message_stop"},
+        ),
+    )
     chunks = [c async for c in p.stream({"model": "claude-haiku-5-5", "messages": HI})]
     text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks if c["choices"])
     assert text == "Hi!" and p.sent[0]["stream"] is True
-    assert chunks[-1]["usage"]["completion_tokens"] == 40    # thinking is billed, so it's counted
+    assert chunks[-1]["usage"]["completion_tokens"] == 40  # thinking is billed, so it's counted
 
 
 async def test_our_own_account_problems_are_not_blamed_on_the_client():
-    p = make_provider("anthropic", lambda _r: httpx.Response(400, json={"error": {
-        "message": "Your credit balance is too low to access the Anthropic API."}}))
+    p = make_provider(
+        "anthropic",
+        lambda _r: httpx.Response(
+            400, json={"error": {"message": "Your credit balance is too low to access the Anthropic API."}}
+        ),
+    )
     with pytest.raises(ProviderError) as e:
         await p.chat({"model": "claude-haiku-5-5", "messages": HI})
     assert not e.value.is_client_error and e.value.counts_against_provider
@@ -143,15 +170,14 @@ async def test_our_own_account_problems_are_not_blamed_on_the_client():
 
 # ---------- Gemini and OpenRouter ----------
 
+
 async def test_gemini_hidden_thinking_is_counted():
     # Numbers from a real report: 15 in, 18 visible, 175 in total, so 142 hidden.
-    p = make_provider("gemini", openai_reply("ok", {
-        "prompt_tokens": 15, "completion_tokens": 18, "total_tokens": 175}))
-    out = await p.chat({"model": "gemini-3.5-flash-lite", "messages": HI, "max_tokens": 50,
-                        "temperature": 0})
+    p = make_provider("gemini", openai_reply("ok", {"prompt_tokens": 15, "completion_tokens": 18, "total_tokens": 175}))
+    out = await p.chat({"model": "gemini-3.5-flash-lite", "messages": HI, "max_tokens": 50, "temperature": 0})
     assert out["usage"]["completion_tokens"] == 160
     assert out["usage"]["completion_tokens_details"] == {"reasoning_tokens": 142}
-    assert p.sent[0]["reasoning_effort"] == "minimal"        # the least this model can do
+    assert p.sent[0]["reasoning_effort"] == "minimal"  # the least this model can do
     assert p.sent[0]["max_tokens"] == 1050 and p.sent[0]["temperature"] == 0
 
 
@@ -169,8 +195,9 @@ async def test_openrouter_has_its_own_name_for_thinking():
 
 
 async def test_error_hidden_inside_a_200_reply_is_noticed():
-    p = make_provider("openrouter", lambda _r: httpx.Response(200, json={
-        "error": {"code": 502, "message": "upstream is down"}}))
+    p = make_provider(
+        "openrouter", lambda _r: httpx.Response(200, json={"error": {"code": 502, "message": "upstream is down"}})
+    )
     with pytest.raises(ProviderError) as e:
         await p.chat({"model": "openrouter/free", "messages": HI})
     assert e.value.status == 502
@@ -178,19 +205,20 @@ async def test_error_hidden_inside_a_200_reply_is_noticed():
 
 # ---------- everything together, through the gateway ----------
 
+
 @pytest.fixture
 def real_adapters(gateway):
     """Swap the gateway's mock providers for real adapters on the fake network."""
+
     def install(**answers):
         gateway_app.state.providers = {n: make_provider(n, a) for n, a in answers.items()}
         gateway_app.state.lookout = Lookout(gateway_app.state.redis, gateway_app.state.providers)
         return gateway_app.state.providers
 
-    return install                        # the next test starts the gateway anew, with its mocks
+    return install  # the next test starts the gateway anew, with its mocks
 
 
-GEMINI_OK = openai_reply("Hello from Gemini", {
-    "prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8})
+GEMINI_OK = openai_reply("Hello from Gemini", {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8})
 
 
 async def test_auto_uses_the_cheapest_and_chaos_moves_on(gateway, api_key, real_adapters):
@@ -198,8 +226,9 @@ async def test_auto_uses_the_cheapest_and_chaos_moves_on(gateway, api_key, real_
     body = chat("hi", temperature=0, max_tokens=20)
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     assert r.headers["x-tomato-model"] == "claude-haiku-5-5"
-    r = await gateway.post("/v1/chat/completions", json=body, headers={
-        **auth(api_key), "X-Tomato-Chaos": "fail-provider=anthropic"})
+    r = await gateway.post(
+        "/v1/chat/completions", json=body, headers={**auth(api_key), "X-Tomato-Chaos": "fail-provider=anthropic"}
+    )
     assert r.status_code == 200 and r.headers["x-tomato-model"] == "gemini-3.1-flash-lite"
 
 
@@ -209,35 +238,48 @@ async def test_stream_that_dies_before_its_first_word_falls_back(gateway, api_ke
     providers = real_adapters(
         anthropic=lambda _r: sse(
             {"type": "message_start", "message": {"usage": {"input_tokens": 9}}},
-            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
+            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+        ),
         gemini=lambda _r: sse(
             {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hello"}}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
             {"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}},
-            done=True))
-    r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True),
-                           headers=auth(api_key))
+            done=True,
+        ),
+    )
+    r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True), headers=auth(api_key))
     assert r.status_code == 200 and r.headers["x-tomato-provider"] == "gemini"
     assert "Hello" in r.text and "error" not in r.text
-    assert len(providers["anthropic"].sent) == 2             # it did get one retry
+    assert len(providers["anthropic"].sent) == 2  # it did get one retry
 
 
 async def test_stream_that_dies_half_way_says_so(gateway, api_key, real_adapters):
-    real_adapters(anthropic=lambda _r: sse(
-        {"type": "message_start", "message": {"usage": {"input_tokens": 9}}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Half an ans"}},
-        {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}))
-    r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True),
-                           headers=auth(api_key))
+    real_adapters(
+        anthropic=lambda _r: sse(
+            {"type": "message_start", "message": {"usage": {"input_tokens": 9}}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Half an ans"}},
+            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+        )
+    )
+    r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=True), headers=auth(api_key))
     events = parse_sse(r.text)
     assert "Half an ans" in r.text and "error" in events[-2] and events[-1] == "[DONE]"
 
 
 async def test_picture_goes_to_a_provider_that_can_see(gateway, api_key, real_adapters):
     providers = real_adapters(anthropic=claude_reply, gemini=GEMINI_OK)
-    body = {"model": "auto", "messages": [{"role": "user", "content": [
-        {"type": "text", "text": "what is this?"},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]}
+    body = {
+        "model": "auto",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "what is this?"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                ],
+            }
+        ],
+    }
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     assert r.status_code == 200 and r.headers["x-tomato-provider"] == "gemini"
     assert providers["anthropic"].sent == []
@@ -245,6 +287,5 @@ async def test_picture_goes_to_a_provider_that_can_see(gateway, api_key, real_ad
 
 @pytest.mark.parametrize("bad", [0, -5, "100", 1.5, True])
 async def test_nonsense_max_tokens_is_refused_clearly(gateway, api_key, bad):
-    r = await gateway.post("/v1/chat/completions", json=chat("hi", max_tokens=bad),
-                           headers=auth(api_key))
+    r = await gateway.post("/v1/chat/completions", json=chat("hi", max_tokens=bad), headers=auth(api_key))
     assert r.status_code == 400 and "max_tokens" in r.json()["error"]["message"]

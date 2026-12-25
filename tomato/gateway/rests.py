@@ -17,8 +17,8 @@ import redis.asyncio as aioredis
 
 log = logging.getLogger("tomato.rests")
 
-UNKNOWN_S = 3.0       # it didn't say how long
-LONGEST_S = 60.0      # ask again at least once a minute, even if it said "tomorrow"
+UNKNOWN_S = 3.0  # it didn't say how long
+LONGEST_S = 60.0  # ask again at least once a minute, even if it said "tomorrow"
 
 
 class RestingModels:

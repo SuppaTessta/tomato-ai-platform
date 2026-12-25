@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-CHARS_PER_TOKEN = 4            # a common rule of thumb for English
-TOKENS_PER_PICTURE = 1_600     # about what a large picture costs, however many bytes it has
+CHARS_PER_TOKEN = 4  # a common rule of thumb for English
+TOKENS_PER_PICTURE = 1_600  # about what a large picture costs, however many bytes it has
 
 
 def what_goes_in(body: dict[str, Any]) -> tuple[int, int]:
@@ -21,7 +21,11 @@ def what_goes_in(body: dict[str, Any]) -> tuple[int, int]:
             if isinstance(part, dict) and part.get("type") == "image_url":
                 pictures += 1
             else:
-                chars += len(part["text"]) if isinstance(part, dict) and isinstance(part.get("text"), str) else _as_text(part)
+                chars += (
+                    len(part["text"])
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                    else _as_text(part)
+                )
         chars += _as_text(m.get("tool_calls"))
     return chars + sum(_as_text(body.get(field)) for field in ("tools", "functions", "response_format")), pictures
 

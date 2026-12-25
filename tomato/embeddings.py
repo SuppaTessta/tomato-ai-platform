@@ -19,8 +19,8 @@ import httpx
 
 from tomato.config import Settings
 
-SIZE = 768                       # numbers per text; more would only make the database slower
-TIMEOUT_S = 1.5                  # an embedding is a shortcut: if it isn't quick, we do without
+SIZE = 768  # numbers per text; more would only make the database slower
+TIMEOUT_S = 1.5  # an embedding is a shortcut: if it isn't quick, we do without
 
 
 class Embedder(Protocol):
@@ -58,10 +58,16 @@ class GeminiEmbedder:
         config: dict = {"outputDimensionality": SIZE}
         if self.model == "gemini-embedding-001":
             config["taskType"] = "SEMANTIC_SIMILARITY"
-        else:                    # newer models are told in words what the numbers are for
+        else:  # newer models are told in words what the numbers are for
             text = f"task: sentence similarity | query: {text}"
-        reply = await self.client.post(f"models/{self.model}:embedContent", json={
-            "model": f"models/{self.model}", "content": {"parts": [{"text": text}]}, "embedContentConfig": config})
+        reply = await self.client.post(
+            f"models/{self.model}:embedContent",
+            json={
+                "model": f"models/{self.model}",
+                "content": {"parts": [{"text": text}]},
+                "embedContentConfig": config,
+            },
+        )
         reply.raise_for_status()
         data = reply.json()
         tokens = (data.get("usageMetadata") or {}).get("promptTokenCount") or max(1, len(text) // 4)
@@ -75,7 +81,28 @@ class MockEmbedder:
     """For tests: texts that share many words are close together. No meaning, but predictable."""
 
     model = "mock-embedding"
-    _SMALL_WORDS = frozenset(["a", "an", "the", "i", "my", "me", "do", "does", "is", "it", "to", "of", "please", "can", "could", "you", "how", "what"])
+    _SMALL_WORDS = frozenset(
+        [
+            "a",
+            "an",
+            "the",
+            "i",
+            "my",
+            "me",
+            "do",
+            "does",
+            "is",
+            "it",
+            "to",
+            "of",
+            "please",
+            "can",
+            "could",
+            "you",
+            "how",
+            "what",
+        ]
+    )
 
     async def embed(self, text: str) -> tuple[list[float], int]:
         words = [w.rstrip("s") for w in re.findall(r"\w+", text.lower()) if w not in self._SMALL_WORDS] or ["?"]

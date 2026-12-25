@@ -47,7 +47,7 @@ async def test_questions_of_the_same_moment_share_one_trip(redis, trips):
     await asyncio.gather(*(redis.set(f"k{i}", i) for i in range(50)))
     assert trips == [50]
     assert await asyncio.gather(*(redis.get(f"k{i}") for i in range(50))) == [str(i) for i in range(50)]
-    assert trips == [50, 50]                          # and everybody got his own answer
+    assert trips == [50, 50]  # and everybody got his own answer
 
 
 async def test_the_same_question_is_asked_once(redis, trips):
@@ -55,7 +55,7 @@ async def test_the_same_question_is_asked_once(redis, trips):
     trips.clear()
     answers = await asyncio.gather(*(redis.hmget("budget", "spent", "tokens") for _ in range(50)), redis.get("x"))
     assert answers == [["7", None]] * 50 + [None] and trips == [2]
-    assert await asyncio.gather(*(redis.incr("n") for _ in range(50))) == list(range(1, 51))     # but counting is counting
+    assert await asyncio.gather(*(redis.incr("n") for _ in range(50))) == list(range(1, 51))  # but counting is counting
 
 
 async def test_a_single_question_goes_at_once(redis, trips):
@@ -65,13 +65,15 @@ async def test_a_single_question_goes_at_once(redis, trips):
 
 async def test_a_wrong_question_only_hurts_the_one_who_asked_it(redis):
     await redis.set("name", "Asha")
-    good, bad, also_good = await asyncio.gather(redis.get("name"), redis.incr("name"), redis.incr("n"),
-                                                return_exceptions=True)
+    good, bad, also_good = await asyncio.gather(
+        redis.get("name"), redis.incr("name"), redis.incr("n"), return_exceptions=True
+    )
     assert good == "Asha" and isinstance(bad, ResponseError) and also_good == 1
 
 
 async def test_who_leaves_early_does_not_stop_the_others(redis):
     await redis.set("a", "1")
+
     async def ask():
         return await redis.get("a")
 
@@ -91,7 +93,7 @@ async def test_if_redis_is_down_everybody_hears_it():
 
 
 async def test_the_rate_limit_counts_right_in_a_shared_trip(redis, trips):
-    await redis.script_flush()                        # Redis has just been restarted: it has forgotten our script
+    await redis.script_flush()  # Redis has just been restarted: it has forgotten our script
     limiter = RateLimiter(redis)
     decisions = await asyncio.gather(*(limiter.hit("k", 30) for _ in range(50)))
     assert sum(d.allowed for d in decisions) == 30
@@ -101,11 +103,13 @@ async def test_the_rate_limit_counts_right_in_a_shared_trip(redis, trips):
 
 
 async def crowd(gateway, *keys):
-    return await asyncio.gather(*(gateway.post("/v1/chat/completions", json=chat(f"hi {i}"), headers=auth(k))
-                                  for i, k in enumerate(keys)))
+    return await asyncio.gather(
+        *(gateway.post("/v1/chat/completions", json=chat(f"hi {i}"), headers=auth(k)) for i, k in enumerate(keys))
+    )
 
 
 # ---------- all together ----------
+
 
 async def test_the_cleaner_leaves_the_furniture_alone(gateway):
     """A full garbage collection used to stop the gateway for 80 ms. Now it only looks at new things."""
@@ -117,4 +121,4 @@ async def test_a_crowd_needs_few_trips_to_redis(gateway, api_key, trips):
     request, 300 for this crowd. Together they need about eight."""
     assert {r.status_code for r in await crowd(gateway, *[api_key] * 50)} == {200}
     await all_done(gateway_app.state.background)
-    assert len(trips) < 60 and sum(trips) < 200       # fewer trips, and fewer questions on each of them
+    assert len(trips) < 60 and sum(trips) < 200  # fewer trips, and fewer questions on each of them

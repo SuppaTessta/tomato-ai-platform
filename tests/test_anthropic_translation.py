@@ -15,13 +15,18 @@ def test_request_moves_system_and_converts_tools():
         "messages": [
             {"role": "system", "content": "Be brief."},
             {"role": "user", "content": "Refund order 42"},
-            {"role": "assistant", "content": None, "tool_calls": [{
-                "id": "call_1", "type": "function",
-                "function": {"name": "get_order", "arguments": "{\"id\": 42}"}}]},
-            {"role": "tool", "tool_call_id": "call_1", "content": "{\"status\": \"delivered\"}"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "get_order", "arguments": '{"id": 42}'}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": '{"status": "delivered"}'},
         ],
-        "tools": [{"type": "function", "function": {
-            "name": "get_order", "parameters": {"type": "object", "properties": {}}}}],
+        "tools": [
+            {"type": "function", "function": {"name": "get_order", "parameters": {"type": "object", "properties": {}}}}
+        ],
         "tool_choice": "required",
     }
     req = to_anthropic_request(body)
@@ -29,32 +34,48 @@ def test_request_moves_system_and_converts_tools():
     assert req["max_tokens"] == 4096
     assert [m["role"] for m in req["messages"]] == ["user", "assistant", "user"]
     assert req["messages"][1]["content"][0] == {
-        "type": "tool_use", "id": "call_1", "name": "get_order", "input": {"id": 42}}
+        "type": "tool_use",
+        "id": "call_1",
+        "name": "get_order",
+        "input": {"id": 42},
+    }
     assert req["messages"][2]["content"][0]["type"] == "tool_result"
     assert req["tools"][0]["input_schema"] == {"type": "object", "properties": {}}
     assert req["tool_choice"] == {"type": "any"}
 
 
 def test_consecutive_tool_results_merge_into_one_user_message():
-    body = {"model": "m", "messages": [
-        {"role": "user", "content": "go"},
-        {"role": "assistant", "content": None, "tool_calls": [
-            {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}},
-            {"id": "b", "type": "function", "function": {"name": "g", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "a", "content": "1"},
-        {"role": "tool", "tool_call_id": "b", "content": "2"},
-    ]}
+    body = {
+        "model": "m",
+        "messages": [
+            {"role": "user", "content": "go"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}},
+                    {"id": "b", "type": "function", "function": {"name": "g", "arguments": "{}"}},
+                ],
+            },
+            {"role": "tool", "tool_call_id": "a", "content": "1"},
+            {"role": "tool", "tool_call_id": "b", "content": "2"},
+        ],
+    }
     req = to_anthropic_request(body)
     assert len(req["messages"]) == 3
     assert len(req["messages"][2]["content"]) == 2
 
 
 def test_response_with_tool_use():
-    data = {"id": "msg_1", "stop_reason": "tool_use",
-            "content": [{"type": "text", "text": "Checking."},
-                        {"type": "tool_use", "id": "toolu_1", "name": "get_order",
-                         "input": {"id": 7}}],
-            "usage": {"input_tokens": 100, "output_tokens": 20}}
+    data = {
+        "id": "msg_1",
+        "stop_reason": "tool_use",
+        "content": [
+            {"type": "text", "text": "Checking."},
+            {"type": "tool_use", "id": "toolu_1", "name": "get_order", "input": {"id": 7}},
+        ],
+        "usage": {"input_tokens": 100, "output_tokens": 20},
+    }
     out = from_anthropic_response(data, "claude-x")
     choice = out["choices"][0]
     assert choice["finish_reason"] == "tool_calls"
@@ -71,12 +92,17 @@ def test_stream_translation_text_and_tool_and_usage():
         {"type": "ping"},
         {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}},
         {"type": "content_block_stop", "index": 0},
-        {"type": "content_block_start", "index": 1,
-         "content_block": {"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {}}},
-        {"type": "content_block_delta", "index": 1,
-         "delta": {"type": "input_json_delta", "partial_json": "{\"loc"}},
-        {"type": "content_block_delta", "index": 1,
-         "delta": {"type": "input_json_delta", "partial_json": "\": \"Paris\"}"}},
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {}},
+        },
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"loc'}},
+        {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": '": "Paris"}'},
+        },
         {"type": "content_block_stop", "index": 1},
         {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 65}},
         {"type": "message_stop"},
@@ -86,18 +112,23 @@ def test_stream_translation_text_and_tool_and_usage():
     assert chunks[0]["choices"][0]["delta"]["role"] == "assistant"
     text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks if c["choices"])
     assert text == "Hi"
-    args = "".join(tc["function"].get("arguments", "") for c in chunks if c["choices"]
-                   for tc in c["choices"][0]["delta"].get("tool_calls", []))
+    args = "".join(
+        tc["function"].get("arguments", "")
+        for c in chunks
+        if c["choices"]
+        for tc in c["choices"][0]["delta"].get("tool_calls", [])
+    )
     assert json.loads(args) == {"loc": "Paris"}
     assert chunks[-2]["choices"][0]["finish_reason"] == "tool_calls"
-    assert chunks[-1]["usage"] == {"prompt_tokens": 377, "completion_tokens": 65,
-                                   "total_tokens": 442}
+    assert chunks[-1]["usage"] == {"prompt_tokens": 377, "completion_tokens": 65, "total_tokens": 442}
 
 
 def test_a_model_that_cant_be_forced_to_use_a_tool_is_asked_in_words():
-    body = {"messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Refund me"}],
-            "tools": [{"type": "function", "function": {"name": "refund"}}],
-            "tool_choice": {"type": "function", "function": {"name": "refund"}}}
+    body = {
+        "messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Refund me"}],
+        "tools": [{"type": "function", "function": {"name": "refund"}}],
+        "tool_choice": {"type": "function", "function": {"name": "refund"}},
+    }
     haiku = to_anthropic_request({**body, "model": "claude-haiku-5-5"})
     assert haiku["tool_choice"] == {"type": "tool", "name": "refund"} and haiku["system"] == "Be brief."
     sonnet = to_anthropic_request({**body, "model": "claude-sonnet-5-6"})
@@ -109,9 +140,17 @@ def test_a_model_that_cant_be_forced_to_use_a_tool_is_asked_in_words():
 
 def test_one_tool_at_a_time_if_the_app_asks_for_it():
     tool = {"type": "function", "function": {"name": "find"}}
-    body = {"model": "m", "messages": [{"role": "user", "content": "go"}], "tools": [tool], "parallel_tool_calls": False}
+    body = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "go"}],
+        "tools": [tool],
+        "parallel_tool_calls": False,
+    }
     assert to_anthropic_request(body)["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
-    assert to_anthropic_request({**body, "tool_choice": "required"})["tool_choice"] == {"type": "any", "disable_parallel_tool_use": True}
+    assert to_anthropic_request({**body, "tool_choice": "required"})["tool_choice"] == {
+        "type": "any",
+        "disable_parallel_tool_use": True,
+    }
     assert to_anthropic_request({**body, "tool_choice": "none"})["tool_choice"] == {"type": "none"}
 
 

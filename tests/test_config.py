@@ -13,7 +13,7 @@ def test_a_space_around_a_copied_key_does_no_harm(monkeypatch):
         monkeypatch.setenv(name, f" {name.lower()} \n")
     settings = Settings()
     keys = {p.name: p.api_key for p in settings.providers() if p.kind != "mock"}
-    assert keys == {"anthropic": "key-one", "gemini": "key-two"}      # only spaces is no key at all
+    assert keys == {"anthropic": "key-one", "gemini": "key-two"}  # only spaces is no key at all
     assert settings.gemini_api_key == "key-two"
     assert (settings.admin_token, settings.viewer_token) == ("admin_token", "viewer_token")
 

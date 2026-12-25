@@ -63,7 +63,7 @@ DIFFERENT = [
 ]
 
 
-LIMIT = 0.90          # the default of a new team (cache_threshold in db/schema.sql)
+LIMIT = 0.90  # the default of a new team (cache_threshold in db/schema.sql)
 
 
 async def check_models(settings, providers) -> None:
@@ -72,8 +72,16 @@ async def check_models(settings, providers) -> None:
         for model in provider.config.models:
             started = time.perf_counter()
             try:
-                r = await asyncio.wait_for(provider.chat({"model": model.name, "max_tokens": 20, "messages": [
-                    {"role": "user", "content": "Reply with the single word: ready"}]}), 60)
+                r = await asyncio.wait_for(
+                    provider.chat(
+                        {
+                            "model": model.name,
+                            "max_tokens": 20,
+                            "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
+                        }
+                    ),
+                    60,
+                )
                 usage = r["usage"]
                 inr = cost_inr(name, model.name, usage["prompt_tokens"], usage["completion_tokens"], settings.usd_inr)
                 result = f"ok    {r['choices'][0]['message'].get('content')!r:12} ₹{inr:.5f}"
@@ -94,7 +102,7 @@ async def check_cache(settings, providers) -> None:
         return bool(re.fullmatch(r"\W*yes\W*", r["choices"][0]["message"].get("content") or "", re.IGNORECASE))
 
     print(f"\nCACHE  embeddings: {embedder.model}\n  should  similarity  numbers+not  judge  result")
-    seen: list[tuple[bool, float, bool]] = []     # (may they share an answer?, similarity, did both other locks open?)
+    seen: list[tuple[bool, float, bool]] = []  # (may they share an answer?, similarity, did both other locks open?)
     for (a, b), same in [*((pair, True) for pair in SAME), *((pair, False) for pair in DIFFERENT)]:
         try:
             (va, _), (vb, _) = await asyncio.gather(embedder.embed(a), embedder.embed(b))
@@ -103,8 +111,10 @@ async def check_cache(settings, providers) -> None:
             hit = cheap and verdict and closeness >= LIMIT
             seen.append((same, closeness, cheap and verdict))
             result = "right" if hit == same else "WRONG ANSWER SERVED" if hit else "missed a shortcut"
-            print(f"  {'hit' if same else 'miss':6}  {closeness:10.3f}  {'pass' if cheap else 'stop':11}  {'yes' if verdict else 'no':5}  "
-                  f"{result:20} {a}  |  {b}")
+            print(
+                f"  {'hit' if same else 'miss':6}  {closeness:10.3f}  {'pass' if cheap else 'stop':11}  {'yes' if verdict else 'no':5}  "
+                f"{result:20} {a}  |  {b}"
+            )
         except Exception as e:  # noqa: BLE001
             print(f"  FAILED  {str(e) or repr(e)}"[:200])
             break
@@ -117,9 +127,11 @@ def summary(seen: list[tuple[bool, float, bool]]) -> str:
     if not any(s for s, _, _ in seen) or all(s for s, _, _ in seen):
         return ""
     ranges = {same: [c for s, c, _ in seen if s is same] for same in (True, False)}
-    lines = [f"  the same meaning: {len(ranges[True])} pairs, similarity {min(ranges[True]):.3f} to {max(ranges[True]):.3f}",
-             f"  another meaning:  {len(ranges[False])} pairs, similarity {min(ranges[False]):.3f} to {max(ranges[False]):.3f}",
-             "  limit  shortcuts found  wrong answers  wrong answers without the other locks"]
+    lines = [
+        f"  the same meaning: {len(ranges[True])} pairs, similarity {min(ranges[True]):.3f} to {max(ranges[True]):.3f}",
+        f"  another meaning:  {len(ranges[False])} pairs, similarity {min(ranges[False]):.3f} to {max(ranges[False]):.3f}",
+        "  limit  shortcuts found  wrong answers  wrong answers without the other locks",
+    ]
     for limit in (0.80, 0.85, 0.90, 0.95):
         found = sum(s and c >= limit and others for s, c, others in seen)
         wrong = sum(not s and c >= limit and others for s, c, others in seen)

@@ -21,8 +21,21 @@ from tomato.providers.base import HttpProvider, ProviderError
 
 # Everything else gets a "400 Unknown name" from Gemini. We leave it out: an answer without the special
 # wish is more useful than no answer, above all when Gemini is standing in for somebody else.
-GEMINI_KNOWS = {"model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "stream",
-                "stream_options", "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort"}
+GEMINI_KNOWS = {
+    "model",
+    "messages",
+    "max_tokens",
+    "max_completion_tokens",
+    "temperature",
+    "top_p",
+    "stop",
+    "stream",
+    "stream_options",
+    "tools",
+    "tool_choice",
+    "parallel_tool_calls",
+    "reasoning_effort",
+}
 
 
 def _sign_tool_calls(messages: list[Any]) -> list[Any]:
@@ -44,17 +57,17 @@ class _StreamTidier:
 
     def __init__(self) -> None:
         self.started = False
-        self.calls = 0                    # how many tool calls we have seen
+        self.calls = 0  # how many tool calls we have seen
 
     def tidy(self, chunk: dict[str, Any]) -> dict[str, Any]:
         for choice in chunk.get("choices") or []:
             delta = choice.get("delta") or {}
             delta.pop("extra_content", None)
             if self.started:
-                delta.pop("role", None)   # once is enough
+                delta.pop("role", None)  # once is enough
             self.started = True
             for call in delta.get("tool_calls") or []:
-                call.setdefault("index", self.calls)          # without a number: a new call, complete in one piece
+                call.setdefault("index", self.calls)  # without a number: a new call, complete in one piece
                 self.calls = max(self.calls, call["index"] + 1)
             if self.calls and choice.get("finish_reason") == "stop":
                 choice["finish_reason"] = "tool_calls"
@@ -87,8 +100,9 @@ class OpenAICompatProvider(HttpProvider):
         if data.get("error"):
             err = data["error"] if isinstance(data["error"], dict) else {"message": data["error"]}
             code = err.get("code")
-            raise ProviderError(self.name, f"error in reply: {err.get('message')}",
-                                status=code if isinstance(code, int) else None)
+            raise ProviderError(
+                self.name, f"error in reply: {err.get('message')}", status=code if isinstance(code, int) else None
+            )
         usage = data.get("usage")
         if usage and usage.get("total_tokens"):
             # Gemini leaves its thinking tokens out of completion_tokens but includes them
@@ -102,8 +116,7 @@ class OpenAICompatProvider(HttpProvider):
         return data
 
     async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        data = self._check(await self._post("chat/completions",
-                                            {**self._prepare(body), "stream": False}))
+        data = self._check(await self._post("chat/completions", {**self._prepare(body), "stream": False}))
         if not data.get("choices"):
             raise ProviderError(self.name, "reply has no choices")
         for choice in data["choices"]:

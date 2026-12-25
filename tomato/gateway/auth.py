@@ -24,7 +24,7 @@ from tomato.teams import EDITION
 
 log = logging.getLogger("tomato.auth")
 
-REMEMBER_S = 60          # in case the news of a change got lost on its way
+REMEMBER_S = 60  # in case the news of a change got lost on its way
 MOST_CARDS = 5_000
 
 
@@ -32,7 +32,7 @@ class Cards:
     def __init__(self, pool: asyncpg.Pool, redis: aioredis.Redis):
         self.pool = pool
         self.redis = redis
-        self._known: dict[str, tuple[str | None, float, dict[str, Any]]] = {}      # key -> edition, since when, team
+        self._known: dict[str, tuple[str | None, float, dict[str, Any]]] = {}  # key -> edition, since when, team
         self._on_the_way: dict[str, asyncio.Task[dict[str, Any] | None]] = {}
 
     async def edition(self) -> str | None:
@@ -59,15 +59,15 @@ class Cards:
             lookup = self._on_the_way[key] = asyncio.create_task(self._ask_postgres(key))
             lookup.add_done_callback(lambda _: self._on_the_way.pop(key, None))
         try:
-            return await asyncio.shield(lookup), None      # shield: if one of them hangs up, the others still get it
+            return await asyncio.shield(lookup), None  # shield: if one of them hangs up, the others still get it
         except DATABASE_AWAY:
-            if team and not fresh:                         # Postgres is away. Then nobody can have changed the team
-                self._known[key] = (edition, time.monotonic(), team)       # and we don't ask again for a minute
+            if team and not fresh:  # Postgres is away. Then nobody can have changed the team
+                self._known[key] = (edition, time.monotonic(), team)  # and we don't ask again for a minute
                 return team, edition
             raise
 
     async def _ask_postgres(self, key: str) -> dict[str, Any] | None:
-        edition = await self.edition()                 # BEFORE we ask. If somebody changes the team right now, we notice next time
+        edition = await self.edition()  # BEFORE we ask. If somebody changes the team right now, we notice next time
         row = await self.pool.fetchrow(
             """SELECT k.id AS key_id, k.rpm, t.id AS team_id, t.name AS team_name,
                       t.routing_policy, t.budget_inr, t.token_budget, t.blocked_topics,
@@ -77,12 +77,16 @@ class Cards:
                       ARRAY(SELECT ROW(name, policy, providers) FROM routes WHERE team_id = t.id) AS routes
                FROM api_keys k JOIN teams t ON t.id = k.team_id
                     LEFT JOIN shadow_tests s ON s.team_id = t.id AND s.status = 'running'   -- one at most
-               WHERE k.key_hash = $1 AND k.revoked_at IS NULL""", key)
+               WHERE k.key_hash = $1 AND k.revoked_at IS NULL""",
+            key,
+        )
         self._known.pop(key, None)
         if row is None:
             return None
-        team = {**row, "routes": {name: {"policy": policy, "providers": providers}
-                                  for name, policy, providers in row["routes"]}}
+        team = {
+            **row,
+            "routes": {name: {"policy": policy, "providers": providers} for name, policy, providers in row["routes"]},
+        }
         if len(self._known) >= MOST_CARDS:
             self._known.clear()
         if edition is not None:

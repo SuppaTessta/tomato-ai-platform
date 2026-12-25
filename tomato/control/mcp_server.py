@@ -58,9 +58,13 @@ _NAME = f"""CASE WHEN team_id IN (SELECT id FROM teams WHERE owner IN ('{ADMINS}
 
 def build(state: Any) -> MCPServer:
     """`state` is the control plane's app.state: database, budgets, settings."""
-    server = MCPServer("Tomato AI Platform", instructions=(
-        "Numbers about Tomato's AI platform: which team uses which models, what it costs in Indian rupees, how fast "
-        "and how reliable it is. Days are days in India. For questions like 'who spent the most yesterday', use `spending`."))
+    server = MCPServer(
+        "Tomato AI Platform",
+        instructions=(
+            "Numbers about Tomato's AI platform: which team uses which models, what it costs in Indian rupees, how fast "
+            "and how reliable it is. Days are days in India. For questions like 'who spent the most yesterday', use `spending`."
+        ),
+    )
     look = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
     def heading(period: Period) -> dict[str, str]:
@@ -74,9 +78,15 @@ def build(state: Any) -> MCPServer:
         rows = await state.pool.fetch(
             f"""SELECT {column} AS name, sum(cost_inr)::float8 AS spent_inr, count(*) AS requests,
                        sum(prompt_tokens + completion_tokens)::bigint AS tokens
-                FROM traces WHERE {_PERIOD_AND_TEAM} GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 50""", *dates(period), None)
-        return {**heading(period), "total_inr": round(sum(r["spent_inr"] for r in rows), 4),
-                f"{by}s": [{**dict(r), "spent_inr": round(r["spent_inr"], 4)} for r in rows]}
+                FROM traces WHERE {_PERIOD_AND_TEAM} GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 50""",
+            *dates(period),
+            None,
+        )
+        return {
+            **heading(period),
+            "total_inr": round(sum(r["spent_inr"] for r in rows), 4),
+            f"{by}s": [{**dict(r), "spent_inr": round(r["spent_inr"], 4)} for r in rows],
+        }
 
     @server.tool(annotations=look)
     async def health(period: Period = "today", team: str = "") -> dict[str, Any]:
@@ -90,16 +100,27 @@ def build(state: Any) -> MCPServer:
                        percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE status < 400) AS p95_ms,
                        count(*) FILTER (WHERE fallback AND status < 400) AS saved_by_fallback,
                        count(*) FILTER (WHERE cache = 'hit') AS cache_hits, count(*) FILTER (WHERE cache <> 'off') AS cache_lookups
-                FROM traces WHERE {_PERIOD_AND_TEAM}""", *args)
+                FROM traces WHERE {_PERIOD_AND_TEAM}""",
+            *args,
+        )
         troubles = await state.pool.fetch(
             f"""SELECT a->>'provider' AS provider, coalesce(a->>'status', 'timeout') AS answer, count(*) AS times
                 FROM traces, jsonb_array_elements(attempts) a
-                WHERE {_PERIOD_AND_TEAM} AND NOT (a->>'ok')::boolean AND a->>'reason' IS NULL GROUP BY 1, 2 ORDER BY 3 DESC""", *args)
+                WHERE {_PERIOD_AND_TEAM} AND NOT (a->>'ok')::boolean AND a->>'reason' IS NULL GROUP BY 1, 2 ORDER BY 3 DESC""",
+            *args,
+        )
 
         def share(part: int, whole: int) -> float | None:
             return round(part / whole, 4) if whole else None
-        return {**heading(period), "team": team or "all teams", **dict(t), "error_rate": share(t["failed"], t["requests"]),
-                "cache_hit_rate": share(t["cache_hits"], t["cache_lookups"]), "provider_failures": [dict(r) for r in troubles]}
+
+        return {
+            **heading(period),
+            "team": team or "all teams",
+            **dict(t),
+            "error_rate": share(t["failed"], t["requests"]),
+            "cache_hit_rate": share(t["cache_hits"], t["cache_lookups"]),
+            "provider_failures": [dict(r) for r in troubles],
+        }
 
     @server.tool(annotations=look)
     async def teams() -> dict[str, Any]:
@@ -107,28 +128,60 @@ def build(state: Any) -> MCPServer:
         Teams made by automatic tests and by visitors are left out."""
         rows = await state.pool.fetch(
             """SELECT id, name, routing_policy, budget_inr::float8 AS budget_inr, blocked_topics, cache_enabled FROM teams
-               WHERE owner IN ($1, $2) ORDER BY name LIMIT 200""", ADMINS, PLATFORM)
+               WHERE owner IN ($1, $2) ORDER BY name LIMIT 200""",
+            ADMINS,
+            PLATFORM,
+        )
         out = []
         for r in rows:
             used = await state.budgets.usage(str(r["id"]))
-            out.append({"team": r["name"], "models_chosen_by": r["routing_policy"], "budget_inr": r["budget_inr"],
-                        "spent_this_month_inr": round(used.spent_inr, 4), "requests_this_month": used.requests,
-                        "banned_topics": r["blocked_topics"], "cache": r["cache_enabled"]})
+            out.append(
+                {
+                    "team": r["name"],
+                    "models_chosen_by": r["routing_policy"],
+                    "budget_inr": r["budget_inr"],
+                    "spent_this_month_inr": round(used.spent_inr, 4),
+                    "requests_this_month": used.requests,
+                    "banned_topics": r["blocked_topics"],
+                    "cache": r["cache_enabled"],
+                }
+            )
         return {"teams": out, "platform_budget_inr": state.settings.platform_budget_inr or None}
 
     @server.tool(annotations=look)
-    async def recent_requests(outcome: Literal["any", "answered", "refused", "failed"] = "any", team: str = "",
-                              period: Period = "today", limit: int = 20) -> dict[str, Any]:
+    async def recent_requests(
+        outcome: Literal["any", "answered", "refused", "failed"] = "any",
+        team: str = "",
+        period: Period = "today",
+        limit: int = 20,
+    ) -> dict[str, Any]:
         """The newest requests, without their texts: when, which team, model, outcome, duration, cost. The trace id leads
         to the whole story in the control room (#requests/<trace_id>)."""
-        wanted = {"any": "true", "answered": "status < 400", "refused": "status BETWEEN 400 AND 498", "failed": "status >= 500"}[outcome]
+        wanted = {
+            "any": "true",
+            "answered": "status < 400",
+            "refused": "status BETWEEN 400 AND 498",
+            "failed": "status >= 500",
+        }[outcome]
         rows = await state.pool.fetch(
             f"""SELECT id AS trace_id, created_at, {_NAME} AS team, provider, model, status, error_code, latency_ms,
                        cost_inr::float8 AS cost_inr, fallback, cache, prompt, prompt_version
                 FROM traces WHERE {_PERIOD_AND_TEAM} AND {wanted} ORDER BY created_at DESC LIMIT $4""",
-            *dates(period), team or None, max(1, min(limit, 100)))
-        return {**heading(period), "requests": [{**dict(r), "trace_id": str(r["trace_id"]),
-                                                 "created_at": r["created_at"].astimezone(IST).isoformat(timespec="seconds")} for r in rows]}
+            *dates(period),
+            team or None,
+            max(1, min(limit, 100)),
+        )
+        return {
+            **heading(period),
+            "requests": [
+                {
+                    **dict(r),
+                    "trace_id": str(r["trace_id"]),
+                    "created_at": r["created_at"].astimezone(IST).isoformat(timespec="seconds"),
+                }
+                for r in rows
+            ],
+        }
 
     @server.tool(annotations=look)
     async def prompt_versions(name: str = "") -> dict[str, Any]:
@@ -139,12 +192,26 @@ def build(state: Any) -> MCPServer:
                       (SELECT max(live_at) FROM prompt_history h WHERE h.prompt = p.name) AS live_since,
                       (SELECT count(*) FROM prompt_versions v WHERE v.prompt = p.name) AS versions
                FROM prompts p WHERE p.owner IN ($2, $3) AND ($1::text IS NULL OR p.name = $1) ORDER BY p.name LIMIT 200""",
-            name or None, ADMINS, PLATFORM)
-        out: dict[str, Any] = {"prompts": [{**dict(r), "live_since": r["live_since"] and r["live_since"].astimezone(IST).isoformat(timespec="minutes")}
-                                           for r in rows]}
+            name or None,
+            ADMINS,
+            PLATFORM,
+        )
+        out: dict[str, Any] = {
+            "prompts": [
+                {
+                    **dict(r),
+                    "live_since": r["live_since"] and r["live_since"].astimezone(IST).isoformat(timespec="minutes"),
+                }
+                for r in rows
+            ]
+        }
         if name and rows:
-            out["history"] = [{"version": h["version"], "live_at": h["live_at"].astimezone(IST).isoformat(timespec="minutes")} for h in await state.pool.fetch(
-                "SELECT version, live_at FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name)]
+            out["history"] = [
+                {"version": h["version"], "live_at": h["live_at"].astimezone(IST).isoformat(timespec="minutes")}
+                for h in await state.pool.fetch(
+                    "SELECT version, live_at FROM prompt_history WHERE prompt = $1 ORDER BY id DESC LIMIT 20", name
+                )
+            ]
         return out
 
     @server.tool(annotations=look)
@@ -153,8 +220,16 @@ def build(state: Any) -> MCPServer:
         requests. For each test, newest first: today's models ("live") and the candidate with response times and cost,
         how often which answer was better, and a conclusion in words. `team`: the name of one team, empty means all."""
         wanted = ("team", "status", "why", "percent", "pairs", "live", "candidate", "verdicts", "conclusion")
-        return {"tests": [{"started": test["created_at"].astimezone(IST).isoformat(timespec="minutes"), **{name: test[name] for name in wanted}}
-                          for test in await shadows.reports(state.pool, team_name=team or None) if test["team_owner"] in (ADMINS, PLATFORM)]}
+        return {
+            "tests": [
+                {
+                    "started": test["created_at"].astimezone(IST).isoformat(timespec="minutes"),
+                    **{name: test[name] for name in wanted},
+                }
+                for test in await shadows.reports(state.pool, team_name=team or None)
+                if test["team_owner"] in (ADMINS, PLATFORM)
+            ]
+        }
 
     return server
 
@@ -186,14 +261,18 @@ async def running(state: Any) -> AsyncIterator[None]:
     """
     server = build(state)
     state.mcp = server.streamable_http_app(
-        streamable_http_path="/", stateless_http=True, json_response=True,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+        streamable_http_path="/",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
     ready, stop = asyncio.Event(), asyncio.Event()
 
-    async def serve() -> None:                   # its own task: the library wants to start and stop in the same one
+    async def serve() -> None:  # its own task: the library wants to start and stop in the same one
         async with server.session_manager.run():
             ready.set()
             await stop.wait()
+
     task = asyncio.create_task(serve())
     await ready.wait()
     try:

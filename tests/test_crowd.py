@@ -35,12 +35,21 @@ class Restaurant:
         self.eating = self.refused = self.most = 0
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
-        await asyncio.sleep(0.005)                   # the way there
+        await asyncio.sleep(0.005)  # the way there
         if self.eating >= self.tables:
             self.refused += 1
-            return httpx.Response(429, headers={"x-should-retry": "true"}, json={"type": "error", "error": {
-                "type": "rate_limit_error", "message": "Number of concurrent requests across all models has "
-                "exceeded your organization's limit. Wait for in-flight requests to complete and retry."}})
+            return httpx.Response(
+                429,
+                headers={"x-should-retry": "true"},
+                json={
+                    "type": "error",
+                    "error": {
+                        "type": "rate_limit_error",
+                        "message": "Number of concurrent requests across all models has "
+                        "exceeded your organization's limit. Wait for in-flight requests to complete and retry.",
+                    },
+                },
+            )
         self.eating += 1
         self.most = max(self.most, self.eating)
         try:
@@ -51,8 +60,9 @@ class Restaurant:
 
 
 async def crowd(gateway, key, size: int) -> list[httpx.Response]:
-    return await asyncio.gather(*(gateway.post("/v1/chat/completions", json=chat(f"hi {i}"), headers=auth(key))
-                                  for i in range(size)))
+    return await asyncio.gather(
+        *(gateway.post("/v1/chat/completions", json=chat(f"hi {i}"), headers=auth(key)) for i in range(size))
+    )
 
 
 async def test_a_crowd_waits_at_the_door_instead_of_being_sent_away(gateway, api_key, real_adapters):  # noqa: F811
@@ -99,7 +109,7 @@ async def test_patience_is_only_for_the_door_not_for_the_meal(gateway, api_key, 
 
 async def test_no_hammering_at_the_door_when_strangers_fill_the_place(gateway, api_key, real_adapters, monkeypatch):  # noqa: F811
     monkeypatch.setattr(base, "QUEUE_S", 1.0)
-    full = Restaurant(tables=0)                       # another program uses our whole account
+    full = Restaurant(tables=0)  # another program uses our whole account
     p = real_adapters(anthropic=full, gemini=GEMINI_OK)
     r = (await crowd(gateway, api_key, 1))[0]
     assert r.headers["x-tomato-provider"] == "gemini"
@@ -109,9 +119,11 @@ async def test_no_hammering_at_the_door_when_strangers_fill_the_place(gateway, a
 async def test_a_stream_keeps_its_table_until_the_end(gateway, api_key, real_adapters):  # noqa: F811
     class Slowly(httpx.AsyncByteStream):
         async def __aiter__(self):
-            for event in (b'data: {"type":"message_start","message":{"usage":{"input_tokens":9}}}\n\n',
-                          b'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"One"}}\n\n',
-                          b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n'):
+            for event in (
+                b'data: {"type":"message_start","message":{"usage":{"input_tokens":9}}}\n\n',
+                b'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"One"}}\n\n',
+                b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+            ):
                 yield event
                 await asyncio.sleep(0.05)
 
@@ -127,8 +139,9 @@ async def test_a_stream_keeps_its_table_until_the_end(gateway, api_key, real_ada
             await asyncio.sleep(0.002)
 
     watcher = asyncio.create_task(watch())
-    replies = await asyncio.gather(*(gateway.post("/v1/chat/completions", json=chat("hi", stream=True), headers=auth(api_key))
-                                     for _ in range(4)))
+    replies = await asyncio.gather(
+        *(gateway.post("/v1/chat/completions", json=chat("hi", stream=True), headers=auth(api_key)) for _ in range(4))
+    )
     watcher.cancel()
     assert all("One" in r.text and "[DONE]" in r.text for r in replies)
     assert most == 1 and slots.taken == 0
@@ -148,7 +161,7 @@ async def test_first_come_first_served_and_nobody_is_forgotten():
     await asyncio.sleep(0)
     waiting = [asyncio.create_task(guest(n, 0)) for n in "bcd"]
     await asyncio.sleep(0.01)
-    waiting[0].cancel()                               # b loses patience and leaves the queue
+    waiting[0].cancel()  # b loses patience and leaves the queue
     await asyncio.gather(first, *waiting[1:])
     assert order == ["a", "c", "d"] and slots.taken == 0 and not slots.queue
 
@@ -156,11 +169,11 @@ async def test_first_come_first_served_and_nobody_is_forgotten():
 async def test_it_tries_one_more_table_from_time_to_time():
     slots = Slots()
     now = asyncio.get_running_loop().time()
-    assert slots.places() == float("inf")             # unknown: let everybody in
+    assert slots.places() == float("inf")  # unknown: let everybody in
     slots.taken = 26
-    slots.sent_away()                                 # number 26 was refused ...
-    assert slots.taken == 25 and slots.places() == 25     # ... so there are 25 tables
-    slots.refused_at = now - 6.5                      # a little later: maybe strangers had taken places
+    slots.sent_away()  # number 26 was refused ...
+    assert slots.taken == 25 and slots.places() == 25  # ... so there are 25 tables
+    slots.refused_at = now - 6.5  # a little later: maybe strangers had taken places
     assert slots.places() == 27
 
 
@@ -174,16 +187,21 @@ async def test_the_queue_does_not_stay_shut_when_strangers_have_left(gateway, ap
     async def guest(i: int) -> str:
         await asyncio.sleep(i * 0.02)
         if i == 20:
-            place.tables = 5                          # the strangers go home
+            place.tables = 5  # the strangers go home
         return (await crowd(gateway, api_key, 1))[0].headers["x-tomato-provider"]
 
     served = await asyncio.gather(*(guest(i) for i in range(50)))
     assert served[:5] == ["gemini"] * 5 and served[-10:] == ["anthropic"] * 10
 
 
-@pytest.mark.parametrize("text, crowded", [
-    ("Number of concurrent requests across all models has exceeded your organization's limit.", True),
-    ("Too many concurrent requests", True), ("This request would exceed your rate limit of 50 requests per minute", False)])
+@pytest.mark.parametrize(
+    "text, crowded",
+    [
+        ("Number of concurrent requests across all models has exceeded your organization's limit.", True),
+        ("Too many concurrent requests", True),
+        ("This request would exceed your rate limit of 50 requests per minute", False),
+    ],
+)
 def test_two_kinds_of_too_many(text, crowded):
     error = base.error_from_status("anthropic", 429, text)
     assert error.is_crowded is crowded and error.is_busy is not crowded and not error.counts_against_provider

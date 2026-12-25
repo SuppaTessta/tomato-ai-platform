@@ -27,8 +27,9 @@ async def make_team(control, **limits) -> str:
 
 
 async def ask(gateway, key: str, body: dict | None = None, **headers):
-    return await gateway.post("/v1/chat/completions", json=body or chat("hello there"),
-                              headers={**auth(key), **headers})
+    return await gateway.post(
+        "/v1/chat/completions", json=body or chat("hello there"), headers={**auth(key), **headers}
+    )
 
 
 async def usage_of(gateway, key: str) -> dict:
@@ -36,6 +37,7 @@ async def usage_of(gateway, key: str) -> dict:
 
 
 # ---------- requests per minute ----------
+
 
 async def test_rpm_blocks_the_request_over_the_limit(gateway, control):
     key = await make_team(control, rpm=2)
@@ -93,26 +95,27 @@ async def redis():
 
 
 async def test_window_slides(redis):
-    limiter = RateLimiter(redis, window_ms=300)          # a 0.3 s "minute"
+    limiter = RateLimiter(redis, window_ms=300)  # a 0.3 s "minute"
     assert (await limiter.hit("k", 2)).allowed
     await asyncio.sleep(0.2)
     assert (await limiter.hit("k", 2)).allowed
-    assert not (await limiter.hit("k", 2)).allowed       # 2 in the last 0.3 s
-    await asyncio.sleep(0.15)                            # the FIRST one is now too old
-    assert (await limiter.hit("k", 2)).allowed           # so one slot opened...
-    assert not (await limiter.hit("k", 2)).allowed       # ...and only one
+    assert not (await limiter.hit("k", 2)).allowed  # 2 in the last 0.3 s
+    await asyncio.sleep(0.15)  # the FIRST one is now too old
+    assert (await limiter.hit("k", 2)).allowed  # so one slot opened...
+    assert not (await limiter.hit("k", 2)).allowed  # ...and only one
 
 
 # ---------- budgets ----------
 
+
 async def test_rupee_budget_blocks_once_spent(gateway, control):
-    key = await make_team(control, budget_inr=0.0001)    # less than one request costs
+    key = await make_team(control, budget_inr=0.0001)  # less than one request costs
     assert (await ask(gateway, key)).status_code == 200
     blocked = await ask(gateway, key)
     assert blocked.status_code == 429
     err = blocked.json()["error"]
     assert err["code"] == "budget_exceeded" and err["type"] == "insufficient_quota"
-    assert "₹0.0001 is used up" in err["message"]          # not a puzzling "₹0.00"
+    assert "₹0.0001 is used up" in err["message"]  # not a puzzling "₹0.00"
 
 
 async def test_zero_budget_blocks_immediately(gateway, control):
@@ -123,8 +126,8 @@ async def test_zero_budget_blocks_immediately(gateway, control):
 async def test_token_budget_blocks_once_used(gateway, control):
     key = await make_team(control)
     await gateway_app.state.pool.execute(
-        "UPDATE teams SET token_budget = 1 WHERE id = "
-        "(SELECT team_id FROM api_keys WHERE key_hash = $1)", hash_key(key))
+        "UPDATE teams SET token_budget = 1 WHERE id = (SELECT team_id FROM api_keys WHERE key_hash = $1)", hash_key(key)
+    )
     await announce_change(gateway_app.state.redis)
     assert (await ask(gateway, key)).status_code == 200
     blocked = await ask(gateway, key)
@@ -135,11 +138,12 @@ async def test_refused_requests_cost_nothing(gateway, control):
     key = await make_team(control, rpm=1)
     await ask(gateway, key)
     before = await usage_of(gateway, key)
-    await ask(gateway, key)                               # 429
+    await ask(gateway, key)  # 429
     assert await usage_of(gateway, key) == before
 
 
 # ---------- accounting must match the provider's own token counts ----------
+
 
 async def test_accounting_matches_provider_non_streaming(gateway, api_key):
     prompt = completion = 0
@@ -171,7 +175,8 @@ async def test_fallback_is_billed_at_the_price_of_who_answered(gateway, api_key)
     fallback = await ask(gateway, api_key, **{"X-Tomato-Chaos": "fail-provider=mock-a"})
     assert fallback.headers["x-tomato-provider"] == "mock-b"
     assert float(fallback.headers["x-tomato-cost-inr"]) == pytest.approx(
-        2 * float(cheap.headers["x-tomato-cost-inr"]), rel=0.01)   # mock-b costs double
+        2 * float(cheap.headers["x-tomato-cost-inr"]), rel=0.01
+    )  # mock-b costs double
 
 
 async def test_pinned_model_is_billed_at_its_own_price(gateway, api_key):
@@ -179,12 +184,12 @@ async def test_pinned_model_is_billed_at_its_own_price(gateway, api_key):
     normal = await ask(gateway, api_key, {**chat("hi"), "model": "mock-b/mock-b-model"})
     pro = await ask(gateway, api_key, {**chat("hi"), "model": "mock-b/mock-b-pro"})
     assert float(pro.headers["x-tomato-cost-inr"]) == pytest.approx(
-        10 * float(normal.headers["x-tomato-cost-inr"]), rel=0.01)
+        10 * float(normal.headers["x-tomato-cost-inr"]), rel=0.01
+    )
 
 
 def test_rupees_are_readable():
-    assert [rupees(x) for x in (0, 0.004, 0.5, 1, 1250)] == [
-        "₹0", "₹0.004", "₹0.5", "₹1.00", "₹1,250.00"]
+    assert [rupees(x) for x in (0, 0.004, 0.5, 1, 1250)] == ["₹0", "₹0.004", "₹0.5", "₹1.00", "₹1,250.00"]
 
 
 async def test_money_does_not_drift(redis):
@@ -197,10 +202,11 @@ async def test_money_does_not_drift(redis):
 
 # ---------- Redis down ----------
 
+
 async def test_gateway_still_answers_when_redis_is_down(gateway, control):
     key = await make_team(control, rpm=1, budget_inr=0.0001)
-    assert (await ask(gateway, key)).status_code == 200    # uses up both limits
-    assert (await ask(gateway, key)).status_code == 429    # so this one is refused
+    assert (await ask(gateway, key)).status_code == 200  # uses up both limits
+    assert (await ask(gateway, key)).status_code == 429  # so this one is refused
     state = gateway_app.state
     dead = aioredis.from_url("redis://localhost:1/0", socket_connect_timeout=0.2)
     saved = (state.limiter, state.budgets, state.breaker.redis, state.latency.redis)
@@ -215,4 +221,4 @@ async def test_gateway_still_answers_when_redis_is_down(gateway, control):
     # Better to serve a team that is over its limit than to take everyone down.
     assert r.status_code == 200 and s.status_code == 200
     assert parse_sse(s.text)[-1] == "[DONE]"
-    assert u.status_code == 503                            # never "0 spent" by mistake
+    assert u.status_code == 503  # never "0 spent" by mistake

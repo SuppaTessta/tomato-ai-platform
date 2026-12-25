@@ -19,8 +19,10 @@ def pretend(embedder, reply, status=200):
     def answer(request):
         seen.append((request.url.path, request.headers["x-goog-api-key"], json.loads(request.content)))
         return httpx.Response(status, json=reply)
-    embedder.client = httpx.AsyncClient(base_url=embedder.client.base_url, headers=embedder.client.headers,
-                                        transport=httpx.MockTransport(answer))
+
+    embedder.client = httpx.AsyncClient(
+        base_url=embedder.client.base_url, headers=embedder.client.headers, transport=httpx.MockTransport(answer)
+    )
     return seen
 
 
@@ -38,14 +40,20 @@ async def test_the_request_and_the_answer():
 async def test_the_older_model_is_told_the_task_in_a_field():
     e = GeminiEmbedder("secret", "gemini-embedding-001", GOOGLE)
     seen = pretend(e, {"embedding": {"values": [1.0] * SIZE}})
-    assert (await e.embed("Hi"))[1] >= 1                      # no token count in the answer: estimated
+    assert (await e.embed("Hi"))[1] >= 1  # no token count in the answer: estimated
     assert seen[0][2]["embedContentConfig"]["taskType"] == "SEMANTIC_SIMILARITY"
     assert seen[0][2]["content"]["parts"] == [{"text": "Hi"}]
 
 
-@pytest.mark.parametrize("reply, status", [({"error": {"message": "bad key"}}, 403), ({}, 200),
-                                           ({"embedding": {"values": [0.0] * SIZE}}, 200),
-                                           ({"embedding": {"values": [1.0] * 10}}, 200)])
+@pytest.mark.parametrize(
+    "reply, status",
+    [
+        ({"error": {"message": "bad key"}}, 403),
+        ({}, 200),
+        ({"embedding": {"values": [0.0] * SIZE}}, 200),
+        ({"embedding": {"values": [1.0] * 10}}, 200),
+    ],
+)
 async def test_unusable_answers_raise(reply, status):
     e = GeminiEmbedder("secret", "gemini-embedding-2", GOOGLE)
     pretend(e, reply, status)
@@ -57,4 +65,9 @@ async def test_the_mock_knows_common_words():
     async def closeness(a, b):
         (x, _), (y, _) = await MockEmbedder().embed(a), await MockEmbedder().embed(b)
         return sum(p * q for p, q in zip(x, y, strict=True))
-    assert await closeness("cancel my order", "Please cancel the order") > 0.8 > await closeness("cancel my order", "spicy pizza")
+
+    assert (
+        await closeness("cancel my order", "Please cancel the order")
+        > 0.8
+        > await closeness("cancel my order", "spicy pizza")
+    )

@@ -60,8 +60,11 @@ class MockProvider(Provider):
         already_called = any(m.get("role") == "tool" for m in body.get("messages", []))
         if tools and not already_called and body.get("tool_choice") != "none":
             fn = tools[0]["function"]["name"]
-            return None, {"id": "call_" + uuid.uuid4().hex[:12], "type": "function",
-                          "function": {"name": fn, "arguments": json.dumps({"query": "mock"})}}
+            return None, {
+                "id": "call_" + uuid.uuid4().hex[:12],
+                "type": "function",
+                "function": {"name": fn, "arguments": json.dumps({"query": "mock"})},
+            }
         everything = "\n".join(_text_of(m) for m in body.get("messages", []))
         scripted = re.findall(rf"\[{re.escape(self.name)}:reply\](.*?)\[/reply\]", everything, re.DOTALL)
         if scripted:
@@ -72,8 +75,7 @@ class MockProvider(Provider):
     def _usage(self, body: dict[str, Any], text: str | None) -> dict[str, int]:
         prompt = sum(_count_tokens(json.dumps(m.get("content") or "")) for m in body.get("messages", []))
         completion = _count_tokens(text or "tool")
-        return {"prompt_tokens": prompt, "completion_tokens": completion,
-                "total_tokens": prompt + completion}
+        return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
 
     async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
         await self._maybe_misbehave(body)
@@ -82,10 +84,11 @@ class MockProvider(Provider):
         if tool_call:
             message["tool_calls"] = [tool_call]
         return {
-            "id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion",
-            "created": int(time.time()), "model": body["model"],
-            "choices": [{"index": 0, "message": message,
-                         "finish_reason": "tool_calls" if tool_call else "stop"}],
+            "id": "chatcmpl-" + uuid.uuid4().hex,
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": body["model"],
+            "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if tool_call else "stop"}],
             "usage": self._usage(body, text),
         }
 
@@ -95,16 +98,29 @@ class MockProvider(Provider):
         cid, created, model = "chatcmpl-" + uuid.uuid4().hex, int(time.time()), body["model"]
 
         def chunk(delta: dict, finish: str | None = None) -> dict:
-            return {"id": cid, "object": "chat.completion.chunk", "created": created,
-                    "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            return {
+                "id": cid,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }
 
         yield chunk({"role": "assistant", "content": ""})
         if tool_call:
-            yield chunk({"tool_calls": [{"index": 0, "id": tool_call["id"], "type": "function",
-                                         "function": {"name": tool_call["function"]["name"],
-                                                      "arguments": ""}}]})
-            yield chunk({"tool_calls": [{"index": 0, "function": {
-                "arguments": tool_call["function"]["arguments"]}}]})
+            yield chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": tool_call["id"],
+                            "type": "function",
+                            "function": {"name": tool_call["function"]["name"], "arguments": ""},
+                        }
+                    ]
+                }
+            )
+            yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": tool_call["function"]["arguments"]}}]})
             yield chunk({}, "tool_calls")
         else:
             drip = re.search(rf"\[{re.escape(self.name)}:drip=(\d+)\]", text or "")
@@ -113,5 +129,11 @@ class MockProvider(Provider):
                     await asyncio.sleep(int(drip.group(1)) / 1000)
                 yield chunk({"content": word + " "})
             yield chunk({}, "stop")
-        yield {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
-               "choices": [], "usage": self._usage(body, text)}
+        yield {
+            "id": cid,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [],
+            "usage": self._usage(body, text),
+        }

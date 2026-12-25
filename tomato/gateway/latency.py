@@ -28,10 +28,10 @@ class LatencyTracker:
 
     async def record(self, model: str, ms: float) -> None:
         key = f"lat:{model}"
-        with contextlib.suppress(Exception):   # nice to have, never a reason to fail
+        with contextlib.suppress(Exception):  # nice to have, never a reason to fail
             pipe = self.redis.pipeline()
             pipe.lpush(key, int(ms))
-            pipe.ltrim(key, 0, SAMPLES - 1)    # keep only the newest 50
+            pipe.ltrim(key, 0, SAMPLES - 1)  # keep only the newest 50
             pipe.expire(key, FORGET_AFTER_S)
             await pipe.execute()
 
@@ -43,5 +43,4 @@ class LatencyTracker:
             results = await pipe.execute()
         except Exception:  # noqa: BLE001
             return {}
-        return {m: statistics.median(int(x) for x in vals)
-                for m, vals in zip(models, results, strict=True) if vals}
+        return {m: statistics.median(int(x) for x in vals) for m, vals in zip(models, results, strict=True) if vals}

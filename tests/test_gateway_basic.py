@@ -18,8 +18,7 @@ def parse_sse(text: str) -> list:
 
 
 async def test_eval_hooks_create_team_and_list_providers(control):
-    r = await control.post("/api/eval/team", json={"rpm": 5, "budget_inr": 100,
-                                                   "blocked_topics": ["politics"]})
+    r = await control.post("/api/eval/team", json={"rpm": 5, "budget_inr": 100, "blocked_topics": ["politics"]})
     assert r.status_code == 200
     assert r.json()["api_key"].startswith("tmt_")
 
@@ -43,8 +42,7 @@ async def test_rejects_missing_or_wrong_key(gateway):
 
 
 async def test_rejects_empty_messages(gateway, api_key):
-    r = await gateway.post("/v1/chat/completions", json={"model": "auto", "messages": []},
-                           headers=auth(api_key))
+    r = await gateway.post("/v1/chat/completions", json={"model": "auto", "messages": []}, headers=auth(api_key))
     assert r.status_code == 400
 
 
@@ -68,8 +66,7 @@ async def test_pinned_model_goes_to_that_provider(gateway, api_key):
 
 
 async def test_streaming_chat(gateway, api_key):
-    body = {"model": "auto", "stream": True,
-            "messages": [{"role": "user", "content": "stream please"}]}
+    body = {"model": "auto", "stream": True, "messages": [{"role": "user", "content": "stream please"}]}
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
@@ -84,21 +81,31 @@ async def test_streaming_chat(gateway, api_key):
 
 
 async def test_streaming_usage_when_asked(gateway, api_key):
-    body = {"model": "auto", "stream": True, "stream_options": {"include_usage": True},
-            "messages": [{"role": "user", "content": "count me"}]}
+    body = {
+        "model": "auto",
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "messages": [{"role": "user", "content": "count me"}],
+    }
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     chunks = parse_sse(r.text)[:-1]
     assert chunks[-1]["choices"] == [] and chunks[-1]["usage"]["total_tokens"] > 0
 
 
-TOOLS = [{"type": "function", "function": {
-    "name": "lookup_order", "description": "Find an order",
-    "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}}]
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_order",
+            "description": "Find an order",
+            "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+        },
+    }
+]
 
 
 async def test_tool_calls_non_streaming(gateway, api_key):
-    body = {"model": "auto", "tools": TOOLS,
-            "messages": [{"role": "user", "content": "where is my order?"}]}
+    body = {"model": "auto", "tools": TOOLS, "messages": [{"role": "user", "content": "where is my order?"}]}
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     choice = r.json()["choices"][0]
     assert choice["finish_reason"] == "tool_calls"
@@ -108,13 +115,17 @@ async def test_tool_calls_non_streaming(gateway, api_key):
 
 
 async def test_tool_calls_streaming(gateway, api_key):
-    body = {"model": "auto", "stream": True, "tools": TOOLS,
-            "messages": [{"role": "user", "content": "where is my order?"}]}
+    body = {
+        "model": "auto",
+        "stream": True,
+        "tools": TOOLS,
+        "messages": [{"role": "user", "content": "where is my order?"}],
+    }
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
     chunks = [c for c in parse_sse(r.text)[:-1] if c["choices"]]
     args = "".join(
-        tc["function"].get("arguments", "")
-        for c in chunks for tc in c["choices"][0]["delta"].get("tool_calls", []))
+        tc["function"].get("arguments", "") for c in chunks for tc in c["choices"][0]["delta"].get("tool_calls", [])
+    )
     assert json.loads(args) == {"query": "mock"}
     assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
 

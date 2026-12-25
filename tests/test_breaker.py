@@ -26,18 +26,18 @@ async def test_opens_after_threshold(breaker):
     assert await breaker.allow("p") and await state(breaker) == "closed"
     assert await breaker.record_failure("p") is False
     assert await breaker.record_failure("p") is False
-    assert await breaker.record_failure("p") is True       # 3rd failure opens it
+    assert await breaker.record_failure("p") is True  # 3rd failure opens it
     assert await state(breaker) == "open"
     assert await breaker.allow("p") is False
 
 
 async def report(breaker, calls: str) -> list[bool]:
-    """"+" is a good answer, "-" a failure. Says for every failure whether the circuit is open now."""
+    """ "+" is a good answer, "-" a failure. Says for every failure whether the circuit is open now."""
     return [await breaker.record_failure("p") for c in calls if c == "-" or await breaker.record_success("p")]
 
 
 async def test_a_healthy_provider_may_fail_now_and_then(breaker):
-    assert True not in await report(breaker, "++++-+-++-+-")          # 4 of 12: annoying, but it works
+    assert True not in await report(breaker, "++++-+-++-+-")  # 4 of 12: annoying, but it works
 
 
 async def test_a_sick_provider_is_shut_too(breaker):
@@ -49,17 +49,17 @@ async def test_a_sick_provider_is_shut_too(breaker):
 
 async def test_after_an_outage_everything_is_forgotten(breaker):
     await report(breaker, "---")
-    await breaker.record_success("p")                      # the probe worked
-    assert await report(breaker, "--") == [False, False]   # needs three again
+    await breaker.record_success("p")  # the probe worked
+    assert await report(breaker, "--") == [False, False]  # needs three again
 
 
 async def test_half_open_allows_exactly_one_probe(breaker):
     for _ in range(3):
         await breaker.record_failure("p")
-    await asyncio.sleep(0.25)                              # cooldown passes
+    await asyncio.sleep(0.25)  # cooldown passes
     assert await state(breaker) == "half_open"
     results = await asyncio.gather(*[breaker.allow("p") for _ in range(10)])
-    assert results.count(True) == 1                        # only one probe
+    assert results.count(True) == 1  # only one probe
 
 
 async def test_probe_success_closes(breaker):
@@ -76,7 +76,7 @@ async def test_probe_failure_reopens(breaker):
         await breaker.record_failure("p")
     await asyncio.sleep(0.25)
     assert await breaker.allow("p")
-    assert await breaker.record_failure("p") is True       # one failure is enough now
+    assert await breaker.record_failure("p") is True  # one failure is enough now
     assert await state(breaker) == "open"
 
 
@@ -89,5 +89,5 @@ async def test_providers_are_independent(breaker):
 async def test_fails_open_when_redis_is_down():
     dead = aioredis.from_url("redis://localhost:1/0", socket_connect_timeout=0.2)
     b = CircuitBreaker(dead, threshold=1, window_s=30, cooldown_ms=200)
-    assert await b.allow("p") is True                      # don't block traffic
+    assert await b.allow("p") is True  # don't block traffic
     assert await b.record_failure("p") is False

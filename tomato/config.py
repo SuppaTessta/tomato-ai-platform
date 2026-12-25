@@ -36,10 +36,10 @@ PRETEND = "pretend"
 class ProviderConfig:
     """One LLM company we can send requests to."""
 
-    name: str            # short name used in routing and in the chaos header, e.g. "gemini"
-    kind: str            # which adapter talks to it: "openai_compat", "anthropic" or "mock"
+    name: str  # short name used in routing and in the chaos header, e.g. "gemini"
+    kind: str  # which adapter talks to it: "openai_compat", "anthropic" or "mock"
     base_url: str
-    api_key: str = field(repr=False)     # repr=False: never print the key in logs
+    api_key: str = field(repr=False)  # repr=False: never print the key in logs
     models: tuple[Model, ...]
 
     @property
@@ -50,8 +50,7 @@ class ProviderConfig:
 # name: (adapter, environment variable with the key, default address)
 _REAL_PROVIDERS = {
     "anthropic": ("anthropic", "ANTHROPIC_API_KEY", "https://api.anthropic.com"),
-    "gemini": ("openai_compat", "GEMINI_API_KEY",
-               "https://generativelanguage.googleapis.com/v1beta/openai"),
+    "gemini": ("openai_compat", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai"),
     "openrouter": ("openai_compat", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"),
 }
 
@@ -71,7 +70,7 @@ class Settings:
     guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
     # How long traces are kept.
     trace_days: int = _setting("TRACE_DAYS", "60", int)
-    traces_max: int = _setting("TRACES_MAX", "1000000", int)          # and never more than this many
+    traces_max: int = _setting("TRACES_MAX", "1000000", int)  # and never more than this many
     # The disk that Postgres writes to. When it is nearly full, no more traces are filed.
     data_disk: str = _setting("DATA_DISK", "/")
     # Visitors who open the dashboard within this many seconds share one report.
@@ -132,13 +131,12 @@ class Settings:
         """The providers we can use: those with an API key set. A provider without
         a key is skipped, so the platform still starts when only some are available."""
         out = [
-            ProviderConfig(name, kind, os.getenv(f"{name.upper()}_BASE_URL", url),
-                           key, CATALOG[name])
-            for name, (kind, key_var, url) in _REAL_PROVIDERS.items() if (key := _secret(key_var))
+            ProviderConfig(name, kind, os.getenv(f"{name.upper()}_BASE_URL", url), key, CATALOG[name])
+            for name, (kind, key_var, url) in _REAL_PROVIDERS.items()
+            if (key := _secret(key_var))
         ]
         if self.mock_provider_enabled:
-            out += [ProviderConfig(name, "mock", "", "", CATALOG[name])
-                    for name in ("mock-a", "mock-b")]
+            out += [ProviderConfig(name, "mock", "", "", CATALOG[name]) for name in ("mock-a", "mock-b")]
         return out
 
 
@@ -149,5 +147,7 @@ def get_settings() -> Settings:
 def own_address() -> str | None:
     """Our public address. Railway and Render tell it to every program they run."""
     domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
-    address = os.getenv("PUBLIC_URL") or (f"https://{domain}" if domain else "") or os.getenv("RENDER_EXTERNAL_URL") or ""
+    address = (
+        os.getenv("PUBLIC_URL") or (f"https://{domain}" if domain else "") or os.getenv("RENDER_EXTERNAL_URL") or ""
+    )
     return address.rstrip("/") or None

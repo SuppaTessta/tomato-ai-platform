@@ -55,9 +55,18 @@ async def clerk(desk, name="clerk-1"):
 
 
 async def test_a_note_is_filed_and_removed_from_the_queue(desk):
-    t = await desk.send(provider="mock-a", model="m", cost_inr=0.000342, prompt_tokens=12, completion_tokens=5,
-                        latency_ms=12.34, overhead_ms=1.5, attempts=[{"provider": "mock-a", "model": "m", "ok": True}],
-                        guardrails={"hidden": {"PHONE": 1}}, request={"messages": [{"role": "user", "content": "hi"}]})
+    t = await desk.send(
+        provider="mock-a",
+        model="m",
+        cost_inr=0.000342,
+        prompt_tokens=12,
+        completion_tokens=5,
+        latency_ms=12.34,
+        overhead_ms=1.5,
+        attempts=[{"provider": "mock-a", "model": "m", "ok": True}],
+        guardrails={"hidden": {"PHONE": 1}},
+        request={"messages": [{"role": "user", "content": "hi"}]},
+    )
     assert await (await clerk(desk)).run_once(10) == 1
     row = (await desk.filed())[t.id]
     assert float(row["cost_inr"]) == 0.000342 and row["prompt_tokens"] == 12 and row["fallback"] is False
@@ -81,7 +90,7 @@ async def test_a_crash_before_confirming_loses_nothing(desk, monkeypatch):
     with pytest.raises(RuntimeError):
         await first.run_once(10)
     assert await desk.filed() == {}
-    monkeypatch.setattr(worker, "TAKE_OVER_AFTER_MS", 0)          # don't wait half a minute in a test
+    monkeypatch.setattr(worker, "TAKE_OVER_AFTER_MS", 0)  # don't wait half a minute in a test
     assert await (await clerk(desk, "clerk-2")).run_once(10) == 1
     assert len(await desk.filed()) == 1
 
@@ -98,14 +107,14 @@ async def test_filing_the_same_note_twice_changes_nothing(desk, caplog):
     await desk.redis.xadd(STREAM, fields)
     assert await filer.run_once(10) == 1
     assert len(await desk.filed()) == 1 and float((await desk.filed())[t.id]["cost_inr"]) == 1.0
-    assert not caplog.records                                  # and it isn't reported as a problem either
+    assert not caplog.records  # and it isn't reported as a problem either
 
 
 async def test_a_bad_note_does_not_block_the_good_ones(desk):
     await desk.send()
     await desk.redis.xadd(STREAM, {"trace": "not json"})
     await desk.redis.xadd(STREAM, {"nonsense": "1"})
-    await desk.send(status=10**12)                                # doesn't fit into the column
+    await desk.send(status=10**12)  # doesn't fit into the column
     await desk.send()
     filer = await clerk(desk)
     assert await filer.run_once(10) == 5
@@ -113,8 +122,10 @@ async def test_a_bad_note_does_not_block_the_good_ones(desk):
 
 
 async def test_strange_characters_and_long_texts_are_stored(desk):
-    t = await desk.send(request={"messages": [{"role": "user", "content": "nul \x00 half \ud800 " + "x" * 9000}]},
-                        response={"content": "नमस्ते"})
+    t = await desk.send(
+        request={"messages": [{"role": "user", "content": "nul \x00 half \ud800 " + "x" * 9000}]},
+        response={"content": "नमस्ते"},
+    )
     await (await clerk(desk)).run_once(10)
     row = (await desk.filed())[t.id]
     text = json.loads(row["request"])["messages"][0]["content"]
@@ -144,14 +155,16 @@ async def test_a_nearly_full_disk_is_left_alone(desk, monkeypatch, caplog):
     monkeypatch.setattr(worker, "KEEP_FREE_BYTES", 10**18)
     await desk.send()
     assert await (await clerk(desk)).run_once(10) == 1
-    assert await desk.filed() == {} and await desk.redis.xlen(STREAM) == 0      # gone from the queue, too: Redis has little room
+    assert (
+        await desk.filed() == {} and await desk.redis.xlen(STREAM) == 0
+    )  # gone from the queue, too: Redis has little room
     assert "nearly full" in caplog.text
 
 
 async def test_a_full_redis_gets_room_again(desk, monkeypatch):
     """Redis is full of notes and refuses to write anything new, but it still hands out notes. The clerk
     comes back from a break. If he began with something new, both would wait for each other for ever."""
-    await clerk(desk)                                      # the group exists since last week
+    await clerk(desk)  # the group exists since last week
     await desk.send()
 
     async def full(*_, **__):
@@ -170,10 +183,13 @@ async def test_the_first_clerk_ever_makes_his_own_group(desk):
 
 async def test_only_the_newest_records_are_kept(desk):
     hour = timedelta(hours=1)
-    old, new = await desk.send(created_at=datetime.now(UTC) + hour), await desk.send(created_at=datetime.now(UTC) + 2 * hour)
+    old, new = (
+        await desk.send(created_at=datetime.now(UTC) + hour),
+        await desk.send(created_at=datetime.now(UTC) + 2 * hour),
+    )
     filer = await clerk(desk)
     await filer.run_once(10)
-    await filer.tidy_up(keep_days=60, keep_newest=1)       # everything else in this database is older than these two
+    await filer.tidy_up(keep_days=60, keep_newest=1)  # everything else in this database is older than these two
     assert set(await desk.filed()) == {new.id} != {old.id}
 
 

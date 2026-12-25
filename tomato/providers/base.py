@@ -43,8 +43,15 @@ class ProviderError(Exception):
     """Raised when a provider call fails. The executor reads the properties below to
     decide what to do next."""
 
-    def __init__(self, provider: str, message: str, status: int | None = None, retry_same: bool = True,
-                 retry_after_s: float | None = None, is_crowded: bool = False):
+    def __init__(
+        self,
+        provider: str,
+        message: str,
+        status: int | None = None,
+        retry_same: bool = True,
+        retry_after_s: float | None = None,
+        is_crowded: bool = False,
+    ):
         super().__init__(f"[{provider}] {message}")
         self.provider = provider
         self.status = status
@@ -52,7 +59,7 @@ class ProviderError(Exception):
         self.retry_after_s = retry_after_s
         # Too many of our questions at the same MOMENT (see slots.py), not too many per minute.
         self.is_crowded = is_crowded
-        self.rests_s = 0.0                        # set by the executor: how long we leave this model alone
+        self.rests_s = 0.0  # set by the executor: how long we leave this model alone
 
     @property
     def is_client_error(self) -> bool:
@@ -88,7 +95,7 @@ def _parse_retry_after(header: str | None, body: str) -> float | None:
         try:
             return float(header)
         except ValueError:
-            return None                      # the other allowed form, a date: nobody uses it here
+            return None  # the other allowed form, a date: nobody uses it here
     found = _WAIT.search(body)
     if not found:
         return None
@@ -96,15 +103,18 @@ def _parse_retry_after(header: str | None, body: str) -> float | None:
     return sum(float(number) * _SECONDS[unit.lower()] for number, unit in parts)
 
 
-def error_from_status(provider: str, status: int, body: str,
-                      retry_after: str | None = None) -> ProviderError:
+def error_from_status(provider: str, status: int, body: str, retry_after: str | None = None) -> ProviderError:
     message = f"HTTP {status}: {body[:600]}"
     if status == 400 and any(p in body.lower() for p in _OUR_ACCOUNT_PHRASES):
         status = 403
-    return ProviderError(provider, message, status=status,
-                         retry_same=status in RETRY_SAME_STATUSES or status >= 500,
-                         retry_after_s=_parse_retry_after(retry_after, body),
-                         is_crowded=status == 429 and "concurrent" in body.lower())
+    return ProviderError(
+        provider,
+        message,
+        status=status,
+        retry_same=status in RETRY_SAME_STATUSES or status >= 500,
+        retry_after_s=_parse_retry_after(retry_after, body),
+        is_crowded=status == 429 and "concurrent" in body.lower(),
+    )
 
 
 class Provider(ABC):
@@ -126,7 +136,7 @@ class Provider(ABC):
         """Release network connections (called when the service shuts down)."""
 
 
-QUEUE_S = 10.0         # who hasn't got a place by then is sent to the next company
+QUEUE_S = 10.0  # who hasn't got a place by then is sent to the next company
 # How long the last request of this task waited for a free place. The executor writes it down.
 queue_time_s: ContextVar[float] = ContextVar("queue_time_s", default=0.0)
 
@@ -145,8 +155,11 @@ class HttpProvider(Provider):
         # its engine underneath is aiohttp, because with 50 streams at once httpx' own engine
         # (httpcore) needs twice the computing time.
         self.client = httpx.AsyncClient(
-            base_url=config.base_url.rstrip("/") + "/", headers=headers, timeout=httpx.Timeout(None, connect=5.0),
-            transport=AiohttpTransport(limits=httpx.Limits(max_connections=200, keepalive_expiry=60)))
+            base_url=config.base_url.rstrip("/") + "/",
+            headers=headers,
+            timeout=httpx.Timeout(None, connect=5.0),
+            transport=AiohttpTransport(limits=httpx.Limits(max_connections=200, keepalive_expiry=60)),
+        )
         self.slots = Slots()
 
     @contextmanager
@@ -170,11 +183,12 @@ class HttpProvider(Provider):
                         await asyncio.sleep(0.1 * 2 ** (refused - 2))
                     await self.slots.take(at_the_front=refused > 0)
                 except asyncio.CancelledError:
-                    self.slots.invite()          # we give up. Now it is the turn of the next one in the queue
+                    self.slots.invite()  # we give up. Now it is the turn of the next one in the queue
                     raise
         except TimeoutError:
-            raise ProviderError(self.name, f"no free place within {QUEUE_S:g} s", status=429,
-                                retry_same=False, is_crowded=True) from None
+            raise ProviderError(
+                self.name, f"no free place within {QUEUE_S:g} s", status=429, retry_same=False, is_crowded=True
+            ) from None
 
     @asynccontextmanager
     async def _send(self, path: str, payload: dict[str, Any], silence_s: float | None) -> AsyncIterator[httpx.Response]:
@@ -187,8 +201,12 @@ class HttpProvider(Provider):
             queue_time_s.set(clock() - started)
             try:
                 with self._network_errors():
-                    resp = await self.client.send(self.client.build_request(
-                        "POST", path, json=payload, timeout=httpx.Timeout(silence_s, connect=5.0)), stream=True)
+                    resp = await self.client.send(
+                        self.client.build_request(
+                            "POST", path, json=payload, timeout=httpx.Timeout(silence_s, connect=5.0)
+                        ),
+                        stream=True,
+                    )
                     if resp.status_code < 400:
                         break
                     text = (await resp.aread()).decode(errors="replace")
@@ -198,7 +216,7 @@ class HttpProvider(Provider):
             except BaseException:
                 self.slots.give_back()
                 raise
-            self.slots.sent_away()               # now we know how many places there are
+            self.slots.sent_away()  # now we know how many places there are
             refused += 1
         try:
             yield resp

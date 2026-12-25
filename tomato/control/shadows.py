@@ -20,16 +20,16 @@ from tomato.workers.shadows import TEAM
 
 router = APIRouter(prefix="/api/admin/shadows", dependencies=[Depends(check_access)])
 
-Verdict = Literal["same", "candidate", "live", "unclear", "no_answer"]     # "candidate" and "live": who was better
+Verdict = Literal["same", "candidate", "live", "unclear", "no_answer"]  # "candidate" and "live": who was better
 VERDICTS: tuple[Verdict, ...] = get_args(Verdict)
-ENOUGH = 20                      # judged pairs. With fewer, two or three lucky answers change the whole picture
+ENOUGH = 20  # judged pairs. With fewer, two or three lucky answers change the whole picture
 
 
 class TestIn(Form):
     team_id: UUID
     model: str
-    percent: int = Field(default=100, ge=1, le=100)      # of the team's fresh answers
-    pairs: int = Field(default=50, ge=1, le=500)         # then the test ends by itself
+    percent: int = Field(default=100, ge=1, le=100)  # of the team's fresh answers
+    pairs: int = Field(default=50, ge=1, le=500)  # then the test ends by itself
 
 
 # ---------- the report ----------
@@ -37,7 +37,7 @@ class TestIn(Form):
 # Both sides are measured with the same questions: those that the candidate has answered.
 _REPORT = f"""
     SELECT s.*, t.name AS team, t.owner AS team_owner, count(r.verdict) AS pairs,
-           {', '.join(f"count(*) FILTER (WHERE r.verdict = '{v}') AS {v}" for v in VERDICTS)},
+           {", ".join(f"count(*) FILTER (WHERE r.verdict = '{v}') AS {v}" for v in VERDICTS)},
            array_agg(DISTINCT r.live_model) FILTER (WHERE r.live_model IS NOT NULL) AS live_models,
            percentile_cont(0.5) WITHIN GROUP (ORDER BY r.live_latency_ms) FILTER (WHERE r.candidate_latency_ms IS NOT NULL) AS live_p50_ms,
            percentile_cont(0.95) WITHIN GROUP (ORDER BY r.live_latency_ms) FILTER (WHERE r.candidate_latency_ms IS NOT NULL) AS live_p95_ms,
@@ -50,34 +50,70 @@ _REPORT = f"""
     GROUP BY s.id, t.id ORDER BY s.created_at DESC LIMIT 50"""
 
 
-async def reports(pool: asyncpg.Pool, test_id: UUID | None = None, team_id: UUID | None = None,
-                  team_name: str | None = None) -> list[dict[str, Any]]:
+async def reports(
+    pool: asyncpg.Pool, test_id: UUID | None = None, team_id: UUID | None = None, team_name: str | None = None
+) -> list[dict[str, Any]]:
     """The newest tests, each with its numbers and a conclusion."""
     return [_view(row) for row in await pool.fetch(_REPORT, test_id, team_id, team_name)]
 
 
 def _view(r: asyncpg.Record) -> dict[str, Any]:
     def side(name: str) -> dict[str, Any]:
-        numbers = {"p50_ms": r[f"{name}_p50_ms"], "p95_ms": r[f"{name}_p95_ms"], "cost_of_1000_inr": r[f"{name}_cost_of_1000"]}
+        numbers = {
+            "p50_ms": r[f"{name}_p50_ms"],
+            "p95_ms": r[f"{name}_p95_ms"],
+            "cost_of_1000_inr": r[f"{name}_cost_of_1000"],
+        }
         return {what: None if number is None else round(number, 2) for what, number in numbers.items()}
-    test = {name: r[name] for name in ("id", "team_id", "team", "team_owner", "owner", "model", "percent", "wanted", "status", "why",
-                                       "created_at", "ended_at", "pairs")}
+
+    test = {
+        name: r[name]
+        for name in (
+            "id",
+            "team_id",
+            "team",
+            "team_owner",
+            "owner",
+            "model",
+            "percent",
+            "wanted",
+            "status",
+            "why",
+            "created_at",
+            "ended_at",
+            "pairs",
+        )
+    }
     # Only answered requests are copied. So today's share of missing answers is not 0, it is unknown.
     live = {"models": r["live_models"] or [], **side("live"), "no_answer_share": None}
-    candidate = {"models": [r["model"]], **side("candidate"), "no_answer_share": r["no_answer"] / r["pairs"] if r["pairs"] else None}
+    candidate = {
+        "models": [r["model"]],
+        **side("candidate"),
+        "no_answer_share": r["no_answer"] / r["pairs"] if r["pairs"] else None,
+    }
     verdicts: dict[str, int] = {v: r[v] for v in VERDICTS}
-    return {**test, "live": live, "candidate": candidate, "verdicts": verdicts, "conclusion": conclusion(r["model"], live, candidate, verdicts)}
+    return {
+        **test,
+        "live": live,
+        "candidate": candidate,
+        "verdicts": verdicts,
+        "conclusion": conclusion(r["model"], live, candidate, verdicts),
+    }
 
 
 def conclusion(model: str, live: dict[str, Any], candidate: dict[str, Any], verdicts: dict[str, int]) -> str:
     """The report in two sentences. Plain rules write them, not a model, so they can't flatter anybody."""
     good = verdicts["same"] + verdicts["candidate"]
     judged = good + verdicts["live"]
-    silent = f" It gave no answer to {verdicts['no_answer']} of {sum(verdicts.values())} requests." if verdicts["no_answer"] else ""
+    silent = (
+        f" It gave no answer to {verdicts['no_answer']} of {sum(verdicts.values())} requests."
+        if verdicts["no_answer"]
+        else ""
+    )
     if judged < ENOUGH:
         return f"Judged pairs so far: {judged}. That is too little to decide, {ENOUGH} are the minimum.{silent}"
     quality = f"In {good} of {judged} pairs its answer was as good or better.{silent}"
-    if candidate["cost_of_1000_inr"] is None:        # nothing but broken JSON: there is no price
+    if candidate["cost_of_1000_inr"] is None:  # nothing but broken JSON: there is no price
         return quality
     return f"{model.split('/', 1)[1]} would {_price(live, candidate)} and {_speed(live, candidate)}. {quality}"
 
@@ -103,6 +139,7 @@ def _speed(live: dict[str, Any], candidate: dict[str, Any]) -> str:
 
 # ---------- the endpoints ----------
 
+
 async def _find(request: Request, test_id: UUID) -> dict[str, Any]:
     found = await reports(request.app.state.pool, test_id=test_id)
     if not found or visible_team(request, found[0]["team_id"]) != found[0]["team_id"]:
@@ -122,7 +159,7 @@ async def start_test(request: Request, body: TestIn):
     if team is None:
         raise HTTPException(404, "No such team.")
     must_own(request, team["owner"], team["name"])
-    if team["name"] == TEAM:         # it asks the candidates. Copies of its requests would be copied again, without end
+    if team["name"] == TEAM:  # it asks the candidates. Copies of its requests would be copied again, without end
         raise HTTPException(422, f"The team '{TEAM}' does the testing, so it can't be tested itself.")
     models = (await list_models(request))["models"]
     if body.model not in models:
@@ -131,10 +168,17 @@ async def start_test(request: Request, body: TestIn):
     try:
         test_id = await pool.fetchval(
             "INSERT INTO shadow_tests (team_id, model, percent, wanted, owner) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-            body.team_id, body.model, body.percent, body.pairs, request.state.caller.name)
+            body.team_id,
+            body.model,
+            body.percent,
+            body.pairs,
+            request.state.caller.name,
+        )
     except asyncpg.UniqueViolationError:
-        raise HTTPException(409, f"'{team['name']}' already has a running shadow test. Stop it first, or wait for its end.") from None
-    await announce_change(request.app.state.redis)       # the gateway starts copying at the next request
+        raise HTTPException(
+            409, f"'{team['name']}' already has a running shadow test. Stop it first, or wait for its end."
+        ) from None
+    await announce_change(request.app.state.redis)  # the gateway starts copying at the next request
     return await _find(request, test_id)
 
 
@@ -142,10 +186,16 @@ async def start_test(request: Request, body: TestIn):
 async def get_test(request: Request, test_id: UUID, verdict: Verdict | None = None):
     """The numbers, and every single pair, so that nobody has to believe a percentage."""
     test = await _find(request, test_id)
-    pairs = [dict(r) for r in await request.app.state.pool.fetch(
-        """SELECT trace_id, created_at, question, live_model, live_answer, live_latency_ms, live_cost_inr::float8 AS live_cost_inr,
+    pairs = [
+        dict(r)
+        for r in await request.app.state.pool.fetch(
+            """SELECT trace_id, created_at, question, live_model, live_answer, live_latency_ms, live_cost_inr::float8 AS live_cost_inr,
                   candidate_answer, candidate_latency_ms, candidate_cost_inr::float8 AS candidate_cost_inr, candidate_trace_id, verdict, why
-           FROM shadow_results WHERE test_id = $1 AND ($2::text IS NULL OR verdict = $2) ORDER BY created_at DESC""", test_id, verdict)]
+           FROM shadow_results WHERE test_id = $1 AND ($2::text IS NULL OR verdict = $2) ORDER BY created_at DESC""",
+            test_id,
+            verdict,
+        )
+    ]
     texts_hidden = not may_read(request.state.caller, test["team_owner"])
     if texts_hidden:
         pairs = [{**p, "question": None, "live_answer": None, "candidate_answer": None, "why": None} for p in pairs]
@@ -157,6 +207,7 @@ async def stop_test(request: Request, test_id: UUID):
     test = await _find(request, test_id)
     must_own(request, test["owner"], f"shadow test of {test['team']}")
     await request.app.state.pool.execute(
-        "UPDATE shadow_tests SET status = 'stopped', ended_at = now() WHERE id = $1 AND status = 'running'", test_id)
+        "UPDATE shadow_tests SET status = 'stopped', ended_at = now() WHERE id = $1 AND status = 'running'", test_id
+    )
     await announce_change(request.app.state.redis)
     return await _find(request, test_id)

@@ -46,7 +46,7 @@ class TeamIn(BaseModel):
     budget_inr: Rupees | None = None
     token_budget: Tokens | None = None
     blocked_topics: Topics = []
-    rpm: PerMinute | None = None                     # for the team's first key
+    rpm: PerMinute | None = None  # for the team's first key
 
 
 class TeamPatch(BaseModel):
@@ -97,7 +97,8 @@ async def _team_to_change(request: Request, team_id: UUID) -> asyncpg.Record:
 
 async def _guard_key(request: Request, key_id: UUID) -> None:
     team = await request.app.state.pool.fetchrow(
-        "SELECT t.name, t.owner FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE k.id = $1", key_id)
+        "SELECT t.name, t.owner FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE k.id = $1", key_id
+    )
     if team is None:
         raise HTTPException(404, "No such key.")
     must_own(request, team["owner"], team["name"])
@@ -113,32 +114,52 @@ def _affordable(request: Request, budget_inr: float | None) -> None:
 async def _team_view(request: Request, t: asyncpg.Record) -> dict[str, Any]:
     pool, team_id = request.app.state.pool, t["id"]
     keys = await pool.fetch(
-        "SELECT id, name, key_prefix, rpm, revoked_at, created_at FROM api_keys "
-        "WHERE team_id = $1 ORDER BY created_at", team_id)
-    routes = await pool.fetch(
-        "SELECT name, policy, providers FROM routes WHERE team_id = $1 ORDER BY name", team_id)
+        "SELECT id, name, key_prefix, rpm, revoked_at, created_at FROM api_keys WHERE team_id = $1 ORDER BY created_at",
+        team_id,
+    )
+    routes = await pool.fetch("SELECT name, policy, providers FROM routes WHERE team_id = $1 ORDER BY name", team_id)
     try:
         u = await request.app.state.budgets.usage(str(team_id))
-        used = {"period": u.period, "spent_inr": round(u.spent_inr, 6), "tokens": u.tokens,
-                "requests": u.requests, "cache_lookups": u.cache_lookups, "cache_hits": u.cache_hits}
+        used = {
+            "period": u.period,
+            "spent_inr": round(u.spent_inr, 6),
+            "tokens": u.tokens,
+            "requests": u.requests,
+            "cache_lookups": u.cache_lookups,
+            "cache_hits": u.cache_hits,
+        }
     except Exception:  # noqa: BLE001
-        used = None    # Redis is down: say "unknown", never "0"
+        used = None  # Redis is down: say "unknown", never "0"
     return {
-        "id": str(team_id), "name": t["name"], "routing_policy": t["routing_policy"],
+        "id": str(team_id),
+        "name": t["name"],
+        "routing_policy": t["routing_policy"],
         "budget_inr": float(t["budget_inr"]) if t["budget_inr"] is not None else None,
-        "token_budget": t["token_budget"], "blocked_topics": t["blocked_topics"],
-        "cache_enabled": t["cache_enabled"], "cache_threshold": round(t["cache_threshold"], 4),
+        "token_budget": t["token_budget"],
+        "blocked_topics": t["blocked_topics"],
+        "cache_enabled": t["cache_enabled"],
+        "cache_threshold": round(t["cache_threshold"], 4),
         "cache_ttl_s": t["cache_ttl_s"],
         "usage": used,
-        "keys": [{"id": str(k["id"]), "name": k["name"], "prefix": k["key_prefix"],
-                  "rpm": k["rpm"], "revoked": k["revoked_at"] is not None,
-                  "created_at": k["created_at"].isoformat()} for k in keys],
+        "keys": [
+            {
+                "id": str(k["id"]),
+                "name": k["name"],
+                "prefix": k["key_prefix"],
+                "rpm": k["rpm"],
+                "revoked": k["revoked_at"] is not None,
+                "created_at": k["created_at"].isoformat(),
+            }
+            for k in keys
+        ],
         "routes": [dict(r) for r in routes],
-        "owner": t["owner"], "locked": not may_change(request, t["owner"]),
+        "owner": t["owner"],
+        "locked": not may_change(request, t["owner"]),
     }
 
 
 # ---------- teams ----------
+
 
 @router.get("/teams")
 async def list_teams(request: Request, strangers: bool = False):
@@ -147,7 +168,12 @@ async def list_teams(request: Request, strangers: bool = False):
     rows = await request.app.state.pool.fetch(
         """SELECT * FROM teams WHERE ($1::uuid IS NULL OR id = $1) AND ($1 IS NOT NULL OR $2 OR owner IN ($3, $4, $5))
            ORDER BY owner = $5 DESC, name LIMIT 200""",
-        visible_team(request, None), strangers, ADMINS, PLATFORM, request.state.caller.name)
+        visible_team(request, None),
+        strangers,
+        ADMINS,
+        PLATFORM,
+        request.state.caller.name,
+    )
     return {"teams": [await _team_view(request, t) for t in rows]}
 
 
@@ -212,6 +238,7 @@ async def clear_cache(request: Request, team_id: UUID):
 
 # ---------- keys ----------
 
+
 @router.post("/teams/{team_id}/keys", status_code=201)
 async def create_key(request: Request, team_id: UUID, body: KeyIn):
     pool = request.app.state.pool
@@ -220,7 +247,12 @@ async def create_key(request: Request, team_id: UUID, body: KeyIn):
     key_id = await pool.fetchval(
         """INSERT INTO api_keys (team_id, key_hash, key_prefix, name, rpm)
            VALUES ($1, $2, $3, $4, $5) RETURNING id""",
-        team_id, hash_key(key), key_prefix(key), body.name, body.rpm)
+        team_id,
+        hash_key(key),
+        key_prefix(key),
+        body.name,
+        body.rpm,
+    )
     return {"id": str(key_id), "api_key": key}
 
 
@@ -238,12 +270,15 @@ async def update_key(request: Request, key_id: UUID, body: KeyPatch):
 async def revoke_key(request: Request, key_id: UUID):
     """Revoke, don't delete: the row stays, so old usage can still be traced to it."""
     await _guard_key(request, key_id)
-    await request.app.state.pool.execute("UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1", key_id)
+    await request.app.state.pool.execute(
+        "UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1", key_id
+    )
     await announce_change(request.app.state.redis)
     return {"id": str(key_id), "revoked": True}
 
 
 # ---------- routes ----------
+
 
 @router.put("/teams/{team_id}/routes/{name}")
 async def save_route(request: Request, team_id: UUID, name: str, body: RouteIn):
@@ -259,7 +294,11 @@ async def save_route(request: Request, team_id: UUID, name: str, body: RouteIn):
         """INSERT INTO routes (team_id, name, policy, providers) VALUES ($1, $2, $3, $4)
            ON CONFLICT (team_id, name) DO UPDATE SET policy = $3, providers = $4
            RETURNING name, policy, providers""",
-        team_id, name, body.policy, body.providers or None)
+        team_id,
+        name,
+        body.policy,
+        body.providers or None,
+    )
     await announce_change(request.app.state.redis)
     return dict(row)
 
@@ -268,7 +307,8 @@ async def save_route(request: Request, team_id: UUID, name: str, body: RouteIn):
 async def delete_route(request: Request, team_id: UUID, name: str):
     await _team_to_change(request, team_id)
     done = await request.app.state.pool.fetchval(
-        "DELETE FROM routes WHERE team_id = $1 AND name = $2 RETURNING name", team_id, name)
+        "DELETE FROM routes WHERE team_id = $1 AND name = $2 RETURNING name", team_id, name
+    )
     if done is None:
         raise HTTPException(404, "No such route.")
     await announce_change(request.app.state.redis)

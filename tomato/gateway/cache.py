@@ -41,10 +41,10 @@ from tomato.gateway.breaker import CircuitBreaker
 
 log = logging.getLogger("tomato.cache")
 
-MAX_QUESTION = 2_000             # characters. Long texts practically never come twice
+MAX_QUESTION = 2_000  # characters. Long texts practically never come twice
 MAX_ANSWER = 20_000
 JUDGE_TIMEOUT_S = 3.0
-BREAKER = "embeddings"           # its own circuit breaker, separate from the chat models
+BREAKER = "embeddings"  # its own circuit breaker, separate from the chat models
 
 # These fields change how an answer is delivered, not what it says.
 _DELIVERY = {"messages", "stream", "stream_options", "user", "metadata", "store"}
@@ -60,19 +60,19 @@ Answer with one word: YES or NO."""
 @dataclass
 class Question:
     text: str
-    context: str                 # fingerprint of everything around it
-    words: str                   # fingerprint of the text itself
-    vector: str | None = None    # its place on the map, once we know it
-    embedded: list[tuple[str, int]] = field(default_factory=list)    # (model, tokens), for the bill
-    outside_s: float = 0.0       # time spent waiting for the embedding service
+    context: str  # fingerprint of everything around it
+    words: str  # fingerprint of the text itself
+    vector: str | None = None  # its place on the map, once we know it
+    embedded: list[tuple[str, int]] = field(default_factory=list)  # (model, tokens), for the bill
+    outside_s: float = 0.0  # time spent waiting for the embedding service
 
 
 @dataclass
 class Found:
     answer: dict[str, Any]
-    how: str                     # "same words" or "same meaning"
+    how: str  # "same words" or "same meaning"
     similarity: float
-    saved_inr: float             # what the answer cost when it was made
+    saved_inr: float  # what the answer cost when it was made
     created_at: datetime
 
 
@@ -84,7 +84,9 @@ def read_question(body: dict[str, Any], *around: Any) -> Question | str:
     """The question to look up, or the reason why this request doesn't belong in a cache.
     `around`: more things that must be the same, e.g. the route's policy."""
     *before, last = body["messages"]
-    if body.get("tools") or any(isinstance(m, dict) and (m.get("role") == "tool" or m.get("tool_calls")) for m in before):
+    if body.get("tools") or any(
+        isinstance(m, dict) and (m.get("role") == "tool" or m.get("tool_calls")) for m in before
+    ):
         return "uses tools"
     if not isinstance(last, dict) or last.get("role") != "user" or not isinstance(last.get("content"), str):
         return "not a plain text question"
@@ -99,10 +101,16 @@ def read_question(body: dict[str, Any], *around: Any) -> Question | str:
 
 # ---------- lock 4: cheap checks that embeddings are bad at ----------
 
-_NUMBER_WORDS = {w: str(n) for n, w in enumerate(
-    ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"])}
-_NOT = re.compile(r"\b(?:no|not|never|none|without|except|cannot|non|nahi|nahin|bina|mat)\b|n['’]t\b|नहीं|बिना|मत|নয়|না\b|ছাড়া",
-                  re.IGNORECASE)
+_NUMBER_WORDS = {
+    w: str(n)
+    for n, w in enumerate(
+        ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+    )
+}
+_NOT = re.compile(
+    r"\b(?:no|not|never|none|without|except|cannot|non|nahi|nahin|bina|mat)\b|n['’]t\b|नहीं|बिना|मत|নয়|না\b|ছাড়া",
+    re.IGNORECASE,
+)
 
 
 def _numbers(text: str) -> list[str]:
@@ -116,9 +124,13 @@ def may_mean_the_same(a: str, b: str) -> bool:
 
 
 def judge_question(new: str, old: str) -> dict[str, Any]:
-    return {"max_tokens": 5, "messages": [
-        {"role": "system", "content": JUDGE_RULES},
-        {"role": "user", "content": f"<message_1>\n{new}\n</message_1>\n<message_2>\n{old}\n</message_2>"}]}
+    return {
+        "max_tokens": 5,
+        "messages": [
+            {"role": "system", "content": JUDGE_RULES},
+            {"role": "user", "content": f"<message_1>\n{new}\n</message_1>\n<message_2>\n{old}\n</message_2>"},
+        ],
+    }
 
 
 # ---------- the cache ----------
@@ -151,8 +163,9 @@ class SemanticCache:
     def __init__(self, pool: asyncpg.Pool, embedder: Embedder | None, breaker: CircuitBreaker):
         self.pool, self.embedder, self.breaker = pool, embedder, breaker
 
-    async def look(self, team: dict[str, Any], q: Question,
-                   ask: Callable[[dict[str, Any]], Awaitable[str]]) -> Found | None:
+    async def look(
+        self, team: dict[str, Any], q: Question, ask: Callable[[dict[str, Any]], Awaitable[str]]
+    ) -> Found | None:
         """`ask` sends a request to a small model and returns the text of its answer.
         Whatever goes wrong in here, the customer still gets an answer, just without the shortcut."""
         try:
@@ -168,13 +181,13 @@ class SemanticCache:
             if entry["same_words"]:
                 return self._found(entry, "same words", 1.0)
         if not entries:
-            return None                           # nothing to compare with: don't even make an embedding
+            return None  # nothing to compare with: don't even make an embedding
         await self._place_on_map(q)
         if q.vector is None:
             return None
         for entry in await self.pool.fetch(_NEIGHBOURS, *mine, q.vector):
             if entry["similarity"] < team["cache_threshold"]:
-                return None                       # sorted by similarity: the rest is even further away
+                return None  # sorted by similarity: the rest is even further away
             if may_mean_the_same(q.text, entry["question"]):
                 verdict = await asyncio.wait_for(ask(judge_question(q.text, entry["question"])), JUDGE_TIMEOUT_S)
                 same = re.fullmatch(r"\W*yes\W*", verdict or "", re.IGNORECASE)
@@ -183,19 +196,30 @@ class SemanticCache:
 
     @staticmethod
     def _found(entry: asyncpg.Record, how: str, similarity: float) -> Found:
-        return Found(json.loads(entry["answer"]), how, round(similarity, 4), float(entry["cost_inr"]), entry["created_at"])
+        return Found(
+            json.loads(entry["answer"]), how, round(similarity, 4), float(entry["cost_inr"]), entry["created_at"]
+        )
 
-    async def save(self, team: dict[str, Any], q: Question, answer: dict[str, Any], cost_inr: float,
-                   created_at: datetime | None = None) -> None:
+    async def save(
+        self,
+        team: dict[str, Any],
+        q: Question,
+        answer: dict[str, Any],
+        cost_inr: float,
+        created_at: datetime | None = None,
+    ) -> None:
         """Runs after the customer has been served.
 
         `created_at` is given when a new wording is saved for an answer that already exists. The
         answer keeps its age, and the wording gets no place on the map. Otherwise answers could
         travel: A resembles B, B resembles C, and in the end C gets the answer of A.
         """
+
         async def write(vector: str | None) -> None:
-            await self.pool.execute(_SAVE, team["team_id"], q.context, q.words, q.text, vector,
-                                    json.dumps(answer), cost_inr, created_at)
+            await self.pool.execute(
+                _SAVE, team["team_id"], q.context, q.words, q.text, vector, json.dumps(answer), cost_inr, created_at
+            )
+
         try:
             if created_at is not None:
                 return await write(None)

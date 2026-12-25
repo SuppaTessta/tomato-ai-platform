@@ -26,7 +26,7 @@ ONE_MORE_EVERY_S = 3.0
 class Slots:
     def __init__(self) -> None:
         self.taken = 0
-        self.learned: int | None = None        # None = we were never refused
+        self.learned: int | None = None  # None = we were never refused
         self.refused_at = 0.0
         self.queue: deque[asyncio.Future[None]] = deque()
 
@@ -43,10 +43,10 @@ class Slots:
         me = asyncio.get_running_loop().create_future()
         self.queue.appendleft(me) if at_the_front else self.queue.append(me)
         try:
-            await me                           # invite() occupies the place for us
+            await me  # invite() occupies the place for us
         except asyncio.CancelledError:
             if me.done() and not me.cancelled():
-                self.give_back()               # invited at the very moment we lost patience
+                self.give_back()  # invited at the very moment we lost patience
             else:
                 self.queue.remove(me)
             raise

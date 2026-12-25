@@ -17,11 +17,26 @@ from .test_adapters import (  # noqa: F401  (a fixture)
 )
 
 QUESTION = [{"role": "user", "content": "Where is my order?"}]
-TOOLS = [{"type": "function", "function": {"name": name, "description": "", "parameters": {"type": "object", "properties": {}}}}
-         for name in ("get_order", "get_user")]
+TOOLS = [
+    {
+        "type": "function",
+        "function": {"name": name, "description": "", "parameters": {"type": "object", "properties": {}}},
+    }
+    for name in ("get_order", "get_user")
+]
 SIGNED = {"extra_content": {"google": {"thought_signature": "abc"}}}
 USAGE = {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13}
-GEMINI_REFUSES = {"seed", "metadata", "store", "presence_penalty", "frequency_penalty", "logprobs", "logit_bias", "n", "unknown"}
+GEMINI_REFUSES = {
+    "seed",
+    "metadata",
+    "store",
+    "presence_penalty",
+    "frequency_penalty",
+    "logprobs",
+    "logit_bias",
+    "n",
+    "unknown",
+}
 
 
 def gemini(request: httpx.Request) -> httpx.Response:
@@ -35,33 +50,95 @@ def gemini(request: httpx.Request) -> httpx.Response:
         problem = "max_tokens and max_completion_tokens cannot both be set"
     if problem:
         return httpx.Response(400, json=[{"error": {"code": 400, "message": problem, "status": "INVALID_ARGUMENT"}}])
-    calls = [{"id": f"call{i}", "type": "function", "function": {"name": t["function"]["name"], "arguments": "{}"}, **(SIGNED if i == 0 else {})}
-             for i, t in enumerate(TOOLS)]
+    calls = [
+        {
+            "id": f"call{i}",
+            "type": "function",
+            "function": {"name": t["function"]["name"], "arguments": "{}"},
+            **(SIGNED if i == 0 else {}),
+        }
+        for i, t in enumerate(TOOLS)
+    ]
     if not body.get("stream"):
-        message = {"role": "assistant", "tool_calls": calls} if wants_tools else {"role": "assistant", "content": "On its way.", **SIGNED}
-        return httpx.Response(200, json={"id": "xyz", "object": "chat.completion", "created": 1, "model": "gemini", "usage": USAGE,
-                                         "choices": [{"index": 0, "finish_reason": "stop", "message": message}]})
-    pieces = [{"tool_calls": [c]} for c in calls] if wants_tools else [{"content": "On its "}, {"content": "way.", **SIGNED}]
-    return sse(*({"id": "xyz", "object": "chat.completion.chunk", "created": 1, "model": "gemini", "usage": USAGE, "choices": [
-        {"index": 0, "delta": {"role": "assistant", **piece}, **({"finish_reason": "stop"} if piece is pieces[-1] else {})}]} for piece in pieces), done=True)
+        message = (
+            {"role": "assistant", "tool_calls": calls}
+            if wants_tools
+            else {"role": "assistant", "content": "On its way.", **SIGNED}
+        )
+        return httpx.Response(
+            200,
+            json={
+                "id": "xyz",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "gemini",
+                "usage": USAGE,
+                "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+            },
+        )
+    pieces = (
+        [{"tool_calls": [c]} for c in calls] if wants_tools else [{"content": "On its "}, {"content": "way.", **SIGNED}]
+    )
+    return sse(
+        *(
+            {
+                "id": "xyz",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "gemini",
+                "usage": USAGE,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", **piece},
+                        **({"finish_reason": "stop"} if piece is pieces[-1] else {}),
+                    }
+                ],
+            }
+            for piece in pieces
+        ),
+        done=True,
+    )
 
 
 def claude(request: httpx.Request) -> httpx.Response:
     body = json.loads(request.content)
     last = body["messages"][-1]["content"][-1]
     if "tools" in body and last["type"] != "tool_result":
-        blocks = [{"type": "tool_use", "id": f"toolu_{i}", "name": t["name"], "input": {}} for i, t in enumerate(body["tools"])]
+        blocks = [
+            {"type": "tool_use", "id": f"toolu_{i}", "name": t["name"], "input": {}}
+            for i, t in enumerate(body["tools"])
+        ]
     else:
         blocks = [{"type": "text", "text": "On its way."}]
     reason = "tool_use" if blocks[0]["type"] == "tool_use" else "end_turn"
     if not body.get("stream"):
-        return httpx.Response(200, json={"id": "msg_1", "stop_reason": reason, "content": blocks, "usage": {"input_tokens": 9, "output_tokens": 4}})
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "stop_reason": reason,
+                "content": blocks,
+                "usage": {"input_tokens": 9, "output_tokens": 4},
+            },
+        )
     events: list[dict] = [{"type": "message_start", "message": {"usage": {"input_tokens": 9, "output_tokens": 1}}}]
     for i, b in enumerate(blocks):
         start = {**b, "text": ""} if b["type"] == "text" else {**b, "input": {}}
-        delta = {"type": "text_delta", "text": b["text"]} if b["type"] == "text" else {"type": "input_json_delta", "partial_json": "{}"}
-        events += [{"type": "content_block_start", "index": i, "content_block": start}, {"type": "content_block_delta", "index": i, "delta": delta}]
-    return sse(*events, {"type": "message_delta", "delta": {"stop_reason": reason}, "usage": {"output_tokens": 4}}, {"type": "message_stop"})
+        delta = (
+            {"type": "text_delta", "text": b["text"]}
+            if b["type"] == "text"
+            else {"type": "input_json_delta", "partial_json": "{}"}
+        )
+        events += [
+            {"type": "content_block_start", "index": i, "content_block": start},
+            {"type": "content_block_delta", "index": i, "delta": delta},
+        ]
+    return sse(
+        *events,
+        {"type": "message_delta", "delta": {"stop_reason": reason}, "usage": {"output_tokens": 4}},
+        {"type": "message_stop"},
+    )
 
 
 @pytest.fixture
@@ -81,35 +158,48 @@ def shut(company: str) -> dict[str, str]:
 async def test_an_answer(client, down):
     r = await client.chat.completions.create(model="auto", messages=QUESTION, extra_headers=shut(down))
     assert r.choices[0].message.content == "On its way." and r.usage.total_tokens == 13
-    assert r.id.startswith("chatcmpl-") and r._request_id      # apps write this into their logs. With it, we find the trace
+    assert r.id.startswith("chatcmpl-") and r._request_id  # apps write this into their logs. With it, we find the trace
 
 
 @both
 async def test_a_stream(client, down):
-    stream = await client.chat.completions.create(model="auto", messages=QUESTION, stream=True, extra_headers=shut(down))
+    stream = await client.chat.completions.create(
+        model="auto", messages=QUESTION, stream=True, extra_headers=shut(down)
+    )
     chunks = [c async for c in stream]
     assert "".join(c.choices[0].delta.content or "" for c in chunks) == "On its way."
-    assert [c.choices[0].delta.role for c in chunks if c.choices[0].delta.role] == ["assistant"]       # once, not in every piece
+    assert [c.choices[0].delta.role for c in chunks if c.choices[0].delta.role] == [
+        "assistant"
+    ]  # once, not in every piece
     assert not any(c.usage for c in chunks) and len({c.id for c in chunks}) == 1
 
 
 @both
 async def test_a_stream_with_token_counts(client, down):
-    stream = await client.chat.completions.create(model="auto", messages=QUESTION, stream=True, extra_headers=shut(down),
-                                                  stream_options={"include_usage": True})
+    stream = await client.chat.completions.create(
+        model="auto", messages=QUESTION, stream=True, extra_headers=shut(down), stream_options={"include_usage": True}
+    )
     *chunks, last = [c async for c in stream]
-    assert last.choices == [] and last.usage.total_tokens == 13 and not any(c.usage for c in chunks)      # once, at the end
+    assert last.choices == [] and last.usage.total_tokens == 13 and not any(c.usage for c in chunks)  # once, at the end
 
 
-@pytest.mark.parametrize("first, second", [("gemini", "gemini"), ("anthropic", "anthropic"), ("gemini", "anthropic"), ("anthropic", "gemini")])
+@pytest.mark.parametrize(
+    "first, second",
+    [("gemini", "gemini"), ("anthropic", "anthropic"), ("gemini", "anthropic"), ("anthropic", "gemini")],
+)
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_a_conversation_with_tools(client, first, second, streaming):
     """Also if the first company goes down in the middle of the conversation, and the other one goes on."""
+
     async def ask(messages, down):
         if streaming:
-            async with client.chat.completions.stream(model="auto", messages=messages, tools=TOOLS, extra_headers=shut(down)) as s:
+            async with client.chat.completions.stream(
+                model="auto", messages=messages, tools=TOOLS, extra_headers=shut(down)
+            ) as s:
                 return (await s.get_final_completion()).choices[0]
-        return (await client.chat.completions.create(model="auto", messages=messages, tools=TOOLS, extra_headers=shut(down))).choices[0]
+        return (
+            await client.chat.completions.create(model="auto", messages=messages, tools=TOOLS, extra_headers=shut(down))
+        ).choices[0]
 
     choice = await ask(QUESTION, down=second)
     calls = choice.message.tool_calls
@@ -120,8 +210,22 @@ async def test_a_conversation_with_tools(client, first, second, streaming):
 
 
 @both
-@pytest.mark.parametrize("wish", [{"seed": 7}, {"user": "u1"}, {"metadata": {"a": "b"}}, {"store": False}, {"presence_penalty": 0.5}, {"stop": ["\n\n"]},
-                                  {"logprobs": True}, {"max_completion_tokens": 50}, {"service_tier": "auto"}, {"extra_body": {"unknown": 1}}], ids=str)
+@pytest.mark.parametrize(
+    "wish",
+    [
+        {"seed": 7},
+        {"user": "u1"},
+        {"metadata": {"a": "b"}},
+        {"store": False},
+        {"presence_penalty": 0.5},
+        {"stop": ["\n\n"]},
+        {"logprobs": True},
+        {"max_completion_tokens": 50},
+        {"service_tier": "auto"},
+        {"extra_body": {"unknown": 1}},
+    ],
+    ids=str,
+)
 async def test_special_wishes_never_break_a_request(client, down, wish):
     r = await client.chat.completions.create(model="auto", messages=QUESTION, extra_headers=shut(down), **wish)
     assert r.choices[0].message.content == "On its way."

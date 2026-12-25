@@ -39,21 +39,21 @@ class Price:
 
 @dataclass(frozen=True)
 class Model:
-    name: str                            # exactly as the provider's API expects it
+    name: str  # exactly as the provider's API expects it
     # 1 (basic) to 5 (best). This is OUR judgement, used by the "best_quality"
     # policy. The eval runner (M6) is how we check it with evidence.
     quality: int
     price: Price
-    spare: bool = False                  # always the last one we try, whatever the policy says
-    efforts: tuple[str, ...] = ()        # thinking levels it accepts; () = we don't know
-    default_effort: str | None = None    # what we ask for when the client doesn't say
-    thinking_room: int = 0               # extra output tokens reserved for hidden notes
-    can_force_tools: bool = True         # accepts "you MUST use a tool" (tool_choice "required")
+    spare: bool = False  # always the last one we try, whatever the policy says
+    efforts: tuple[str, ...] = ()  # thinking levels it accepts; () = we don't know
+    default_effort: str | None = None  # what we ask for when the client doesn't say
+    thinking_room: int = 0  # extra output tokens reserved for hidden notes
+    can_force_tools: bool = True  # accepts "you MUST use a tool" (tool_choice "required")
 
     def effort_for(self, wanted: str | None) -> str | None:
         """The closest level this model accepts to what the client asked for."""
         if not self.efforts:
-            return wanted                # unknown model: pass the client's wish along
+            return wanted  # unknown model: pass the client's wish along
         if wanted not in EFFORTS:
             return self.default_effort
         return min(self.efforts, key=lambda e: abs(EFFORTS.index(e) - EFFORTS.index(wanted)))
@@ -77,33 +77,64 @@ def thinks_hard(effort: str | None) -> bool:
 # ("high demand"). Both Flash-Lite models answered every time, in about a second.
 CATALOG: dict[str, tuple[Model, ...]] = {
     "anthropic": (
-        Model("claude-haiku-5-5", quality=3,
-              price=Price(0.10, 0.50, long_prompt_over=100_000, long_usd_in=0.50, long_usd_out=2.50),
-              efforts=("none", "low", "medium", "high", "xhigh"), default_effort="none",
-              thinking_room=4_000),
+        Model(
+            "claude-haiku-5-5",
+            quality=3,
+            price=Price(0.10, 0.50, long_prompt_over=100_000, long_usd_in=0.50, long_usd_out=2.50),
+            efforts=("none", "low", "medium", "high", "xhigh"),
+            default_effort="none",
+            thinking_room=4_000,
+        ),
         # Always thinks; it can't be switched off.
-        Model("claude-sonnet-5-6", quality=5, price=Price(2.00, 10.00),
-              efforts=("low", "medium", "high", "xhigh"), default_effort="medium",
-              thinking_room=8_000, can_force_tools=False),
+        Model(
+            "claude-sonnet-5-6",
+            quality=5,
+            price=Price(2.00, 10.00),
+            efforts=("low", "medium", "high", "xhigh"),
+            default_effort="medium",
+            thinking_room=8_000,
+            can_force_tools=False,
+        ),
     ),
     "gemini": (
         # A free key may ask each of them 15 times a minute. Two models, two allowances (rests.py).
         # "minimal" instead of "low" thinking: 40 tokens instead of 170 for a one-sentence answer.
-        Model("gemini-3.1-flash-lite", quality=1, price=Price(0.25, 1.50),
-              efforts=("minimal", "low", "medium", "high"), default_effort="minimal", thinking_room=1_000),
-        Model("gemini-3.5-flash-lite", quality=2, price=Price(0.30, 2.50),
-              efforts=("minimal", "low", "medium", "high"), default_effort="minimal", thinking_room=1_000),
+        Model(
+            "gemini-3.1-flash-lite",
+            quality=1,
+            price=Price(0.25, 1.50),
+            efforts=("minimal", "low", "medium", "high"),
+            default_effort="minimal",
+            thinking_room=1_000,
+        ),
+        Model(
+            "gemini-3.5-flash-lite",
+            quality=2,
+            price=Price(0.30, 2.50),
+            efforts=("minimal", "low", "medium", "high"),
+            default_effort="minimal",
+            thinking_room=1_000,
+        ),
     ),
     "openrouter": (
         # Any free model that is up right now; OpenRouter picks one. Costs nothing, but without
         # credits it allows only 20 requests a minute and 50 a day. So it is our spare.
-        Model("openrouter/free", quality=1, price=Price(0, 0), spare=True,
-              efforts=("low", "medium", "high"), default_effort="low", thinking_room=2_000),
+        Model(
+            "openrouter/free",
+            quality=1,
+            price=Price(0, 0),
+            spare=True,
+            efforts=("low", "medium", "high"),
+            default_effort="low",
+            thinking_room=2_000,
+        ),
     ),
     # Fake models for tests (see providers/mock.py).
     "mock-a": (Model("mock-a-model", quality=1, price=Price(0.10, 0.40)),),
-    "mock-b": (Model("mock-b-model", quality=2, price=Price(0.20, 0.80)),
-               Model("mock-b-pro", quality=5, price=Price(2.00, 8.00))),
+    "mock-b": (
+        Model("mock-b-model", quality=2, price=Price(0.20, 0.80)),
+        Model("mock-b-pro", quality=5, price=Price(2.00, 8.00)),
+    ),
 }
 
 # Embedding models: US dollars per 1 million tokens, input only.
@@ -126,8 +157,7 @@ def find(provider: str, name: str) -> Model:
     return Model(name, quality=0, price=_UNKNOWN_PRICE)
 
 
-def cost_inr(provider: str, model: str, prompt_tokens: int, completion_tokens: int,
-             usd_inr: float) -> float:
+def cost_inr(provider: str, model: str, prompt_tokens: int, completion_tokens: int, usd_inr: float) -> float:
     usd_in, usd_out = find(provider, model).price.rates(prompt_tokens)
     return (prompt_tokens * usd_in + completion_tokens * usd_out) / 1_000_000 * usd_inr
 

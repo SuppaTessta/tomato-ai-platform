@@ -60,9 +60,14 @@ def problems_in(examples: Any) -> list[str]:
             found.append(f"example {i}: 'check' must be one of {', '.join(CHECKS)}")
         elif check == "json" and not (isinstance(expected, dict) and expected):
             found.append(f"example {i}: with the check 'json', 'expected' must be an object")
-        elif check == "tool" and not (isinstance(expected, dict) and isinstance(expected.get("name"), str)
-                                      and isinstance(expected.get("arguments", {}), dict)):
-            found.append(f"example {i}: with the check 'tool', 'expected' must be like {{\"name\": \"issue_refund\", \"arguments\": {{...}}}}")
+        elif check == "tool" and not (
+            isinstance(expected, dict)
+            and isinstance(expected.get("name"), str)
+            and isinstance(expected.get("arguments", {}), dict)
+        ):
+            found.append(
+                f'example {i}: with the check \'tool\', \'expected\' must be like {{"name": "issue_refund", "arguments": {{...}}}}'
+            )
         elif check == "contains" and not (expected and all(isinstance(t, str) and t for t in _as_list(expected))):
             found.append(f"example {i}: 'expected' must be a text or a list of texts")
         elif check in ("equals", "judge") and not (isinstance(expected, str) and expected.strip()):
@@ -70,7 +75,7 @@ def problems_in(examples: Any) -> list[str]:
         if not isinstance(e.get("variables", {}), dict):
             found.append(f"example {i}: 'variables' must be an object")
         try:
-            form.check(request_for(e))           # would the gateway accept its messages and tools?
+            form.check(request_for(e))  # would the gateway accept its messages and tools?
         except form.BadForm as problem:
             found.append(f"example {i}: {problem}")
     return found
@@ -89,7 +94,7 @@ def request_for(example: dict[str, Any]) -> dict[str, Any]:
 def in_words(message: dict[str, Any]) -> str:
     """The answer as a text, for people: what it said, and which tools it wants to use."""
     calls = [f"{c['function']['name']}({c['function']['arguments']})" for c in message.get("tool_calls") or []]
-    return "\n".join(filter(None, [message.get("content"), *calls]))      # next to a tool call, "content" can be missing
+    return "\n".join(filter(None, [message.get("content"), *calls]))  # next to a tool call, "content" can be missing
 
 
 def grade(example: dict[str, Any], message: dict[str, Any]) -> Verdict:
@@ -121,18 +126,29 @@ def grade(example: dict[str, Any], message: dict[str, Any]) -> Verdict:
 
 
 def judge_request(example: dict[str, Any], answer: str) -> dict[str, Any]:
-    return {"model": "auto", "max_tokens": 5, "messages": [
-        {"role": "system", "content": JUDGE_RULES},
-        {"role": "user", "content": f"<user_message>\n{example['input']}\n</user_message>\n<description>\n"
-                                    f"{example['expected']}\n</description>\n<answer>\n{answer}\n</answer>"}]}
+    return {
+        "model": "auto",
+        "max_tokens": 5,
+        "messages": [
+            {"role": "system", "content": JUDGE_RULES},
+            {
+                "role": "user",
+                "content": f"<user_message>\n{example['input']}\n</user_message>\n<description>\n"
+                f"{example['expected']}\n</description>\n<answer>\n{answer}\n</answer>",
+            },
+        ],
+    }
 
 
 def _has(data: Any, expected: dict[str, Any]) -> Verdict:
     """Does the object have all expected values? More values than expected are fine."""
     if not isinstance(data, dict):
         return Verdict(False, "not a JSON object")
-    wrong = [f"{k} is {json.dumps(data.get(k), ensure_ascii=False)}, expected {json.dumps(v, ensure_ascii=False)}"
-             for k, v in expected.items() if not _equal(data.get(k), v)]
+    wrong = [
+        f"{k} is {json.dumps(data.get(k), ensure_ascii=False)}, expected {json.dumps(v, ensure_ascii=False)}"
+        for k, v in expected.items()
+        if not _equal(data.get(k), v)
+    ]
     return Verdict(not wrong, "; ".join(wrong))
 
 
@@ -146,7 +162,7 @@ def _plain(text: str) -> str:
 
 def _equal(got: Any, wanted: Any) -> bool:
     if isinstance(got, bool) or isinstance(wanted, bool):
-        return got is wanted                     # in Python, True == 1. Not here.
+        return got is wanted  # in Python, True == 1. Not here.
     if isinstance(got, (int, float)) and isinstance(wanted, (int, float)):
         return abs(got - wanted) < 0.01
     if isinstance(got, str) and isinstance(wanted, str):
@@ -155,6 +171,7 @@ def _equal(got: Any, wanted: Any) -> bool:
 
 
 # ---------- which version is better? ----------
+
 
 def luck(only_one: int, only_the_other: int) -> float:
     """How often would two EQUALLY good versions show such a difference, just by luck? 0.02 = in 2 of 100 comparisons.
@@ -182,5 +199,12 @@ def verdict(scores: list[dict[str, Any]], duels: dict[tuple[int, int], int]) -> 
         return None
     (second_share, second), (best_share, best) = sorted(ranking)[-2:]
     only_best, only_second = duels.get((best, second), 0), duels.get((second, best), 0)
-    return {"best": best, "best_share": best_share, "second": second, "second_share": second_share,
-            "only_best": only_best, "only_second": only_second, "luck": round(luck(only_best, only_second), 4)}
+    return {
+        "best": best,
+        "best_share": best_share,
+        "second": second,
+        "second_share": second_share,
+        "only_best": only_best,
+        "only_second": only_second,
+        "luck": round(luck(only_best, only_second), 4),
+    }

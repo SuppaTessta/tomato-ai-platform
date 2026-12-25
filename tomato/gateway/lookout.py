@@ -25,8 +25,8 @@ log = logging.getLogger("tomato.lookout")
 @dataclass
 class Look:
     at: float = field(default_factory=time.monotonic)
-    open_until: dict[str, float] = field(default_factory=dict)      # company -> clock time in ms
-    awake_at: dict[str, float] = field(default_factory=dict)        # "company/model" -> clock time in ms
+    open_until: dict[str, float] = field(default_factory=dict)  # company -> clock time in ms
+    awake_at: dict[str, float] = field(default_factory=dict)  # "company/model" -> clock time in ms
 
     def seconds_to_rest(self, label: str) -> float:
         """0 = awake."""
@@ -49,5 +49,7 @@ class Lookout:
             log.warning("could not look around: %r", e)
             return Look()
         n = len(self.companies)
-        return Look(open_until={c: t for c, t in zip(self.companies, notes[:n], strict=True) if t},
-                    awake_at={m: t for m, t in zip(self.models, notes[n:], strict=True) if t})
+        return Look(
+            open_until={c: t for c, t in zip(self.companies, notes[:n], strict=True) if t},
+            awake_at={m: t for m, t in zip(self.models, notes[n:], strict=True) if t},
+        )

@@ -40,12 +40,16 @@ def _rank(policy: str, provider: Provider, model: Model, latency_ms: dict[str, f
         # next and THEN has a number. If unmeasured models went last instead, the
         # first one we ever measured would win forever.
         return (model.spare, latency_ms.get(f"{provider.name}/{model.name}", 0), price)
-    return (model.spare, price)       # "cheapest", also the default
+    return (model.spare, price)  # "cheapest", also the default
 
 
-def candidates(requested_model: str, policy: str, providers: dict[str, Provider],
-               latency_ms: dict[str, float] | None = None,
-               allowed: list[str] | None = None) -> list[Target]:
+def candidates(
+    requested_model: str,
+    policy: str,
+    providers: dict[str, Provider],
+    latency_ms: dict[str, float] | None = None,
+    allowed: list[str] | None = None,
+) -> list[Target]:
     """The models to try, best first. The first is our choice; the rest are backups.
 
     First comes the best model of each company: if Anthropic is down, another Anthropic

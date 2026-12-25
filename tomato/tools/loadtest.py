@@ -47,10 +47,34 @@ async def pretend_provider(scope, receive, send) -> None:
     await asyncio.sleep(random.uniform(*FIRST_WORD_S))
     for _ in range(words):
         text = json.dumps({"arrived": arrived, "sent": time.time()}) + " "
-        await say(json.dumps({"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}))
+        await say(
+            json.dumps(
+                {
+                    "id": "x",
+                    "object": "chat.completion.chunk",
+                    "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
+                }
+            )
+        )
         await asyncio.sleep(pause)
-    await say(json.dumps({"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
-    await say(json.dumps({"id": "x", "choices": [], "usage": {"prompt_tokens": 30, "completion_tokens": words, "total_tokens": 30 + words}}))
+    await say(
+        json.dumps(
+            {
+                "id": "x",
+                "object": "chat.completion.chunk",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            }
+        )
+    )
+    await say(
+        json.dumps(
+            {
+                "id": "x",
+                "choices": [],
+                "usage": {"prompt_tokens": 30, "completion_tokens": words, "total_tokens": 30 + words},
+            }
+        )
+    )
     await say("[DONE]", more_body=False)
 
 
@@ -68,11 +92,23 @@ class Customer:
         """Asks one question and returns the gateway's share of the time, in milliseconds."""
         if self.writer is None:
             self.reader, self.writer = await asyncio.open_connection(self.host, int(self.port), limit=1 << 20)
-        body = json.dumps({"model": "auto", "stream": True, "messages": [
-            {"role": "system", "content": "You help customers of a food app."},
-            {"role": "user", "content": f"Question {n} at {time.time()}: my biryani arrived cold, call me on 98765 43210"}]}).encode()
-        request = (f"POST /v1/chat/completions HTTP/1.1\r\nHost: {self.host}\r\nAuthorization: Bearer {self.key}\r\n"
-                   f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body
+        body = json.dumps(
+            {
+                "model": "auto",
+                "stream": True,
+                "messages": [
+                    {"role": "system", "content": "You help customers of a food app."},
+                    {
+                        "role": "user",
+                        "content": f"Question {n} at {time.time()}: my biryani arrived cold, call me on 98765 43210",
+                    },
+                ],
+            }
+        ).encode()
+        request = (
+            f"POST /v1/chat/completions HTTP/1.1\r\nHost: {self.host}\r\nAuthorization: Bearer {self.key}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        ).encode() + body
         self.writer.write(request)
         sent = time.time()
         way_in: Any = None
@@ -82,12 +118,17 @@ class Customer:
             line = await self.reader.readline()
             now = time.time()
             if status != 200 or not line or line.startswith(b'data: {"error"'):
-                self.writer.close()              # this connection is of no use any more
+                self.writer.close()  # this connection is of no use any more
                 self.writer = None
                 return {"error": f"{status} {line[:200]!r}"}
-            if line == b"0\r\n":                  # HTTP's way of saying "that was all"
+            if line == b"0\r\n":  # HTTP's way of saying "that was all"
                 await self.reader.readline()
-                return {"first_word": way_in + delays[0], "way_in": way_in, "each_word": statistics.median(delays), "words": len(delays)}
+                return {
+                    "first_word": way_in + delays[0],
+                    "way_in": way_in,
+                    "each_word": statistics.median(delays),
+                    "words": len(delays),
+                }
             if not line.startswith(b"data: {"):
                 continue
             chunk = json.loads(line[6:])
@@ -102,28 +143,31 @@ def line(name: str, values: list[float]) -> str:
 
     def p(share: float) -> float:
         return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
-    return f"| {name} | {p(.5):.1f} ms | {p(.95):.1f} ms | {p(.99):.1f} ms | {ordered[-1]:.1f} ms |"
+
+    return f"| {name} | {p(0.5):.1f} ms | {p(0.95):.1f} ms | {p(0.99):.1f} ms | {ordered[-1]:.1f} ms |"
 
 
 async def run(gateway: str, streams: int, requests: int, burst: bool) -> None:
     from tomato.config import get_settings
     from tomato.db import apply_schema, create_pool
     from tomato.teams import service_key
+
     pool = await create_pool(get_settings().database_url)
     await apply_schema(pool)
     key = await service_key(pool, "Load test", budget_inr=1_000_000)
     await pool.close()
 
     customers = [Customer(gateway, key) for _ in range(streams)]
-    await asyncio.gather(*(c.ask(-1) for c in customers))        # open all connections first; not counted
+    await asyncio.gather(*(c.ask(-1) for c in customers))  # open all connections first; not counted
     waiting, results = iter(range(requests)), []
 
-    async def shop(c: Customer, place: int) -> None:             # asks the next question as soon as the last is answered
-        await asyncio.sleep(place / streams)                     # they don't all walk in at the same moment
+    async def shop(c: Customer, place: int) -> None:  # asks the next question as soon as the last is answered
+        await asyncio.sleep(place / streams)  # they don't all walk in at the same moment
         for n in waiting:
             results.append(await c.ask(n))
+
     started = time.perf_counter()
-    if burst:                                                    # the worst case: all press "send" in the same instant
+    if burst:  # the worst case: all press "send" in the same instant
         for first in range(0, requests, streams):
             results += await asyncio.gather(*(c.ask(first + i) for i, c in enumerate(customers)))
     else:
@@ -131,8 +175,10 @@ async def run(gateway: str, streams: int, requests: int, burst: bool) -> None:
     took = time.perf_counter() - started
 
     good, bad = [r for r in results if "error" not in r], [r["error"] for r in results if "error" in r]
-    print(f"\n{len(results)} streams, {streams} at the same time{', all starting in the same instant' if burst else ''}. {len(bad)} errors. "
-          f"{took:.1f} s, {len(good) / took:.0f} streams and {sum(r['words'] for r in good) / took:.0f} words per second.\n")
+    print(
+        f"\n{len(results)} streams, {streams} at the same time{', all starting in the same instant' if burst else ''}. {len(bad)} errors. "
+        f"{took:.1f} s, {len(good) / took:.0f} streams and {sum(r['words'] for r in good) / took:.0f} words per second.\n"
+    )
     if bad:
         print("first errors:", bad[:3])
     if good:
@@ -152,6 +198,7 @@ def main() -> None:
     wish = args.parse_args()
     if wish.what == "provider":
         import uvicorn
+
         # On all addresses, because the gateway sits in another container.
         uvicorn.run("tomato.tools.loadtest:pretend_provider", host="0.0.0.0", port=9000, log_level="warning")  # noqa: S104
     else:

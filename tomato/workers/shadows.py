@@ -55,8 +55,8 @@ log = logging.getLogger("tomato.workers.shadows")
 
 TEAM = "Shadow tests"
 GROUP = "clerks"
-AT_ONCE = 2                      # copies at the same time: free AI keys allow only a few questions per minute
-TAKE_OVER_AFTER_MS = 300_000     # longer than our patience with a busy candidate and a busy judge
+AT_ONCE = 2  # copies at the same time: free AI keys allow only a few questions per minute
+TAKE_OVER_AFTER_MS = 300_000  # longer than our patience with a busy candidate and a busy judge
 
 JUDGE_RULES = """You compare two answers, A and B, that two AI assistants gave in the same conversation. Decide which \
 one helps the user more. What counts: is it correct, does it follow the instructions of the conversation, does it \
@@ -69,10 +69,18 @@ Reply with one word: A, B or SAME."""
 
 def judge_request(messages: list[Any], a: str, b: str) -> dict[str, Any]:
     # A little thinking makes a better judge. Much of it would cost more than the verdict is worth.
-    return {"max_tokens": 5, "reasoning_effort": "low", "messages": [
-        {"role": "system", "content": JUDGE_RULES},
-        {"role": "user", "content": f"<conversation>\n{json.dumps(shorten(messages), ensure_ascii=False)}\n</conversation>\n"
-                                    f"<answer_a>\n{a}\n</answer_a>\n<answer_b>\n{b}\n</answer_b>"}]}
+    return {
+        "max_tokens": 5,
+        "reasoning_effort": "low",
+        "messages": [
+            {"role": "system", "content": JUDGE_RULES},
+            {
+                "role": "user",
+                "content": f"<conversation>\n{json.dumps(shorten(messages), ensure_ascii=False)}\n</conversation>\n"
+                f"<answer_a>\n{a}\n</answer_a>\n<answer_b>\n{b}\n</answer_b>",
+            },
+        ],
+    }
 
 
 def choose_judge(menu: dict[str, int], sides: set[str]) -> str:
@@ -87,8 +95,15 @@ def _same_words(a: str, b: str) -> bool:
 
 
 class ShadowClerk(Tray):
-    def __init__(self, redis: aioredis.Redis, pool: asyncpg.Pool, gateway: httpx.AsyncClient, menu: dict[str, int],
-                 name: str, pauses_s: tuple[float, ...] = PAUSES_S):
+    def __init__(
+        self,
+        redis: aioredis.Redis,
+        pool: asyncpg.Pool,
+        gateway: httpx.AsyncClient,
+        menu: dict[str, int],
+        name: str,
+        pauses_s: tuple[float, ...] = PAUSES_S,
+    ):
         super().__init__(redis, STREAM, GROUP, name)
         self.pool, self.gateway, self.menu, self.pauses_s = pool, gateway, menu, pauses_s
 
@@ -113,41 +128,63 @@ class ShadowClerk(Tray):
         # Nothing to do if the test is over, or if we filed this pair just before we crashed.
         model = await self.pool.fetchval(
             """SELECT model FROM shadow_tests WHERE id = $1 AND status = 'running'
-               AND NOT EXISTS (SELECT 1 FROM shadow_results WHERE test_id = $1 AND trace_id = $2)""", test_id, trace_id)
+               AND NOT EXISTS (SELECT 1 FROM shadow_results WHERE test_id = $1 AND trace_id = $2)""",
+            test_id,
+            trace_id,
+        )
         if model is None:
             return
         reply = await ask_exactly(self.gateway, model, copy["body"], f"shadow-{test_id}", self.pauses_s)
         # The next two say nothing about the candidate, so they must not become a pair.
-        if reply.code == "invalid_api_key":      # somebody revoked our key, or a newer clerk has made its own
-            raise PermissionError(reply.why)     # work() gets a new one, and this copy comes again later
+        if reply.code == "invalid_api_key":  # somebody revoked our key, or a newer clerk has made its own
+            raise PermissionError(reply.why)  # work() gets a new one, and this copy comes again later
         if reply.code == "budget_exceeded":
-            await self.pool.execute("UPDATE shadow_tests SET status = 'stopped', why = $2, ended_at = now() WHERE id = $1 AND status = 'running'",
-                                    test_id, reply.why)
+            await self.pool.execute(
+                "UPDATE shadow_tests SET status = 'stopped', why = $2, ended_at = now() WHERE id = $1 AND status = 'running'",
+                test_id,
+                reply.why,
+            )
             await announce_change(self.redis)
             return
         # The candidate can't know a phone number, but it can make one up. Today's answer was cleaned in the gateway.
-        answers = {"live": shorten(in_words(live["message"])),
-                   "candidate": shorten(in_words(Redactor().message(reply.message or {})))}
+        answers = {
+            "live": shorten(in_words(live["message"])),
+            "candidate": shorten(in_words(Redactor().message(reply.message or {}))),
+        }
         if reply.message:
             verdict, why = await self._judge(test_id, copy["body"]["messages"], answers, {live["model"], model})
-        else:                                    # broken JSON is an answer, too, but one that no app can use
+        else:  # broken JSON is an answer, too, but one that no app can use
             verdict, why = "live" if reply.code == "invalid_json_output" else "no_answer", reply.why
-        await self._file({
-            "test_id": test_id, "trace_id": trace_id, "question": shorten(latest_user_text(copy["body"]["messages"])),
-            "live_model": live["model"], "live_answer": answers["live"],
-            "live_latency_ms": live["latency_ms"], "live_cost_inr": live["cost_inr"],
-            "candidate_answer": answers["candidate"], "candidate_trace_id": reply.trace_id,
-            "candidate_latency_ms": None if verdict == "no_answer" else reply.latency_ms, "candidate_cost_inr": reply.cost_inr,
-            "verdict": verdict, "why": why})
+        await self._file(
+            {
+                "test_id": test_id,
+                "trace_id": trace_id,
+                "question": shorten(latest_user_text(copy["body"]["messages"])),
+                "live_model": live["model"],
+                "live_answer": answers["live"],
+                "live_latency_ms": live["latency_ms"],
+                "live_cost_inr": live["cost_inr"],
+                "candidate_answer": answers["candidate"],
+                "candidate_trace_id": reply.trace_id,
+                "candidate_latency_ms": None if verdict == "no_answer" else reply.latency_ms,
+                "candidate_cost_inr": reply.cost_inr,
+                "verdict": verdict,
+                "why": why,
+            }
+        )
 
-    async def _judge(self, test_id: UUID, messages: list[Any], answers: dict[str, str], sides: set[str]) -> tuple[str, str]:
+    async def _judge(
+        self, test_id: UUID, messages: list[Any], answers: dict[str, str], sides: set[str]
+    ) -> tuple[str, str]:
         """(verdict, why)"""
         if _same_words(answers["live"], answers["candidate"]):
             return "same", "the same words"
         judge = choose_judge(self.menu, sides)
         # Judges like the first answer a little better. So a coin decides which one that is.
         a, b = random.sample(["live", "candidate"], 2)
-        reply = await ask_exactly(self.gateway, judge, judge_request(messages, answers[a], answers[b]), f"shadow-{test_id}", self.pauses_s)
+        reply = await ask_exactly(
+            self.gateway, judge, judge_request(messages, answers[a], answers[b]), f"shadow-{test_id}", self.pauses_s
+        )
         if reply.message is None:
             return "unclear", f"no verdict from {judge}: {reply.why}"
         word = re.fullmatch(r"\W*(A|B|SAME)\W*", reply.message.get("content") or "", re.IGNORECASE)
@@ -160,14 +197,21 @@ class ShadowClerk(Tray):
         async with self.pool.acquire() as conn, conn.transaction():
             # FOR UPDATE: two pairs that are ready in the same moment are filed one after the other. So a test
             # never gets more pairs than wanted, and none after somebody has pressed "stop".
-            if not await conn.fetchval("SELECT true FROM shadow_tests WHERE id = $1 AND status = 'running' FOR UPDATE", test_id):
+            if not await conn.fetchval(
+                "SELECT true FROM shadow_tests WHERE id = $1 AND status = 'running' FOR UPDATE", test_id
+            ):
                 return
-            await conn.execute(f"INSERT INTO shadow_results ({', '.join(pair)}) VALUES ({places}) ON CONFLICT DO NOTHING", *pair.values())
+            await conn.execute(
+                f"INSERT INTO shadow_results ({', '.join(pair)}) VALUES ({places}) ON CONFLICT DO NOTHING",
+                *pair.values(),
+            )
             done = await conn.fetchval(
                 """UPDATE shadow_tests SET status = 'done', ended_at = now()
-                   WHERE id = $1 AND wanted <= (SELECT count(*) FROM shadow_results WHERE test_id = $1) RETURNING true""", test_id)
+                   WHERE id = $1 AND wanted <= (SELECT count(*) FROM shadow_results WHERE test_id = $1) RETURNING true""",
+                test_id,
+            )
         if done:
-            await announce_change(self.redis)    # the gateway stops copying at the next request
+            await announce_change(self.redis)  # the gateway stops copying at the next request
 
 
 async def work(stop: asyncio.Event) -> None:
@@ -182,7 +226,7 @@ async def work(stop: asyncio.Event) -> None:
         ready = False
         while not stop.is_set():
             try:
-                if not ready:                    # at the start, and after any trouble
+                if not ready:  # at the start, and after any trouble
                     key = await service_key(pool, TEAM, budget_inr=settings.shadows_budget_inr)
                     gateway.headers["Authorization"] = f"Bearer {key}"
                     ready = True

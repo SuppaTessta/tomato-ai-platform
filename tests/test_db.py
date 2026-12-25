@@ -21,7 +21,7 @@ async def test_the_schema_only_runs_if_it_has_changed(tmp_path, monkeypatch):
 
         first, second = "INSERT INTO schema_runs VALUES ('one')", "INSERT INTO schema_runs VALUES ('two')"
         assert await runs(first) == ["one"]
-        assert await runs(first) == ["one"]              # the same file again: nothing happens
+        assert await runs(first) == ["one"]  # the same file again: nothing happens
         assert await runs(second) == ["one", "two"]
     finally:
         await pool.execute("DROP TABLE schema_runs; DELETE FROM applied_schemas WHERE file = 'test.sql'")

@@ -18,7 +18,7 @@ from redis.exceptions import ResponseError
 # network trouble) is a reason to try again later.
 UNUSABLE = (ValueError, KeyError, TypeError, asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
 
-Note = tuple[str, dict[str, str]]                # its number in the stream, and its fields
+Note = tuple[str, dict[str, str]]  # its number in the stream, and its fields
 
 
 class Tray:
@@ -28,10 +28,10 @@ class Tray:
 
     async def prepare(self) -> None:
         """Before the very first note, or when Redis was emptied."""
-        try:                                     # id="0": include notes from before the first start
+        try:  # id="0": include notes from before the first start
             await self.redis.xgroup_create(self.stream, self.group, id="0", mkstream=True)
         except ResponseError as e:
-            if "BUSYGROUP" not in str(e):        # "this group already exists" is fine
+            if "BUSYGROUP" not in str(e):  # "this group already exists" is fine
                 raise
 
     async def take(self, most: int, wait_ms: int, take_over_after_ms: int) -> list[Note]:
@@ -50,12 +50,12 @@ class Tray:
         ids = [note_id for note_id, _ in notes]
         async with self.redis.pipeline() as pipe:
             pipe.xack(self.stream, self.group, *ids)
-            pipe.xdel(self.stream, *ids)         # the work is done: free the memory in Redis
+            pipe.xdel(self.stream, *ids)  # the work is done: free the memory in Redis
             await pipe.execute()
 
     async def _new(self, most: int, wait_ms: int) -> list[Note]:
         reply: Any = await self.redis.xreadgroup(self.group, self.reader, {self.stream: ">"}, count=most, block=wait_ms)
-        if isinstance(reply, dict):              # newer redis-py versions answer with a dictionary
+        if isinstance(reply, dict):  # newer redis-py versions answer with a dictionary
             reply = list(reply.items())
         return _flatten(reply[0][1]) if reply else []
 
@@ -65,7 +65,7 @@ class Tray:
             return []
         reply = await self.redis.xautoclaim(self.stream, self.group, self.reader, take_over_after_ms, "0-0", count=most)
         found = [note for note in reply[1] if note[1]]
-        if not found:                            # as long as there are some, we look again at once
+        if not found:  # as long as there are some, we look again at once
             self._looked_for_leftovers = time.monotonic()
         return found
 

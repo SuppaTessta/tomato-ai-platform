@@ -28,13 +28,15 @@ def read_json(raw: bytes) -> dict[str, Any]:
     characters ("\\ud800"). Neither can be sent on to a provider. If we let them in, every
     provider call would crash on OUR side.
     """
+
     def refuse(name: str) -> None:
         raise ValueError(f"{name} is not allowed in JSON")
+
     try:
         data = json.loads(raw, parse_constant=refuse)
         if b"\\ud" in raw.lower():
-            json.dumps(data, ensure_ascii=False).encode("utf-8")      # raises if a half character is in there
-    except (ValueError, RecursionError):          # UnicodeEncodeError is a ValueError, too
+            json.dumps(data, ensure_ascii=False).encode("utf-8")  # raises if a half character is in there
+    except (ValueError, RecursionError):  # UnicodeEncodeError is a ValueError, too
         raise BadForm("Request body must be valid JSON.") from None
     if not isinstance(data, dict):
         raise BadForm("Request body must be a JSON object.")
@@ -45,6 +47,7 @@ def _number(low: float, high: float):
     def check(value: Any) -> str | None:
         fine = type(value) in (int, float) and low <= value <= high
         return None if fine else f"must be a number from {low:g} to {high:g}"
+
     return check
 
 
@@ -68,17 +71,29 @@ def _stop_words(value: Any) -> str | None:
 
 def _tools(value: Any) -> str | None:
     fine = isinstance(value, list) and all(
-        isinstance(t, dict) and isinstance(t.get("function"), dict) and isinstance(t["function"].get("name"), str) for t in value)
-    return None if fine else 'must be a list like [{"type": "function", "function": {"name": "...", "parameters": {...}}}]'
+        isinstance(t, dict) and isinstance(t.get("function"), dict) and isinstance(t["function"].get("name"), str)
+        for t in value
+    )
+    return (
+        None if fine else 'must be a list like [{"type": "function", "function": {"name": "...", "parameters": {...}}}]'
+    )
 
 
 # Fields that may be missing (or null). Everything that isn't listed here we don't touch.
 OPTIONAL = {
-    "model": _is(str, "a text"), "stream": _is(bool, "true or false"), "stream_options": _is(dict, "an object"),
-    "max_tokens": _whole, "max_completion_tokens": _whole, "n": _one, "stop": _stop_words,
-    "temperature": _number(0, 2), "top_p": _number(0, 1),
-    "tools": _tools, "tool_choice": _is((str, dict), "a text or an object"),  # type: ignore[arg-type]
-    "parallel_tool_calls": _is(bool, "true or false"), "reasoning_effort": _is(str, "a text"),
+    "model": _is(str, "a text"),
+    "stream": _is(bool, "true or false"),
+    "stream_options": _is(dict, "an object"),
+    "max_tokens": _whole,
+    "max_completion_tokens": _whole,
+    "n": _one,
+    "stop": _stop_words,
+    "temperature": _number(0, 2),
+    "top_p": _number(0, 1),
+    "tools": _tools,
+    "tool_choice": _is((str, dict), "a text or an object"),  # type: ignore[arg-type]
+    "parallel_tool_calls": _is(bool, "true or false"),
+    "reasoning_effort": _is(str, "a text"),
 }
 
 
@@ -113,11 +128,15 @@ def _problem_in(message: Any) -> str | None:
     if role == "tool" and not isinstance(message.get("tool_call_id"), str):
         return "is a tool's result, but has no 'tool_call_id'"
     if calls is not None and not (isinstance(calls, list) and all(_is_a_call(c) for c in calls)):
-        return "has 'tool_calls' that are not like {\"id\": \"...\", \"function\": {\"name\": \"...\", \"arguments\": \"{...}\"}}"
+        return 'has \'tool_calls\' that are not like {"id": "...", "function": {"name": "...", "arguments": "{...}"}}'
     return None
 
 
 def _is_a_call(call: Any) -> bool:
     function = call.get("function") if isinstance(call, dict) else None
-    return (isinstance(function, dict) and isinstance(call.get("id"), str) and isinstance(function.get("name"), str)
-            and isinstance(function.get("arguments", ""), str))
+    return (
+        isinstance(function, dict)
+        and isinstance(call.get("id"), str)
+        and isinstance(function.get("name"), str)
+        and isinstance(function.get("arguments", ""), str)
+    )

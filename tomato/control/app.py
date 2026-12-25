@@ -38,10 +38,13 @@ from tomato.gateway.limits import RateLimiter
 from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import create_team_with_key
 
-STRANGERS_PER_MINUTE = 300       # new teams from one address
+STRANGERS_PER_MINUTE = 300  # new teams from one address
 VISITORS_RPM = 30
-VISITORS_TOPICS = ["politics"]   # banned for their team, and
-VISITORS_ROUTES = {"fastest": "fastest", "best-quality": "best_quality"}      # its routes: the playground shows both at work
+VISITORS_TOPICS = ["politics"]  # banned for their team, and
+VISITORS_ROUTES = {
+    "fastest": "fastest",
+    "best-quality": "best_quality",
+}  # its routes: the playground shows both at work
 
 
 @asynccontextmanager
@@ -51,13 +54,14 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.pool = await create_pool(settings.database_url)
     await apply_schema(app.state.pool)
-    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
-                                        socket_timeout=0.5, socket_connect_timeout=0.5)
+    app.state.redis = aioredis.from_url(
+        settings.redis_url, decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.5
+    )
     app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr, settings.strangers_day_inr)
     app.state.limiter = RateLimiter(app.state.redis)
-    app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)      # visitors: per hour
+    app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)  # visitors: per hour
     app.state.reports = observability.SharedAnswers(settings.report_seconds)
-    app.state.slow_reports = observability.SharedAnswers(6 * settings.report_seconds)      # start page, month
+    app.state.slow_reports = observability.SharedAnswers(6 * settings.report_seconds)  # start page, month
     async with mcp_server.running(app.state):
         yield
     await app.state.redis.aclose()
@@ -81,10 +85,12 @@ async def protect_the_page(request: Request, call_next):
     slipped up there, the browser itself would still refuse to run a script hidden in it.
     """
     if request.url.path == "/mcp":
-        request.scope["path"] = "/mcp/"           # app.mount() below only knows the address with a slash
+        request.scope["path"] = "/mcp/"  # app.mount() below only knows the address with a slash
     response = await call_next(request)
-    response.headers.setdefault("Content-Security-Policy", (
-        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        ("default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+    )
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     # Pages: "ask me if it changed", so a new version shows at once. Data: never keep a copy.
@@ -116,8 +122,11 @@ async def _one_more_stranger(request: Request, name: str, **limits: Any) -> dict
     belongs to itself: whoever has its key may change it (see access.py)."""
     decision = await request.app.state.limiter.hit(f"strangers:{address_of(request)}", STRANGERS_PER_MINUTE)
     if not decision.allowed:
-        raise HTTPException(429, "Too many new teams from your address. Try again in a minute.",
-                            {"Retry-After": str(decision.retry_after_s)})
+        raise HTTPException(
+            429,
+            "Too many new teams from your address. Try again in a minute.",
+            {"Retry-After": str(decision.retry_after_s)},
+        )
     return await create_team_with_key(request.app.state.pool, name, owner=name, **limits)
 
 
@@ -129,8 +138,10 @@ async def guest(request: Request):
         raise HTTPException(status_code=404, detail="Not Found")
     name, limits = f"visitor-{secrets.token_hex(4)}", {"budget_inr": settings.visitor_budget_inr, "rpm": VISITORS_RPM}
     made = await _one_more_stranger(request, name, **limits, blocked_topics=VISITORS_TOPICS)
-    await request.app.state.pool.executemany("INSERT INTO routes (team_id, name, policy) VALUES ($1, $2, $3)",
-                                             [(UUID(made["team_id"]), route, policy) for route, policy in VISITORS_ROUTES.items()])
+    await request.app.state.pool.executemany(
+        "INSERT INTO routes (team_id, name, policy) VALUES ($1, $2, $3)",
+        [(UUID(made["team_id"]), route, policy) for route, policy in VISITORS_ROUTES.items()],
+    )
     return {"key": made["api_key"], "team": name, "team_id": made["team_id"], **limits}
 
 
@@ -138,25 +149,33 @@ async def guest(request: Request):
 async def eval_create_team(request: Request):
     require_eval_hooks(request)
     try:
-        wish = json.loads(await request.body() or b"{}") or {}      # whatever the content type says
+        wish = json.loads(await request.body() or b"{}") or {}  # whatever the content type says
         rpm, budget, topics = wish.get("rpm"), wish.get("budget_inr"), wish.get("blocked_topics") or []
     except (ValueError, AttributeError):
         raise HTTPException(400, "The body must be a JSON object, or empty.") from None
     if isinstance(rpm, float) and rpm.is_integer():
-        rpm = int(rpm)                    # accept 5.0 as 5
+        rpm = int(rpm)  # accept 5.0 as 5
     if rpm is not None and (type(rpm) is not int or rpm < 0):
         raise HTTPException(400, "rpm must be a whole number, 0 or more")
-    if budget is not None and (type(budget) not in (int, float) or not budget >= 0):      # "not >=" also catches NaN
+    if budget is not None and (type(budget) not in (int, float) or not budget >= 0):  # "not >=" also catches NaN
         raise HTTPException(400, "budget_inr must be a number, 0 or more")
-    if not isinstance(topics, list) or len(topics) > 20 or not all(isinstance(t, str) and len(t) <= 100 for t in topics):
+    if (
+        not isinstance(topics, list)
+        or len(topics) > 20
+        or not all(isinstance(t, str) and len(t) <= 100 for t in topics)
+    ):
         raise HTTPException(400, "blocked_topics must be a list of at most 20 short texts")
 
     settings = request.app.state.settings
     if budget is None:
         budget = settings.eval_team_budget_inr
     made = await _one_more_stranger(
-        request, f"eval-{secrets.token_hex(5)}", rpm=rpm and min(rpm, 1_000_000), blocked_topics=topics,
-        budget_inr=min(budget, settings.strangers_team_max_inr))    # enough for thousands of questions, not enough to hurt
+        request,
+        f"eval-{secrets.token_hex(5)}",
+        rpm=rpm and min(rpm, 1_000_000),
+        blocked_topics=topics,
+        budget_inr=min(budget, settings.strangers_team_max_inr),
+    )  # enough for thousands of questions, not enough to hurt
     return {"api_key": made["api_key"]}
 
 

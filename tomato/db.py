@@ -14,8 +14,13 @@ SCHEMA_FILES = Path(__file__).resolve().parent.parent / "db"
 
 # What asyncpg raises when Postgres can't be reached, restarts, is full, or doesn't answer in time.
 # (TimeoutError and ConnectionError are kinds of OSError.)
-DATABASE_AWAY = (OSError, asyncpg.InterfaceError, asyncpg.PostgresConnectionError, asyncpg.OperatorInterventionError,
-                 asyncpg.InsufficientResourcesError)
+DATABASE_AWAY = (
+    OSError,
+    asyncpg.InterfaceError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.OperatorInterventionError,
+    asyncpg.InsufficientResourcesError,
+)
 SCHEMA_PATIENCE_S = 120
 
 
@@ -36,9 +41,15 @@ async def apply_schema(pool: asyncpg.Pool, file: str = "schema.sql") -> None:
     fingerprint = hashlib.sha256(sql.encode()).hexdigest()
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(424242)", timeout=SCHEMA_PATIENCE_S)
-        await conn.execute("CREATE TABLE IF NOT EXISTS applied_schemas (file text PRIMARY KEY, fingerprint text NOT NULL)")
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS applied_schemas (file text PRIMARY KEY, fingerprint text NOT NULL)"
+        )
         if await conn.fetchval("SELECT fingerprint FROM applied_schemas WHERE file = $1", file) == fingerprint:
             return
         await conn.execute(sql, timeout=SCHEMA_PATIENCE_S)
-        await conn.execute("""INSERT INTO applied_schemas VALUES ($1, $2)
-                              ON CONFLICT (file) DO UPDATE SET fingerprint = excluded.fingerprint""", file, fingerprint)
+        await conn.execute(
+            """INSERT INTO applied_schemas VALUES ($1, $2)
+                              ON CONFLICT (file) DO UPDATE SET fingerprint = excluded.fingerprint""",
+            file,
+            fingerprint,
+        )

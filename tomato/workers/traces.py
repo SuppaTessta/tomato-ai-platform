@@ -37,19 +37,49 @@ from tomato.workers.tray import UNUSABLE, Note, Tray
 log = logging.getLogger("tomato.workers.traces")
 
 GROUP = "filers"
-BATCH = 200                      # filing 200 notes in one go is far quicker than 200 single trips
+BATCH = 200  # filing 200 notes in one go is far quicker than 200 single trips
 TAKE_OVER_AFTER_MS = 30_000
 TIDY_UP_EVERY_S = 300
 KEEP_FREE_BYTES = 80 * 1024 * 1024
 
-COLUMNS = ("id", "created_at", "team_id", "team_name", "key_id", "session_id", "route", "policy",
-           "requested_model", "prompt", "prompt_version", "stream", "provider", "model", "status", "error_code", "prompt_tokens",
-           "completion_tokens", "cost_inr", "latency_ms", "first_words_ms", "overhead_ms", "cache", "cache_info",
-           "saved_inr", "fallback", "attempts", "guardrails", "request", "response")
+COLUMNS = (
+    "id",
+    "created_at",
+    "team_id",
+    "team_name",
+    "key_id",
+    "session_id",
+    "route",
+    "policy",
+    "requested_model",
+    "prompt",
+    "prompt_version",
+    "stream",
+    "provider",
+    "model",
+    "status",
+    "error_code",
+    "prompt_tokens",
+    "completion_tokens",
+    "cost_inr",
+    "latency_ms",
+    "first_words_ms",
+    "overhead_ms",
+    "cache",
+    "cache_info",
+    "saved_inr",
+    "fallback",
+    "attempts",
+    "guardrails",
+    "request",
+    "response",
+)
 _JSON = {"attempts", "cache_info", "guardrails", "request", "response"}
 _UUID = {"id", "team_id", "key_id"}
-_INSERT = (f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES "
-           f"({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) ON CONFLICT (id) DO NOTHING")
+_INSERT = (
+    f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES "
+    f"({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) ON CONFLICT (id) DO NOTHING"
+)
 
 
 def _row(fields: dict[str, str]) -> list[Any]:
@@ -98,12 +128,17 @@ class TraceFiler(Tray):
 
     async def tidy_up(self, keep_days: int, keep_newest: int = 1_000_000) -> None:
         await self.pool.execute("DELETE FROM traces WHERE created_at < now() - make_interval(days => $1)", keep_days)
-        await self.pool.execute("""DELETE FROM traces WHERE created_at <= (
-                                       SELECT created_at FROM traces ORDER BY created_at DESC OFFSET $1 LIMIT 1)""", keep_newest)
+        await self.pool.execute(
+            """DELETE FROM traces WHERE created_at <= (
+                                       SELECT created_at FROM traces ORDER BY created_at DESC OFFSET $1 LIMIT 1)""",
+            keep_newest,
+        )
         # Cached answers count for a week at most (see TeamIn in control/admin.py).
         await self.pool.execute("DELETE FROM cache_entries WHERE created_at < now() - interval '7 days'")
         # The reports of shadow tests quote customers, like the traces do.
-        await self.pool.execute("DELETE FROM shadow_tests WHERE ended_at < now() - make_interval(days => $1)", keep_days)
+        await self.pool.execute(
+            "DELETE FROM shadow_tests WHERE ended_at < now() - make_interval(days => $1)", keep_days
+        )
 
 
 async def work(stop: asyncio.Event) -> None:
@@ -133,7 +168,7 @@ async def work(stop: asyncio.Event) -> None:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     hide_personal_details_in_logs()
-    stop = asyncio.Event()                       # Docker says "please stop" with SIGTERM
+    stop = asyncio.Event()  # Docker says "please stop" with SIGTERM
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     await work(stop)

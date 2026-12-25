@@ -89,7 +89,7 @@ class CircuitBreaker:
         pipe = self.redis.pipeline()
         pipe.hincrby(key, "good" if ok else "bad", 1)
         pipe.hset(key, "row", 0) if ok else pipe.hincrby(key, "row", 1)
-        pipe.expire(key, self.window_s, nx=True)               # nx: the 30 s begin with the first call
+        pipe.expire(key, self.window_s, nx=True)  # nx: the 30 s begin with the first call
         pipe.hmget(key, "row", "bad", "good")
         row, bad, good = (await pipe.execute())[-1]
         return int(row or 0), int(bad or 0), int(good or 0)
@@ -97,8 +97,8 @@ class CircuitBreaker:
     async def record_success(self, provider: str) -> None:
         calls_key, open_key, probe_key = self._keys(provider)
         try:
-            if await self.redis.delete(open_key, probe_key):   # the probe worked: back to CLOSED,
-                await self.redis.delete(calls_key)             # and yesterday's failures are forgotten
+            if await self.redis.delete(open_key, probe_key):  # the probe worked: back to CLOSED,
+                await self.redis.delete(calls_key)  # and yesterday's failures are forgotten
             await self._count(calls_key, ok=True)
         except Exception as e:  # noqa: BLE001
             log.warning("breaker record_success failed for %s: %r", provider, e)

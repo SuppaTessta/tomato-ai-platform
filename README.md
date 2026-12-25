@@ -121,10 +121,14 @@ uvicorn tomato.agent.app:app --port 8002        # the refund agent (its page nee
 **Try it with the OpenAI SDK:**
 ```python
 import httpx, openai
+
 key = httpx.post("http://localhost:8001/api/eval/team", json={}).json()["api_key"]
 client = openai.OpenAI(api_key=key, base_url="http://localhost:8000/v1")
-print(client.chat.completions.create(model="auto",
-      messages=[{"role": "user", "content": "hi"}]).choices[0].message.content)
+print(
+    client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])
+    .choices[0]
+    .message.content
+)
 ```
 
 ## Load test

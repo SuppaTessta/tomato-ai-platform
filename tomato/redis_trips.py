@@ -36,14 +36,14 @@ READING = {"GET", "MGET", "HMGET"}
 class Order:
     command: tuple[Any, ...]
     options: dict[str, Any]
-    answers: list[asyncio.Future] = field(default_factory=list)       # one for everybody who asked this
+    answers: list[asyncio.Future] = field(default_factory=list)  # one for everybody who asked this
 
 
 class SharedTrips(aioredis.Redis):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
-        self._orders: list[Order] = []                # what the next trip will ask
-        self._readings: dict[tuple, Order] = {}       # those of them that others may join
+        self._orders: list[Order] = []  # what the next trip will ask
+        self._readings: dict[tuple, Order] = {}  # those of them that others may join
         self._walking: set[asyncio.Task[None]] = set()
 
     # (A future instead of a coroutine: `await` works with both.)
@@ -51,7 +51,7 @@ class SharedTrips(aioredis.Redis):
         """Every single command of the library comes through here."""
         loop = asyncio.get_running_loop()
         if not self._orders:
-            loop.call_soon(self._start)               # = after everybody else who can run right now
+            loop.call_soon(self._start)  # = after everybody else who can run right now
         order = self._readings.get(command) if command[0] in READING else None
         if order is None:
             order = Order(command, options)
@@ -64,7 +64,7 @@ class SharedTrips(aioredis.Redis):
     def _start(self) -> None:
         orders, self._orders, self._readings = self._orders, [], {}
         walk = asyncio.create_task(self._walk(orders))
-        self._walking.add(walk)                       # Python may throw away a task that nobody holds
+        self._walking.add(walk)  # Python may throw away a task that nobody holds
         walk.add_done_callback(self._walking.discard)
 
     async def _walk(self, orders: list[Order]) -> None:
@@ -81,7 +81,7 @@ class SharedTrips(aioredis.Redis):
         for order, result in zip(orders, results, strict=True):
             for answer in order.answers:
                 if answer.done():
-                    continue                          # this customer has left in the meantime
+                    continue  # this customer has left in the meantime
                 if isinstance(result, Exception):
                     answer.set_exception(result)
                 else:

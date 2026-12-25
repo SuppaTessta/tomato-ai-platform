@@ -15,8 +15,8 @@ _formatter = logging.Formatter()
 
 def _clean_record(*args, **kwargs) -> logging.LogRecord:
     record = _original(*args, **kwargs)
-    if record.name == "uvicorn.access":     # "GET /healthz 200": no message texts in there,
-        return record                       # and uvicorn needs its parts in their raw form
+    if record.name == "uvicorn.access":  # "GET /healthz 200": no message texts in there,
+        return record  # and uvicorn needs its parts in their raw form
     redactor = Redactor()
     try:
         record.msg, record.args = redactor.text(record.getMessage()), ()

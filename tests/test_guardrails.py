@@ -37,13 +37,15 @@ def streamed(response):
 
 # ---------- the black marker ----------
 
+
 async def test_providers_never_see_personal_details(gateway, control):
     me = await team(control)
     secret = "I am Priya, 98765 43210, priya@example.com, Aadhaar 2345 6789 0123, PAN ABCDE1234F"
     r = await chat(gateway, me, ask(secret))
     assert text_of(r) == ("[mock-a] You said: I am Priya, [PHONE_1], [EMAIL_1], Aadhaar [AADHAAR_1], PAN [PAN_1]")
-    assert r.headers["x-tomato-hidden"] == "EMAIL=1, PAN=1, AADHAAR=1, PHONE=1" or \
-        set(r.headers["x-tomato-hidden"].split(", ")) == {"EMAIL=1", "PAN=1", "AADHAAR=1", "PHONE=1"}
+    assert r.headers["x-tomato-hidden"] == "EMAIL=1, PAN=1, AADHAAR=1, PHONE=1" or set(
+        r.headers["x-tomato-hidden"].split(", ")
+    ) == {"EMAIL=1", "PAN=1", "AADHAAR=1", "PHONE=1"}
     r = await chat(gateway, me, ask(secret, stream=True))
     assert "98765" not in r.text and "[PHONE_1]" in streamed(r)[0]
 
@@ -54,6 +56,7 @@ async def test_ordinary_messages_pass_unchanged(gateway, control):
 
 
 # ---------- banned topics ----------
+
 
 async def test_a_banned_word_is_refused_without_asking_any_model(gateway, control):
     me = await team(control, blocked_topics=["politics", "medical advice"])
@@ -67,11 +70,11 @@ async def test_a_banned_word_is_refused_without_asking_any_model(gateway, contro
 
 async def test_a_banned_meaning_is_found_by_a_small_model_and_remembered(gateway, control):
     me = await team(control, blocked_topics=["gambling", "politics"])
-    question = ask("Who should I vote for? [mock-a:reply]2[/reply]")      # the small model answers "2"
+    question = ask("Who should I vote for? [mock-a:reply]2[/reply]")  # the small model answers "2"
     r = await chat(gateway, me, question)
     assert r.status_code == 400 and "'politics'" in r.json()["error"]["message"]
     first = (await gateway.get("/v1/usage", headers=me)).json()
-    assert first["total_tokens"] > 0 and first["requests"] == 0          # paid for, but not a request
+    assert first["total_tokens"] > 0 and first["requests"] == 0  # paid for, but not a request
     assert (await chat(gateway, me, question)).status_code == 400
     assert (await gateway.get("/v1/usage", headers=me)).json() == first  # remembered: nothing more to pay
 
@@ -86,13 +89,14 @@ async def test_a_harmless_message_passes(gateway, control):
 async def test_a_failing_topic_check_does_not_stop_the_team(gateway, control, trouble, monkeypatch):
     me = await team(control, blocked_topics=["politics"])
     r = await chat(gateway, me, ask("Is the paneer pizza spicy? " + trouble))
-    assert r.status_code == (503 if "fail" in trouble else 200)          # 503 is the answer itself failing
+    assert r.status_code == (503 if "fail" in trouble else 200)  # 503 is the answer itself failing
     assert (await last_trace(r))["guardrails"]["topic"] == {"checked_by": "unchecked", "blocked": None}
 
 
 async def test_a_slow_topic_check_does_not_hold_the_customer_up(gateway, control, monkeypatch):
     async def takes_forever(self, body):
         await asyncio.sleep(60)
+
     monkeypatch.setattr(topics, "PATIENCE_S", 0.05)
     monkeypatch.setattr(ChatCall, "_ask_small_model", takes_forever)
     r = await chat(gateway, await team(control, blocked_topics=["politics"]), ask("Is the paneer pizza spicy?"))
@@ -101,16 +105,31 @@ async def test_a_slow_topic_check_does_not_hold_the_customer_up(gateway, control
 
 async def test_one_slip_does_not_lock_the_conversation(gateway, control):
     me = await team(control, blocked_topics=["politics"])
-    r = await chat(gateway, me, {"messages": [
-        {"role": "user", "content": "Let's talk politics"}, {"role": "assistant", "content": "I can't."},
-        {"role": "user", "content": "Fine. Is the pizza spicy? [mock-a:reply]0[/reply]"}]})
+    r = await chat(
+        gateway,
+        me,
+        {
+            "messages": [
+                {"role": "user", "content": "Let's talk politics"},
+                {"role": "assistant", "content": "I can't."},
+                {"role": "user", "content": "Fine. Is the pizza spicy? [mock-a:reply]0[/reply]"},
+            ]
+        },
+    )
     assert r.status_code == 200
 
 
 # ---------- checked JSON answers ----------
 
-FORMAT = {"response_format": {"type": "json_schema", "json_schema": {"name": "refund", "schema": {
-    "type": "object", "required": ["amount"], "properties": {"amount": {"type": "number"}}}}}}
+FORMAT = {
+    "response_format": {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "refund",
+            "schema": {"type": "object", "required": ["amount"], "properties": {"amount": {"type": "number"}}},
+        },
+    }
+}
 
 
 def script(*replies):
@@ -130,7 +149,10 @@ async def test_a_bad_json_answer_is_repaired_once_and_both_calls_are_billed(gate
     assert trace["guardrails"] == {"json": "repaired", "json_problems": ["$.amount: 'lots' is not of type 'number'"]}
     used = (await gateway.get("/v1/usage", headers=me)).json()
     reported = r.json()["usage"]
-    assert (used["prompt_tokens"], used["completion_tokens"]) == (reported["prompt_tokens"], reported["completion_tokens"])
+    assert (used["prompt_tokens"], used["completion_tokens"]) == (
+        reported["prompt_tokens"],
+        reported["completion_tokens"],
+    )
     assert (used["prompt_tokens"], used["completion_tokens"]) == (trace["prompt_tokens"], trace["completion_tokens"])
     assert used["requests"] == 1
 
@@ -143,13 +165,14 @@ async def test_two_bad_answers_give_a_clear_error_instead_of_broken_data(gateway
 
 async def test_a_checked_answer_can_be_streamed(gateway, control):
     me = await team(control)
-    r = await chat(gateway, me, ask(script("oops", '{"amount": 5}'), stream=True,
-                                    stream_options={"include_usage": True}, **FORMAT))
+    r = await chat(
+        gateway, me, ask(script("oops", '{"amount": 5}'), stream=True, stream_options={"include_usage": True}, **FORMAT)
+    )
     text, chunks = streamed(r)
     assert text == '{"amount": 5}' and chunks[-1]["usage"]["total_tokens"] > 0
     assert chunks[-2]["choices"][0]["finish_reason"] == "stop"
     r = await chat(gateway, me, ask(script("no", "no"), stream=True, **FORMAT))
-    assert r.status_code == 502                       # a clean error, not a stream that ends badly
+    assert r.status_code == 502  # a clean error, not a stream that ends badly
 
 
 async def test_a_tool_call_comes_before_the_format(gateway, control):
@@ -161,22 +184,30 @@ async def test_a_tool_call_comes_before_the_format(gateway, control):
 async def test_an_unusable_schema_is_the_clients_mistake(gateway, control):
     me = await team(control)
     for schema in ({"type": "banana"}, {"$ref": "http://169.254.169.254/x"}, {"$ref": "#/nowhere"}):
-        r = await chat(gateway, me, ask(script("{}"), response_format={
-            "type": "json_schema", "json_schema": {"schema": schema}}))
+        r = await chat(
+            gateway, me, ask(script("{}"), response_format={"type": "json_schema", "json_schema": {"schema": schema}})
+        )
         assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_response_format", schema
 
 
 # ---------- badly written requests ----------
 
-@pytest.mark.parametrize("raw", [
-    b'{"messages":[{"role":"user","content":"\\ud800"}]}',               # half a character
-    b'{"temperature":NaN,"messages":[{"role":"user","content":"hi"}]}',
-    b'{"messages":' + b"[" * 100_000 + b"]" * 100_000 + b"}",
-    b'\xff\xfe{}', b"", b"[]", b'{"messages": "hi"}',
-])
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"messages":[{"role":"user","content":"\\ud800"}]}',  # half a character
+        b'{"temperature":NaN,"messages":[{"role":"user","content":"hi"}]}',
+        b'{"messages":' + b"[" * 100_000 + b"]" * 100_000 + b"}",
+        b"\xff\xfe{}",
+        b"",
+        b"[]",
+        b'{"messages": "hi"}',
+    ],
+)
 async def test_a_broken_request_is_refused_and_harms_nobody(gateway, control, raw):
     me = await team(control)
-    for _ in range(4):                                # the breaker trips after 3 failures in tests
+    for _ in range(4):  # the breaker trips after 3 failures in tests
         r = await gateway.post("/v1/chat/completions", headers=me, content=raw)
         assert r.status_code == 400
     health = (await gateway.get("/v1/providers/health")).json()["providers"]
@@ -184,8 +215,11 @@ async def test_a_broken_request_is_refused_and_harms_nobody(gateway, control, ra
 
 
 async def test_an_emoji_written_as_two_halves_is_fine(gateway, control):
-    r = await gateway.post("/v1/chat/completions", headers=await team(control),
-                           content=b'{"messages":[{"role":"user","content":"\\ud83c\\udf55"}]}')
+    r = await gateway.post(
+        "/v1/chat/completions",
+        headers=await team(control),
+        content=b'{"messages":[{"role":"user","content":"\\ud83c\\udf55"}]}',
+    )
     assert text_of(r).endswith("\N{SLICE OF PIZZA}")
 
 
@@ -196,9 +230,11 @@ async def test_a_huge_request_is_refused(gateway, control):
 
 # ---------- the trace that every request leaves behind ----------
 
+
 async def last_trace(response):
     """The trace of this response, as the filing program would find it in the queue."""
     import asyncio
+
     for _ in range(50):
         for _, fields in await gateway_app.state.redis.xrevrange("traces", count=20):
             trace = json.loads(fields["trace"])
@@ -210,8 +246,11 @@ async def last_trace(response):
 
 async def test_the_trace_tells_the_whole_story_without_personal_details(gateway, control):
     me = await team(control)
-    r = await chat(gateway, {**me, "X-Tomato-Chaos": "fail-provider=mock-a", "X-Tomato-Session": "run-7"},
-                   ask("Call 9876543210 [mock-b:reply]I called 9876543210 and 9123456780[/reply]"))
+    r = await chat(
+        gateway,
+        {**me, "X-Tomato-Chaos": "fail-provider=mock-a", "X-Tomato-Session": "run-7"},
+        ask("Call 9876543210 [mock-b:reply]I called 9876543210 and 9123456780[/reply]"),
+    )
     assert text_of(r) == "I called [PHONE_1] and [PHONE_2]"
     t = await last_trace(r)
     assert (t["provider"], t["model"], t["status"], t["fallback"]) == ("mock-b", "mock-b-model", 200, True)
@@ -256,6 +295,7 @@ async def test_refusals_leave_a_trace_too(gateway, control):
 async def test_a_lost_queue_does_not_disturb_the_client(gateway, control, monkeypatch):
     async def broken(*a, **k):
         raise ConnectionError("redis is gone")
+
     me = await team(control)
     monkeypatch.setattr(gateway_app.state.traces.redis, "xadd", broken)
     assert (await chat(gateway, me, ask("hi"))).status_code == 200

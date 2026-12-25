@@ -27,7 +27,7 @@ from tomato import catalog
 from tomato.providers.base import HttpProvider, ProviderError
 
 ANTHROPIC_VERSION = "2023-06-01"
-DEFAULT_MAX_TOKENS = 4096     # OpenAI has no limit unless you set one; Anthropic needs a number
+DEFAULT_MAX_TOKENS = 4096  # OpenAI has no limit unless you set one; Anthropic needs a number
 
 FINISH_REASONS = {
     "end_turn": "stop",
@@ -40,6 +40,7 @@ FINISH_REASONS = {
 
 
 # ---------- OpenAI request  ->  Anthropic request ----------
+
 
 def _text_of(content: Any) -> str:
     """OpenAI content can be a plain string or a list of parts. Return the text."""
@@ -59,11 +60,13 @@ def _convert_tools(tools: list[dict]) -> list[dict]:
     out = []
     for t in tools:
         fn = t.get("function", {})
-        out.append({
-            "name": fn["name"],
-            "description": fn.get("description", ""),
-            "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
-        })
+        out.append(
+            {
+                "name": fn["name"],
+                "description": fn.get("description", ""),
+                "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
+            }
+        )
     return out
 
 
@@ -86,7 +89,7 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
 
     def add(role: str, blocks: list[dict]) -> None:
         if not blocks:
-            return                       # Anthropic refuses empty messages
+            return  # Anthropic refuses empty messages
         # Merge with the previous message when the role repeats.
         if messages and messages[-1]["role"] == role:
             messages[-1]["content"].extend(blocks)
@@ -107,25 +110,33 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
             blocks = text_block(m.get("content"))
             for tc in m.get("tool_calls") or []:
                 args = tc["function"].get("arguments") or "{}"
-                blocks.append({
-                    "type": "tool_use", "id": tc["id"], "name": tc["function"]["name"],
-                    "input": json.loads(args) if isinstance(args, str) else args,
-                })
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": tc["id"],
+                        "name": tc["function"]["name"],
+                        "input": json.loads(args) if isinstance(args, str) else args,
+                    }
+                )
             add("assistant", blocks)
         elif role == "tool":
-            add("user", [{
-                "type": "tool_result",
-                "tool_use_id": m["tool_call_id"],
-                "content": _text_of(m.get("content")),
-            }])
+            add(
+                "user",
+                [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": m["tool_call_id"],
+                        "content": _text_of(m.get("content")),
+                    }
+                ],
+            )
     # Newer Claude models only answer a user, so the conversation must end with one.
     if not messages or messages[-1]["role"] == "assistant":
         add("user", [{"type": "text", "text": "Please continue."}])
 
     effort = spec.effort_for(body.get("reasoning_effort"))
     asked = body.get("max_completion_tokens") or body.get("max_tokens") or DEFAULT_MAX_TOKENS
-    req: dict[str, Any] = {"model": body["model"], "messages": messages,
-                           "max_tokens": spec.output_limit(asked, effort)}
+    req: dict[str, Any] = {"model": body["model"], "messages": messages, "max_tokens": spec.output_limit(asked, effort)}
     if effort == "none":
         req["thinking"] = {"type": "disabled"}
     elif effort:
@@ -135,15 +146,17 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
     # without the setting is more useful than failing.
     stop = body.get("stop") or []
     if words := [w for w in ([stop] if isinstance(stop, str) else stop) if w.strip()]:
-        req["stop_sequences"] = words        # Claude refuses blank ones, like a line break
+        req["stop_sequences"] = words  # Claude refuses blank ones, like a line break
     if body.get("tools"):
         req["tools"] = _convert_tools(body["tools"])
         choice = _convert_tool_choice(body.get("tool_choice"))
         if choice and choice["type"] in ("any", "tool") and not spec.can_force_tools:
             # Claude Sonnet 5.6 refuses requests that force a tool. Asking for it in words is
             # the replacement its documentation recommends.
-            system_parts.append("Your next answer must be a call of " + (
-                f"the tool '{choice['name']}'." if choice["type"] == "tool" else "one of the tools."))
+            system_parts.append(
+                "Your next answer must be a call of "
+                + (f"the tool '{choice['name']}'." if choice["type"] == "tool" else "one of the tools.")
+            )
             choice = {"type": "auto"}
         if choice:
             if body.get("parallel_tool_calls") is False and choice["type"] != "none":
@@ -156,6 +169,7 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- Anthropic response  ->  OpenAI response ----------
 
+
 def from_anthropic_response(data: dict[str, Any], model: str) -> dict[str, Any]:
     text_parts: list[str] = []
     tool_calls: list[dict] = []
@@ -163,32 +177,41 @@ def from_anthropic_response(data: dict[str, Any], model: str) -> dict[str, Any]:
         if block["type"] == "text":
             text_parts.append(block["text"])
         elif block["type"] == "tool_use":
-            tool_calls.append({
-                "id": block["id"], "type": "function",
-                "function": {"name": block["name"], "arguments": json.dumps(block.get("input", {}))},
-            })
+            tool_calls.append(
+                {
+                    "id": block["id"],
+                    "type": "function",
+                    "function": {"name": block["name"], "arguments": json.dumps(block.get("input", {}))},
+                }
+            )
     message: dict[str, Any] = {"role": "assistant", "content": "".join(text_parts) or None}
     if tool_calls:
         message["tool_calls"] = tool_calls
     usage = data.get("usage", {})
-    prompt = (usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
-              + usage.get("cache_read_input_tokens", 0))
+    prompt = (
+        usage.get("input_tokens", 0)
+        + usage.get("cache_creation_input_tokens", 0)
+        + usage.get("cache_read_input_tokens", 0)
+    )
     completion = usage.get("output_tokens", 0)
     return {
         "id": "chatcmpl-" + data.get("id", uuid.uuid4().hex),
         "object": "chat.completion",
         "created": int(time.time()),
         "model": model,
-        "choices": [{
-            "index": 0, "message": message,
-            "finish_reason": FINISH_REASONS.get(data.get("stop_reason") or "", "stop"),
-        }],
-        "usage": {"prompt_tokens": prompt, "completion_tokens": completion,
-                  "total_tokens": prompt + completion},
+        "choices": [
+            {
+                "index": 0,
+                "message": message,
+                "finish_reason": FINISH_REASONS.get(data.get("stop_reason") or "", "stop"),
+            }
+        ],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
     }
 
 
 # ---------- Anthropic stream events  ->  OpenAI chunks ----------
+
 
 class StreamTranslator:
     """Turns Anthropic stream events into OpenAI chunk dicts, one event at a time.
@@ -207,8 +230,10 @@ class StreamTranslator:
 
     def _chunk(self, delta: dict, finish_reason: str | None = None) -> dict:
         return {
-            "id": self.chunk_id, "object": "chat.completion.chunk",
-            "created": self.created, "model": self.model,
+            "id": self.chunk_id,
+            "object": "chat.completion.chunk",
+            "created": self.created,
+            "model": self.model,
             "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
         }
 
@@ -216,9 +241,11 @@ class StreamTranslator:
         etype = event.get("type")
         if etype == "message_start":
             usage = event["message"].get("usage", {})
-            self.prompt_tokens = (usage.get("input_tokens", 0)
-                                  + usage.get("cache_creation_input_tokens", 0)
-                                  + usage.get("cache_read_input_tokens", 0))
+            self.prompt_tokens = (
+                usage.get("input_tokens", 0)
+                + usage.get("cache_creation_input_tokens", 0)
+                + usage.get("cache_read_input_tokens", 0)
+            )
             self.completion_tokens = usage.get("output_tokens", 0)
             return [self._chunk({"role": "assistant", "content": ""})]
         if etype == "content_block_start":
@@ -226,10 +253,20 @@ class StreamTranslator:
             if block["type"] == "tool_use":
                 tool_index = len(self.block_to_tool)
                 self.block_to_tool[event["index"]] = tool_index
-                return [self._chunk({"tool_calls": [{
-                    "index": tool_index, "id": block["id"], "type": "function",
-                    "function": {"name": block["name"], "arguments": ""},
-                }]})]
+                return [
+                    self._chunk(
+                        {
+                            "tool_calls": [
+                                {
+                                    "index": tool_index,
+                                    "id": block["id"],
+                                    "type": "function",
+                                    "function": {"name": block["name"], "arguments": ""},
+                                }
+                            ]
+                        }
+                    )
+                ]
             return []
         if etype == "content_block_delta":
             delta = event["delta"]
@@ -237,9 +274,18 @@ class StreamTranslator:
                 return [self._chunk({"content": delta["text"]})]
             if delta["type"] == "input_json_delta" and delta.get("partial_json"):
                 tool_index = self.block_to_tool[event["index"]]
-                return [self._chunk({"tool_calls": [{
-                    "index": tool_index, "function": {"arguments": delta["partial_json"]},
-                }]})]
+                return [
+                    self._chunk(
+                        {
+                            "tool_calls": [
+                                {
+                                    "index": tool_index,
+                                    "function": {"arguments": delta["partial_json"]},
+                                }
+                            ]
+                        }
+                    )
+                ]
             return []
         if etype == "message_delta":
             # Usage numbers here are running totals, so we overwrite, not add.
@@ -252,11 +298,16 @@ class StreamTranslator:
             return [self._chunk({}, finish_reason=reason)]
         if etype == "message_stop":
             usage_chunk = {
-                "id": self.chunk_id, "object": "chat.completion.chunk",
-                "created": self.created, "model": self.model, "choices": [],
-                "usage": {"prompt_tokens": self.prompt_tokens,
-                          "completion_tokens": self.completion_tokens,
-                          "total_tokens": self.prompt_tokens + self.completion_tokens},
+                "id": self.chunk_id,
+                "object": "chat.completion.chunk",
+                "created": self.created,
+                "model": self.model,
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": self.prompt_tokens,
+                    "completion_tokens": self.completion_tokens,
+                    "total_tokens": self.prompt_tokens + self.completion_tokens,
+                },
             }
             return [usage_chunk]
         if etype == "error":
@@ -266,8 +317,7 @@ class StreamTranslator:
 
 class AnthropicProvider(HttpProvider):
     def __init__(self, config):
-        super().__init__(config, headers={"x-api-key": config.api_key,
-                                          "anthropic-version": ANTHROPIC_VERSION})
+        super().__init__(config, headers={"x-api-key": config.api_key, "anthropic-version": ANTHROPIC_VERSION})
 
     def _translate(self, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -275,12 +325,10 @@ class AnthropicProvider(HttpProvider):
         except (KeyError, TypeError, ValueError, AttributeError) as e:
             # The client's messages are malformed, or contain something this adapter can't
             # send (images). That's a 400, NOT a sign that Anthropic is unhealthy.
-            raise ProviderError(self.name, f"can't translate this request: {e!r}",
-                                status=400, retry_same=False) from e
+            raise ProviderError(self.name, f"can't translate this request: {e!r}", status=400, retry_same=False) from e
 
     async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
-        return from_anthropic_response(await self._post("v1/messages", self._translate(body)),
-                                       body["model"])
+        return from_anthropic_response(await self._post("v1/messages", self._translate(body)), body["model"])
 
     async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         translator = StreamTranslator(body["model"])

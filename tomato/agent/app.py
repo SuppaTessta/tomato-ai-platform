@@ -38,7 +38,7 @@ from tomato.teams import service_key
 
 log = logging.getLogger("tomato.agent")
 
-MAX_INSTRUCTIONS = 6_000                 # characters. Ours have about 2,000
+MAX_INSTRUCTIONS = 6_000  # characters. Ours have about 2,000
 
 
 @asynccontextmanager
@@ -53,11 +53,16 @@ async def lifespan(app: FastAPI):
     async def gateway_for(team: str, **limits) -> httpx.AsyncClient:
         key = await service_key(pool, team, **limits)
         return httpx.AsyncClient(base_url=settings.gateway_url, timeout=90, headers={"Authorization": f"Bearer {key}"})
-    app.state.gateway = await gateway_for("Refund agent", budget_inr=settings.agent_budget_inr, rpm=60, blocked_topics=["politics"])
+
+    app.state.gateway = await gateway_for(
+        "Refund agent", budget_inr=settings.agent_budget_inr, rpm=60, blocked_topics=["politics"]
+    )
     app.state.analyst_gateway = await gateway_for("Platform analyst", budget_inr=settings.agent_budget_inr / 2, rpm=30)
-    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.5)
-    app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)      # visitors: per hour
-    app.state.busy = set()                       # chats that are being answered right now
+    app.state.redis = aioredis.from_url(
+        settings.redis_url, decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.5
+    )
+    app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)  # visitors: per hour
+    app.state.busy = set()  # chats that are being answered right now
     app.state.tasks = set()
     yield
     await asyncio.gather(*app.state.tasks, return_exceptions=True)
@@ -80,8 +85,8 @@ guarded = [Depends(let_in)]
 
 class ChatIn(BaseModel):
     customer: str
-    prompt: str = loop.PROMPT            # its own instructions, or a copy of them
-    version: int | None = None           # None: the live one
+    prompt: str = loop.PROMPT  # its own instructions, or a copy of them
+    version: int | None = None  # None: the live one
 
 
 class MessageIn(BaseModel):
@@ -111,7 +116,10 @@ async def healthz():
 
 @app.get("/agent/customers", dependencies=guarded)
 async def customers():
-    return {"customers": [{"name": name, "city": person["city"]} for name, person in shop.DEMO.items()], "rules": shop.RULES}
+    return {
+        "customers": [{"name": name, "city": person["city"]} for name, person in shop.DEMO.items()],
+        "rules": shop.RULES,
+    }
 
 
 async def _instructions(request: Request, name: str, version: int | None) -> int | None:
@@ -120,17 +128,21 @@ async def _instructions(request: Request, name: str, version: int | None) -> int
     our own budget pays for these chats, so the text must be short. A version never changes. That is why
     we choose the version of a copy now, and not again for every message."""
     pool = request.app.state.pool
-    prompt = await pool.fetchrow("SELECT live_version FROM prompts WHERE name = $1 AND (name = $2 OR copied_from = $2)", name, loop.PROMPT)
+    prompt = await pool.fetchrow(
+        "SELECT live_version FROM prompts WHERE name = $1 AND (name = $2 OR copied_from = $2)", name, loop.PROMPT
+    )
     if prompt is None:
         raise HTTPException(422, "The agent only follows its own instructions, or a copy of them.")
     if name == loop.PROMPT and version is None:
-        return None                      # the live one, whichever that is at the next message
+        return None  # the live one, whichever that is at the next message
     version = version or prompt["live_version"]
     text = await pool.fetchval("SELECT template FROM prompt_versions WHERE prompt = $1 AND version = $2", name, version)
     if text is None:
         raise HTTPException(422, f"'{name}' has no version {version}.")
     if len(text) > MAX_INSTRUCTIONS:
-        raise HTTPException(422, f"These instructions are too long for the agent. {MAX_INSTRUCTIONS:,} characters are enough.")
+        raise HTTPException(
+            422, f"These instructions are too long for the agent. {MAX_INSTRUCTIONS:,} characters are enough."
+        )
     if unknown := [v for v in prompts.variables_in(text) if v != "customer_name"]:
         raise HTTPException(422, f"These instructions need {', '.join(unknown)}. The agent only knows customer_name.")
     return version
@@ -147,8 +159,12 @@ async def start_chat(request: Request, body: ChatIn):
 @app.get("/agent/chats/{chat_id}", dependencies=guarded)
 async def get_chat(request: Request, chat_id: UUID):
     customer = await _customer_of(request, chat_id)
-    return {"id": str(chat_id), "customer": customer, "session": f"refund-{chat_id}",
-            "orders": await shop.orders(request.app.state.pool, chat_id, customer)}
+    return {
+        "id": str(chat_id),
+        "customer": customer,
+        "session": f"refund-{chat_id}",
+        "orders": await shop.orders(request.app.state.pool, chat_id, customer),
+    }
 
 
 @app.post("/agent/chats/{chat_id}/messages", dependencies=guarded)
@@ -171,7 +187,13 @@ async def say(request: Request, chat_id: UUID, body: MessageIn):
                 events.put_nowait(event)
         except Exception:
             log.exception("the agent crashed")
-            events.put_nowait({"type": "answer", "text": "I'm sorry, something went wrong on our side. Please try again.", "trouble": "crash"})
+            events.put_nowait(
+                {
+                    "type": "answer",
+                    "text": "I'm sorry, something went wrong on our side. Please try again.",
+                    "trouble": "crash",
+                }
+            )
         finally:
             state.busy.discard(chat_id)
             events.put_nowait(None)
@@ -183,15 +205,18 @@ async def say(request: Request, chat_id: UUID, body: MessageIn):
     async def stream():
         while (event := await events.get()) is not None:
             yield f"data: {json.dumps(event)}\n\n"
+
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
 @app.post("/agent/ask", dependencies=guarded)
 async def ask(request: Request, body: QuestionIn):
     await not_too_often(request, "questions", 30)
-    headers = {"Authorization": request.headers["authorization"]}      # the visitor's own key opens the MCP door
+    headers = {"Authorization": request.headers["authorization"]}  # the visitor's own key opens the MCP door
     try:
-        async with httpx2.AsyncClient(base_url=request.app.state.settings.control_url, headers=headers, timeout=30) as control:
+        async with httpx2.AsyncClient(
+            base_url=request.app.state.settings.control_url, headers=headers, timeout=30
+        ) as control:
             return await analyst.ask(request.app.state.analyst_gateway, control, body.question)
     except Exception as e:  # noqa: BLE001
         log.warning("the analyst failed: %r", e)

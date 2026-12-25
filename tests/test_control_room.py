@@ -28,7 +28,7 @@ async def test_the_browser_may_only_run_our_own_scripts(control):
     page = await control.get("/")
     rule = page.headers["content-security-policy"]
     assert "default-src 'self'" in rule and "unsafe" not in rule
-    assert "<script>" not in page.text and "onclick=" not in page.text      # they would be blocked by our own rule
+    assert "<script>" not in page.text and "onclick=" not in page.text  # they would be blocked by our own rule
     assert (await control.get("/api/admin/me", headers=VIEWER)).headers["cache-control"] == "no-store"
 
 
@@ -40,15 +40,21 @@ def test_texts_can_never_become_html():
 
 
 async def test_a_request_travels_all_the_way_to_the_dashboard(gateway, control):
-    made = await control.post("/api/admin/teams", headers={"Authorization": "Bearer test-admin-token"},
-                              json={"name": f"Journey {asyncio.get_running_loop().time()}"})
+    made = await control.post(
+        "/api/admin/teams",
+        headers={"Authorization": "Bearer test-admin-token"},
+        json={"name": f"Journey {asyncio.get_running_loop().time()}"},
+    )
     team, key = made.json()["team"], {"Authorization": f"Bearer {made.json()['api_key']}"}
-    reply = await gateway.post("/v1/chat/completions", headers={**key, "X-Tomato-Session": "journey-1"}, json={
-        "model": "auto", "messages": [{"role": "user", "content": "Call me on 98765 43210 [mock-a:fail=503]"}]})
+    reply = await gateway.post(
+        "/v1/chat/completions",
+        headers={**key, "X-Tomato-Session": "journey-1"},
+        json={"model": "auto", "messages": [{"role": "user", "content": "Call me on 98765 43210 [mock-a:fail=503]"}]},
+    )
     assert reply.status_code == 200
     filer = TraceFiler(gateway_app.state.redis, control_app.state.pool, "test")
     await filer.prepare()
-    for _ in range(50):                             # the gateway sends the note in the background
+    for _ in range(50):  # the gateway sends the note in the background
         if await filer.run_once(10):
             break
 
@@ -57,7 +63,11 @@ async def test_a_request_travels_all_the_way_to_the_dashboard(gateway, control):
     assert totals["cost_inr"] > 0 and totals["p95_ms"] > 0
 
     trace = (await control.get(f"/api/admin/traces/{reply.headers['x-tomato-trace-id']}", headers=VIEWER)).json()
-    assert [(a["provider"], a["ok"]) for a in trace["attempts"]] == [("mock-a", False), ("mock-a", False), ("mock-b", True)]
+    assert [(a["provider"], a["ok"]) for a in trace["attempts"]] == [
+        ("mock-a", False),
+        ("mock-a", False),
+        ("mock-b", True),
+    ]
     assert trace["session_id"] == "journey-1" and trace["guardrails"]["hidden"] == {"PHONE": 1}
     assert "98765" not in str(trace) and "[PHONE_1]" in str(trace)
 
@@ -73,7 +83,7 @@ async def test_visitors_share_a_report(seconds, expected):
 
     reports = SharedAnswers(seconds)
     assert await asyncio.gather(*(reports.get("same page", heavy) for _ in range(10))) == [1] * 10
-    await reports.get("same page", heavy)                                   # a moment later
+    await reports.get("same page", heavy)  # a moment later
     assert len(done) == expected
 
 

@@ -19,26 +19,65 @@ async def shop(control):
     """Two teams with a day whose numbers we can add up by hand."""
     pool = control_app.state.pool
     await pool.execute("DELETE FROM teams WHERE name IN ('Pizza', 'Dosa')")
-    pizza, dosa = [await pool.fetchval("INSERT INTO teams (name) VALUES ($1) RETURNING id", name) for name in ("Pizza", "Dosa")]
+    pizza, dosa = [
+        await pool.fetchval("INSERT INTO teams (name) VALUES ($1) RETURNING id", name) for name in ("Pizza", "Dosa")
+    ]
 
     async def file(team, name, minutes_ago=5, **facts):
-        t = {"id": str(uuid.uuid4()), "team_id": str(team), "team_name": name, "key_id": None, "session_id": None,
-             "created_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
-             "route": "default", "policy": "cheapest", "requested_model": "auto", "prompt": None, "prompt_version": None, "stream": False,
-             "provider": "mock-a", "model": "m1", "status": 200, "error_code": None, "prompt_tokens": 10,
-             "completion_tokens": 5, "cost_inr": 1.0, "latency_ms": 100, "first_words_ms": None, "overhead_ms": 2,
-             "cache": "off", "cache_info": None, "saved_inr": 0, "fallback": False, "attempts": [], "guardrails": {},
-             "request": None, "response": None, **facts}
+        t = {
+            "id": str(uuid.uuid4()),
+            "team_id": str(team),
+            "team_name": name,
+            "key_id": None,
+            "session_id": None,
+            "created_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
+            "route": "default",
+            "policy": "cheapest",
+            "requested_model": "auto",
+            "prompt": None,
+            "prompt_version": None,
+            "stream": False,
+            "provider": "mock-a",
+            "model": "m1",
+            "status": 200,
+            "error_code": None,
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "cost_inr": 1.0,
+            "latency_ms": 100,
+            "first_words_ms": None,
+            "overhead_ms": 2,
+            "cache": "off",
+            "cache_info": None,
+            "saved_inr": 0,
+            "fallback": False,
+            "attempts": [],
+            "guardrails": {},
+            "request": None,
+            "response": None,
+            **facts,
+        }
         await pool.execute(_INSERT, *_row({"trace": json.dumps(t)}))
         return t["id"]
 
-    for i in range(1, 21):                                     # 100, 200, ... 2000 ms
+    for i in range(1, 21):  # 100, 200, ... 2000 ms
         await file(pizza, "Pizza", latency_ms=i * 100, overhead_ms=i)
-    await file(pizza, "Pizza", status=503, cost_inr=0, latency_ms=99_999, provider=None, model=None, attempts=[
-        {"provider": "mock-a", "ok": False, "status": 503}, {"provider": "mock-b", "ok": False, "error": "no answer"},
-        {"provider": "mock-c", "ok": False, "reason": "circuit_open"}])
+    await file(
+        pizza,
+        "Pizza",
+        status=503,
+        cost_inr=0,
+        latency_ms=99_999,
+        provider=None,
+        model=None,
+        attempts=[
+            {"provider": "mock-a", "ok": False, "status": 503},
+            {"provider": "mock-b", "ok": False, "error": "no answer"},
+            {"provider": "mock-c", "ok": False, "reason": "circuit_open"},
+        ],
+    )
     await file(pizza, "Pizza", status=429, cost_inr=0, provider=None, model=None)
-    await file(pizza, "Pizza", minutes_ago=60 * 30, cost_inr=500)      # yesterday: outside the 24 hours
+    await file(pizza, "Pizza", minutes_ago=60 * 30, cost_inr=500)  # yesterday: outside the 24 hours
     for cache in ("hit", "miss", "miss", "miss"):
         await file(dosa, "Dosa", cost_inr=10, cache=cache, model="m2", fallback=cache == "hit", session_id="run-1")
     yield {"pizza": str(pizza), "dosa": str(dosa), "file": file}
@@ -54,9 +93,9 @@ async def numbers(control, **query):
 async def test_latency_errors_and_spend_of_one_team(control, shop):
     t = (await numbers(control, team=shop["pizza"]))["totals"]
     assert (t["requests"], t["errors"], t["refused"]) == (22, 1, 1)
-    assert t["error_rate"] == 1 / 22                           # refusals are not errors
+    assert t["error_rate"] == 1 / 22  # refusals are not errors
     assert t["cost_inr"] == 20.0 and t["tokens"] == 22 * 15
-    assert t["p50_ms"] == 1050 and t["p95_ms"] == 1905         # the failed request doesn't count here
+    assert t["p50_ms"] == 1050 and t["p95_ms"] == 1905  # the failed request doesn't count here
     assert t["overhead_p95_ms"] == 19.0 or abs(t["overhead_p95_ms"] - 19.05) < 0.1
 
 
@@ -68,7 +107,7 @@ async def test_teams_are_ordered_by_spend(control, shop):
 async def test_cache_and_fallback(control, shop):
     t = (await numbers(control, team=shop["dosa"]))["totals"]
     assert t["cache_hit_rate"] == 0.25 and t["saved_by_fallback"] == 1
-    assert (await numbers(control, team=shop["pizza"]))["totals"]["cache_hit_rate"] is None    # never used: not "0 %"
+    assert (await numbers(control, team=shop["pizza"]))["totals"]["cache_hit_rate"] is None  # never used: not "0 %"
 
 
 async def test_provider_troubles_count_real_failures_only(control, shop):
@@ -94,6 +133,7 @@ async def test_an_empty_dashboard_has_no_invented_numbers(control):
 async def test_finding_traces(control, shop):
     async def find(**q):
         return (await control.get("/api/admin/traces", params=q, headers=VIEWER)).json()["traces"]
+
     assert [t["status"] for t in await find(team=shop["pizza"], outcome="failed")] == [503]
     assert [t["status"] for t in await find(team=shop["pizza"], outcome="refused")] == [429]
     assert len(await find(team=shop["dosa"], session="run-1")) == 4
@@ -113,8 +153,11 @@ async def test_a_viewer_may_look_but_not_touch(control, shop):
     assert (await control.get("/api/admin/me", headers=VIEWER)).json()["role"] == "viewer"
     assert (await control.get("/api/admin/me", headers=ADMIN)).json()["role"] == "admin"
     assert (await control.get("/api/admin/teams", headers=VIEWER)).status_code == 200
-    for method, path in (("POST", "/api/admin/teams"), ("PATCH", f"/api/admin/teams/{uuid.uuid4()}"),
-                         ("DELETE", f"/api/admin/keys/{uuid.uuid4()}")):
+    for method, path in (
+        ("POST", "/api/admin/teams"),
+        ("PATCH", f"/api/admin/teams/{uuid.uuid4()}"),
+        ("DELETE", f"/api/admin/keys/{uuid.uuid4()}"),
+    ):
         assert (await control.request(method, path, headers=VIEWER, json={"name": "x"})).status_code == 403
     for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": "Bearer "}):
         assert (await control.get("/api/admin/metrics", headers=headers)).status_code == 401

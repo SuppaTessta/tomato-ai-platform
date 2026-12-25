@@ -77,15 +77,15 @@ class ChatCall:
         self.chaos = parse_chaos(request.headers.get("x-tomato-chaos"))
         self.rate: RateDecision | None = None
         self.team: dict[str, Any] = {}
-        self.edition: str | None = None           # set if we know the team from memory (auth.py)
-        self.body: dict[str, Any] = {}            # what we send to providers
+        self.edition: str | None = None  # set if we know the team from memory (auth.py)
+        self.body: dict[str, Any] = {}  # what we send to providers
         self.format: OutputFormat | None = None
         self.targets: list[Target] = []
         self.answered_by: Target | None = None
-        self.asked_ms = 0.0                       # when our own checks were over and we asked the first model
-        self.complete = False                     # the model has said everything that it wanted to say
-        self.answer_cost = 0.0                    # the answer alone, without helpers like the topic check
-        self.question: Question | None = None     # None: this request has nothing to do with the cache
+        self.asked_ms = 0.0  # when our own checks were over and we asked the first model
+        self.complete = False  # the model has said everything that it wanted to say
+        self.answer_cost = 0.0  # the answer alone, without helpers like the topic check
+        self.question: Question | None = None  # None: this request has nothing to do with the cache
         self.to_save: tuple[dict[str, Any], float, datetime | None] | None = None
 
     async def run(self) -> Response:
@@ -105,10 +105,10 @@ class ChatCall:
                 return await self.answer_in_pieces()
             return await self.answer_at_once()
         except Refusal as no:
-            if self.team:                         # strangers don't get a trace
+            if self.team:  # strangers don't get a trace
                 self.finish(no.status, no.code or no.err_type)
             return no.response(self.headers())
-        except ClientDisconnect:                  # hung up while we were still reading the question
+        except ClientDisconnect:  # hung up while we were still reading the question
             self.finish(499, "client_left")
             return Response(status_code=499)
         except Exception as e:
@@ -139,17 +139,24 @@ class ChatCall:
         """Everything that we need from Redis before the first call, in one trip (redis_trips.py): the
         counting, the budgets, a look at all kitchens, and whether we still know the team rightly."""
         self.rate, over, edition, _ = await asyncio.gather(
-            self._count_this_request(), self.state.budgets.over_budget(self.team),
-            self.state.cards.edition(), self.executor.look_around())
+            self._count_this_request(),
+            self.state.budgets.over_budget(self.team),
+            self.state.cards.edition(),
+            self.executor.look_around(),
+        )
         if self.edition is not None and self.edition != edition:
-            await self.check_card(fresh=True)     # an admin has changed something a moment ago
+            await self.check_card(fresh=True)  # an admin has changed something a moment ago
             await self.check_limits()
             return
         if self.rate and not self.rate.allowed:
-            raise Refusal(429, f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
-                               f"Try again in {self.rate.retry_after_s} s.",
-                          "rate_limit_error", "rate_limit_exceeded",
-                          {"Retry-After": str(self.rate.retry_after_s)})
+            raise Refusal(
+                429,
+                f"Rate limit reached: {self.rate.limit} requests per minute for this key. "
+                f"Try again in {self.rate.retry_after_s} s.",
+                "rate_limit_error",
+                "rate_limit_exceeded",
+                {"Retry-After": str(self.rate.retry_after_s)},
+            )
         if over:
             raise Refusal(429, over, "insufficient_quota", "budget_exceeded", DONT_RETRY)
 
@@ -201,10 +208,15 @@ class ChatCall:
         most = self.state.settings.max_input_chars
         chars, pictures = what_goes_in(self.body)
         if chars > most:
-            raise Refusal(413, f"The request has {chars} characters of text (messages, tools and formats), {most} are allowed.",
-                          code="request_too_large")
+            raise Refusal(
+                413,
+                f"The request has {chars} characters of text (messages, tools and formats), {most} are allowed.",
+                code="request_too_large",
+            )
         if pictures > MAX_PICTURES:
-            raise Refusal(413, f"The request has {pictures} pictures, {MAX_PICTURES} are allowed.", code="request_too_large")
+            raise Refusal(
+                413, f"The request has {pictures} pictures, {MAX_PICTURES} are allowed.", code="request_too_large"
+            )
 
     def hide_personal_details(self) -> None:
         self.body, hidden = redact_request(self.body, self.redactor)
@@ -212,19 +224,23 @@ class ChatCall:
             self.trace.guardrails["hidden"] = dict(hidden)
         self.trace.request = {"messages": self.body["messages"]}
         if self.body.get("tools"):
-            self.trace.request["tools"] = [(t.get("function") or {}).get("name")
-                                           for t in self.body["tools"] if isinstance(t, dict)]
+            self.trace.request["tools"] = [
+                (t.get("function") or {}).get("name") for t in self.body["tools"] if isinstance(t, dict)
+            ]
 
     async def check_topic(self) -> None:
         topics = self.team["blocked_topics"]
         if not topics:
             return
-        verdict = await self.state.topics.check(latest_user_text(self.body["messages"]), topics,
-                                                self._ask_small_model)
+        verdict = await self.state.topics.check(latest_user_text(self.body["messages"]), topics, self._ask_small_model)
         self.trace.guardrails["topic"] = {"checked_by": verdict.how, "blocked": verdict.topic}
         if verdict.topic:
-            raise Refusal(400, f"This team's policy does not allow the topic '{verdict.topic}'.",
-                          "guardrail_error", "blocked_topic")
+            raise Refusal(
+                400,
+                f"This team's policy does not allow the topic '{verdict.topic}'.",
+                "guardrail_error",
+                "blocked_topic",
+            )
 
     async def choose_models(self) -> None:
         if not self.state.providers:
@@ -238,16 +254,18 @@ class ChatCall:
             route = self.team["routes"][name]
         self.trace.policy = route["policy"]
         # Latency numbers only matter for the "fastest" policy; skip the Redis round trip otherwise.
-        latency_ms = (await self.state.latency.medians(all_models(self.state.providers))
-                      if route["policy"] == "fastest" else None)
-        self.targets = candidates(self.body.get("model", "auto"), route["policy"], self.state.providers,
-                                  latency_ms, route["providers"])
+        latency_ms = (
+            await self.state.latency.medians(all_models(self.state.providers)) if route["policy"] == "fastest" else None
+        )
+        self.targets = candidates(
+            self.body.get("model", "auto"), route["policy"], self.state.providers, latency_ms, route["providers"]
+        )
         if not self.targets:
             raise Refusal(503, "No provider is allowed for this route.", "server_error")
 
     async def look_in_cache(self) -> Found | None:
         question = self._question_for_cache()
-        if isinstance(question, str):             # a reason why not
+        if isinstance(question, str):  # a reason why not
             self.trace.cache_info = {"skipped": question}
             return None
         self.question = question
@@ -256,8 +274,11 @@ class ChatCall:
         await self._bill_embedding()
         self.trace.cache = "hit" if found else "miss"
         if found:
-            self.trace.cache_info = {"how": found.how, "similarity": found.similarity,
-                                     "answer_from": found.created_at.isoformat()}
+            self.trace.cache_info = {
+                "how": found.how,
+                "similarity": found.similarity,
+                "answer_from": found.created_at.isoformat(),
+            }
         return found
 
     def _question_for_cache(self) -> Question | str:
@@ -267,9 +288,9 @@ class ChatCall:
             return "the app asked for a fresh answer"
         if self.team["budget_inr"] is not None and self.team["budget_inr"] < TINY_BUDGET_INR:
             return "tiny budget"
-        if self.chaos:                            # somebody is testing the fallback: let them see it work
+        if self.chaos:  # somebody is testing the fallback: let them see it work
             return "chaos test"
-        if "hidden" in self.trace.guardrails:     # [PHONE_1] may stand for anybody's number
+        if "hidden" in self.trace.guardrails:  # [PHONE_1] may stand for anybody's number
             return "personal details"
         return read_question(self.body, self.trace.route, self.trace.policy, self.state.settings.embedding_model)
 
@@ -277,8 +298,10 @@ class ChatCall:
 
     async def _ask(self, messages: list[Any]) -> dict[str, Any]:
         """One complete answer from the first model that can give one, and its cost."""
-        body = {**{k: v for k, v in self.body.items() if k not in ("stream", "stream_options", "response_format")},
-                "messages": messages}
+        body = {
+            **{k: v for k, v in self.body.items() if k not in ("stream", "stream_options", "response_format")},
+            "messages": messages,
+        }
         try:
             target, result, attempts = await self.executor.chat(self.targets, self.chaos, body)
         except (ClientRequestError, AllProvidersFailed) as e:
@@ -303,8 +326,14 @@ class ChatCall:
         if isinstance(e, ClientRequestError):
             return Refusal(e.error.status or 400, str(e.error), code="provider_rejected_request")
         back = {} if e.back_in_s is None else {"Retry-After": str(math.ceil(e.back_in_s))}
-        return Refusal(503, "All providers failed for this request.", "provider_error", "all_providers_failed",
-                       back, extra={"attempts": self.trace.attempts})
+        return Refusal(
+            503,
+            "All providers failed for this request.",
+            "provider_error",
+            "all_providers_failed",
+            back,
+            extra={"attempts": self.trace.attempts},
+        )
 
     def _answered(self, target: Target, attempts: list[Attempt]) -> None:
         self.answered_by = target
@@ -326,8 +355,9 @@ class ChatCall:
         self.trace.completion_tokens += completion
         self.trace.cost_inr += inr
         self.answer_cost += inr
-        await self.state.budgets.record(self.team, inr, prompt, completion,
-                                        requests=1 if first else 0, cache=self.trace.cache if first else None)
+        await self.state.budgets.record(
+            self.team, inr, prompt, completion, requests=1 if first else 0, cache=self.trace.cache if first else None
+        )
 
     async def _bill_helper(self, inr: float, prompt: int, completion: int = 0) -> None:
         self.trace.cost_inr += inr
@@ -347,7 +377,7 @@ class ChatCall:
             result = await self._ask(messages)
             message = result["choices"][0]["message"]
             if message.get("tool_calls"):
-                return result                     # it wants to use a tool first; the format is for the end
+                return result  # it wants to use a tool first; the format is for the end
             message["content"], problems = self.format.check(message.get("content"))
             self.trace.guardrails["json"] = "ok"
             if problems:
@@ -360,10 +390,15 @@ class ChatCall:
             if problems:
                 self.trace.guardrails["json"] = "failed"
                 self.trace.response = self.redactor.message(message)
-                raise Refusal(502, "The model's answer did not fit the requested JSON format, even after one "
-                                   "correction.", "provider_error", "invalid_json_output", DONT_RETRY,
-                              extra={"problems": problems})
-        except BadFormat as e:                    # the schema turned out to be unusable
+                raise Refusal(
+                    502,
+                    "The model's answer did not fit the requested JSON format, even after one correction.",
+                    "provider_error",
+                    "invalid_json_output",
+                    DONT_RETRY,
+                    extra={"problems": problems},
+                )
+        except BadFormat as e:  # the schema turned out to be unusable
             raise Refusal(400, str(e), code="invalid_response_format") from None
         return result
 
@@ -374,13 +409,17 @@ class ChatCall:
         self.trace.provider, self.trace.model = "cache", found.answer["model"]
         self.trace.saved_inr = found.saved_inr
         self.trace.response = found.answer["message"]
-        if found.how == "same meaning":           # next time, this wording is found without embedding and judge
+        if found.how == "same meaning":  # next time, this wording is found without embedding and judge
             self.to_save = (found.answer, found.saved_inr, found.created_at)
         await self.state.budgets.record(self.team, 0, 0, 0, cache="hit")
-        result = {"id": self.answer_id, "object": "chat.completion", "created": int(time.time()),
-                  "model": found.answer["model"],
-                  "choices": [{"index": 0, "message": found.answer["message"], "finish_reason": "stop"}],
-                  "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+        result = {
+            "id": self.answer_id,
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": found.answer["model"],
+            "choices": [{"index": 0, "message": found.answer["message"], "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }
         self._note_overhead()
         if self.trace.stream:
             return StreamingResponse(self._replay(result), media_type="text/event-stream", headers=self.headers())
@@ -395,10 +434,16 @@ class ChatCall:
         self.complete = bool(message) and choice.get("finish_reason") in ("stop", "tool_calls")
         wanted = self.targets[0]
         if wanted.pinned and self.answered_by != wanted:
-            return              # the app asked for this model by name. After the outage it wants that one again
-        if (self.question and self.answered_by and choice.get("finish_reason") == "stop"
-                and isinstance(text, str) and 0 < len(text) <= MAX_ANSWER and not message.get("tool_calls")
-                and self.redactor.message(message).get("content") == text):
+            return  # the app asked for this model by name. After the outage it wants that one again
+        if (
+            self.question
+            and self.answered_by
+            and choice.get("finish_reason") == "stop"
+            and isinstance(text, str)
+            and 0 < len(text) <= MAX_ANSWER
+            and not message.get("tool_calls")
+            and self.redactor.message(message).get("content") == text
+        ):
             answer = {"model": self.answered_by.model, "message": {"role": "assistant", "content": text}}
             self.to_save = (answer, self.answer_cost, None)
 
@@ -409,8 +454,7 @@ class ChatCall:
         self.trace.response = self.redactor.message(choice.get("message"))
         self._remember(choice)
         self._note_overhead()
-        response = JSONResponse(result, headers={**self.headers(),
-                                                 "X-Tomato-Cost-Inr": f"{self.trace.cost_inr:.6f}"})
+        response = JSONResponse(result, headers={**self.headers(), "X-Tomato-Cost-Inr": f"{self.trace.cost_inr:.6f}"})
         self.finish(200)
         return response
 
@@ -448,7 +492,7 @@ class ChatCall:
 
     async def _live(self, target: Target, early: list[dict], rest: AsyncGenerator[dict]) -> AsyncGenerator[bytes]:
         reply = ReplyCollector()
-        outcome = 499                             # true unless we get to the end
+        outcome = 499  # true unless we get to the end
         code: str | None = "client_left"
 
         async def chunks() -> AsyncGenerator[dict[str, Any]]:
@@ -475,7 +519,7 @@ class ChatCall:
                     yield _sse({**head, "choices": chunk["choices"]})
             if reply.finish_reason is None:
                 raise ConnectionError("the stream ended in the middle of the answer")
-            if self._wants_usage:                 # OpenAI sends it once, at the end, and only if somebody asked
+            if self._wants_usage:  # OpenAI sends it once, at the end, and only if somebody asked
                 yield _sse({**head, "choices": [], "usage": reply.usage})
             outcome, code = 200, None
         except Exception as e:  # noqa: BLE001
@@ -485,21 +529,24 @@ class ChatCall:
             log.warning("stream from %s broke: %r", target.label, e)
             outcome, code = 502, "stream_broken"
             await self.state.breaker.record_failure(target.provider.name)
-            yield _sse({"error": {"message": f"{target.provider.name} failed mid-stream.",
-                                  "type": "provider_error"}})
+            yield _sse({"error": {"message": f"{target.provider.name} failed mid-stream.", "type": "provider_error"}})
         finally:
             # `finally` also runs when the client hangs up half-way, so a team can't dodge its
             # budget by disconnecting early. In that case this function is being cancelled, so
             # the bookkeeping runs as its own task.
             closing = start_task(self.state.background, close_the_books())
             await rest.aclose()
-        await closing                             # normal ending: be sure it's counted before "done"
+        await closing  # normal ending: be sure it's counted before "done"
         yield b"data: [DONE]\n\n"
 
     async def _replay(self, result: dict[str, Any]) -> AsyncGenerator[bytes]:
         """A finished answer, sent as a stream."""
-        head = {"id": self.answer_id, "object": "chat.completion.chunk", "created": result.get("created"),
-                "model": result.get("model")}
+        head = {
+            "id": self.answer_id,
+            "object": "chat.completion.chunk",
+            "created": result.get("created"),
+            "model": result.get("model"),
+        }
         choice = result["choices"][0]
         delta = {k: v for k, v in choice["message"].items() if v is not None}
         if delta.get("tool_calls"):
@@ -520,23 +567,30 @@ class ChatCall:
             out["X-Tomato-Route"] = self.trace.route
         if self.trace.prompt:
             out["X-Tomato-Prompt"] = f"{self.trace.prompt}@{self.trace.prompt_version}"
-        if self.rate:                             # same names as OpenAI, so clients that read them work
-            out |= {"X-RateLimit-Limit-Requests": str(self.rate.limit),
-                    "X-RateLimit-Remaining-Requests": str(self.rate.remaining)}
+        if self.rate:  # same names as OpenAI, so clients that read them work
+            out |= {
+                "X-RateLimit-Limit-Requests": str(self.rate.limit),
+                "X-RateLimit-Remaining-Requests": str(self.rate.remaining),
+            }
         if hidden := self.trace.guardrails.get("hidden"):
             out["X-Tomato-Hidden"] = ", ".join(f"{kind}={n}" for kind, n in hidden.items())
         if self.targets:
             out["X-Tomato-Cache"] = self.trace.cache
         if self.trace.cache == "hit" and self.trace.cache_info:
-            out |= {"X-Tomato-Provider": "cache", "X-Tomato-Model": self.trace.model or "",
-                    "X-Tomato-Cache-Similarity": f"{self.trace.cache_info['similarity']:.3f}"}
+            out |= {
+                "X-Tomato-Provider": "cache",
+                "X-Tomato-Model": self.trace.model or "",
+                "X-Tomato-Cache-Similarity": f"{self.trace.cache_info['similarity']:.3f}",
+            }
         if self.answered_by:
             # Real provider calls are the attempts without a `reason`; the others are markers
             # ("chaos", "circuit_open", "last_resort") where no call was made.
-            out |= {"X-Tomato-Provider": self.answered_by.provider.name,
-                    "X-Tomato-Model": self.answered_by.model,
-                    "X-Tomato-Fallback": "true" if self.trace.fallback else "false",
-                    "X-Tomato-Attempts": str(sum(1 for a in self.trace.attempts if "reason" not in a))}
+            out |= {
+                "X-Tomato-Provider": self.answered_by.provider.name,
+                "X-Tomato-Model": self.answered_by.model,
+                "X-Tomato-Fallback": "true" if self.trace.fallback else "false",
+                "X-Tomato-Attempts": str(sum(1 for a in self.trace.attempts if "reason" not in a)),
+            }
         return out
 
     def _note_overhead(self) -> None:
@@ -555,10 +609,19 @@ class ChatCall:
             await self._bill_embedding()
         await self.state.traces.send(self.trace)
         if self.team["shadow_test"] and self.answered_by and self._worth_copying():
-            await drop_copy(self.state.redis, self.team, str(self.trace.id), self.body, {
-                "model": self.answered_by.label, "message": self.trace.response, "cost_inr": self.answer_cost,
-                # Without our topic check and the look into the cache: the candidate skips both.
-                "latency_ms": self.trace.latency_ms - self.asked_ms})
+            await drop_copy(
+                self.state.redis,
+                self.team,
+                str(self.trace.id),
+                self.body,
+                {
+                    "model": self.answered_by.label,
+                    "message": self.trace.response,
+                    "cost_inr": self.answer_cost,
+                    # Without our topic check and the look into the cache: the candidate skips both.
+                    "latency_ms": self.trace.latency_ms - self.asked_ms,
+                },
+            )
 
     def _worth_copying(self) -> bool:
         """For a shadow test, only what a customer really got: a fresh and complete answer. No pictures,
