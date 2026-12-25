@@ -278,9 +278,9 @@ all" adapters would have failed on real traffic. These decisions fix that.
   slow this morning is tested again.
 
 ### D39. A timeout is not retried on the same provider
-- Limits: 60 s for a full answer, 15 s for a stream's first words, four times that when
-  the client asks for deep thinking. After waiting that long, asking the same provider
-  again would double the wait; the next provider is the better bet.
+- Limits: 60 s for a full answer, 15 s for a stream's first words (since D114: 10 s for the first words
+  of every answer), four times that when the client asks for deep thinking. After waiting that long,
+  asking the same model again would double the wait; the next one is the better bet.
 
 ## M5: guardrails (23 Dec 2026)
 
@@ -1026,6 +1026,9 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   must be there after 10 seconds, the last ones after 60. A model that is asked to think hard gets four times as long.
 - The wait in our own queue (D91) doesn't count. That is not the company's silence. Before, it did count, and in a crowd a healthy
   company could be given up too early.
+- **A silent model doesn't speak for its company.** That evening, gemini-3.1-flash-lite hung in one of six cases, while
+  gemini-3.5-flash-lite answered every time. So the company's other model may still be asked, before the spare with its 50
+  questions a day.
 - One way of asking instead of two also makes the program shorter.
 - **Rejected: less patience with whole answers.** It would cut long answers that are fine.
 - **Rejected: asking the next company while the first one is still silent.** It pays twice, and nobody can explain the bill.

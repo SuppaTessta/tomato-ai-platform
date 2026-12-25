@@ -317,6 +317,24 @@ async def test_a_company_that_hangs_is_not_one_that_writes_slowly(real_adapters,
     assert why or answer["choices"][0]["message"]["content"] == "Onewordaftertheothertakestime"
 
 
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_silent_model_does_not_speak_for_its_company(gateway, api_key, real_adapters, stream):
+    """The same evening: gemini-3.1-flash-lite said nothing in one of six cases, and gemini-3.5-flash-lite answered
+    every time. The spare company behind them allows only 50 questions a day."""
+
+    async def gemini(request):
+        if json.loads(request.content)["model"] == "gemini-3.1-flash-lite":
+            await asyncio.sleep(30)
+        return GEMINI_OK(request)
+
+    real_adapters(anthropic=claude_reply, gemini=gemini, openrouter=GEMINI_OK)
+    s = gateway_app.state
+    s.settings = dataclasses.replace(s.settings, first_chunk_timeout_s=0.2)
+    drill = {**auth(api_key), "X-Tomato-Chaos": "fail-provider=anthropic"}
+    r = await gateway.post("/v1/chat/completions", json=chat("hi", stream=stream), headers=drill)
+    assert r.status_code == 200 and r.headers["x-tomato-model"] == "gemini-3.5-flash-lite"
+
+
 async def test_stream_that_dies_before_its_first_word_falls_back(gateway, api_key, real_adapters):
     # Anthropic says "I'm starting" and THEN "overloaded". The client has seen nothing
     # yet, so it should simply get Gemini's answer.

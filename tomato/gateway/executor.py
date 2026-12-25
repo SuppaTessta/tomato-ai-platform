@@ -11,7 +11,7 @@ For each model in the chain (best first; see routing.py):
                                     it asks for a moment, wait and try the same one again.
        broken (5xx)              -> wait a little (backoff), try the SAME one once
                                     more, then move on.
-       timeout                   -> move on (we have waited long enough already).
+       silence, or no end        -> move on (we have waited long enough already).
        "bad request" (400)       -> get ONE second opinion from the next provider. If
                                     it refuses too, the request really is bad: stop
                                     and tell the client.
@@ -138,7 +138,7 @@ class Patience:
 
     def is_over(self) -> ProviderError:
         said = f"no whole answer within {self.whole_s:g}s" if self.begun else f"no words within {self.silence_s:g}s"
-        return ProviderError(self.name, said, retry_same=False)
+        return ProviderError(self.name, said, retry_same=False, is_silent=True)
 
 
 class Executor:

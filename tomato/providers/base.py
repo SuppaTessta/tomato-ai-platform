@@ -52,6 +52,7 @@ class ProviderError(Exception):
         retry_same: bool = True,
         retry_after_s: float | None = None,
         is_crowded: bool = False,
+        is_silent: bool = False,
     ):
         super().__init__(f"[{provider}] {message}")
         self.provider = provider
@@ -60,6 +61,7 @@ class ProviderError(Exception):
         self.retry_after_s = retry_after_s
         # Too many of our questions at the same MOMENT (see slots.py), not too many per minute.
         self.is_crowded = is_crowded
+        self.is_silent = is_silent  # our patience was over before its first or its last words came
         self.rests_s = 0.0  # set by the executor: how long we leave this model alone
 
     @property
@@ -73,9 +75,9 @@ class ProviderError(Exception):
 
     @property
     def only_this_model(self) -> bool:
-        """Could another model of the same company do better? Yes, if this one is busy,
-        overloaded or doesn't exist. No, if the company is down, full or doesn't like our key."""
-        return self.status in (404, 429, 503, 529) and not self.is_crowded
+        """Could another model of the same company do better? Yes, if this one is busy, overloaded,
+        silent or doesn't exist. No, if the company is down, full or doesn't like our key."""
+        return self.is_silent or (self.status in (404, 429, 503, 529) and not self.is_crowded)
 
     @property
     def counts_against_provider(self) -> bool:
