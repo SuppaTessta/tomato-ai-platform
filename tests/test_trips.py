@@ -6,6 +6,7 @@ about 100 ms for us. Almost all of it was walking: 250 single questions to Redis
 
 import asyncio
 import gc
+import os
 from collections import Counter
 
 import pytest
@@ -23,7 +24,7 @@ from .test_resilience import chat
 
 @pytest.fixture
 async def redis():
-    r = SharedTrips.from_url("redis://localhost:6379/15", decode_responses=True)
+    r = SharedTrips.from_url(os.environ["REDIS_URL"], decode_responses=True)
     await r.flushdb()
     yield r
     await r.aclose()

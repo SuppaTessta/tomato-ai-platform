@@ -1,6 +1,7 @@
 """Circuit breaker state machine: CLOSED -> OPEN -> HALF-OPEN -> CLOSED/OPEN."""
 
 import asyncio
+import os
 
 import pytest
 import redis.asyncio as aioredis
@@ -10,7 +11,7 @@ from tomato.gateway.breaker import CircuitBreaker
 
 @pytest.fixture
 async def breaker():
-    r = aioredis.from_url("redis://localhost:6379/15", decode_responses=True)
+    r = aioredis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     await r.flushdb()
     yield CircuitBreaker(r, threshold=3, window_s=30, cooldown_ms=200)
     await r.aclose()

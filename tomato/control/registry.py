@@ -16,7 +16,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from tomato import evals, prompts
-from tomato.control.access import OWN_DATASETS, OWN_PROMPTS, check_access, hands_off, is_locked
+from tomato.control.access import (
+    OWN_DATASETS,
+    OWN_PROMPTS,
+    check_access,
+    hands_off,
+    is_locked,
+)
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
 

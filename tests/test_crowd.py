@@ -15,7 +15,12 @@ from tomato.gateway.routing import Target
 from tomato.providers import base
 from tomato.providers.slots import Slots
 
-from .test_adapters import claude_reply, openai_reply, real_adapters, sse  # noqa: F401  (a fixture)
+from .test_adapters import (  # noqa: F401  (a fixture)
+    claude_reply,
+    openai_reply,
+    real_adapters,
+    sse,
+)
 from .test_gateway_basic import auth
 from .test_resilience import chat
 

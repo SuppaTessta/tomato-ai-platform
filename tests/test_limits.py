@@ -5,6 +5,7 @@ Prices of the mock models (tomato/catalog.py) at 100 rupees per dollar, per 1M t
 """
 
 import asyncio
+import os
 
 import pytest
 import redis.asyncio as aioredis
@@ -84,7 +85,7 @@ async def test_no_rpm_means_no_limit(gateway, api_key):
 
 @pytest.fixture
 async def redis():
-    r = aioredis.from_url("redis://localhost:6379/15", decode_responses=True)
+    r = aioredis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     await r.flushdb()
     yield r
     await r.aclose()

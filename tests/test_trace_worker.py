@@ -8,7 +8,7 @@ import pytest
 import redis.asyncio as aioredis
 
 from tomato.db import apply_schema, create_pool
-from tomato.gateway.trace import STREAM, MAX_NOTE, Trace, TraceSink
+from tomato.gateway.trace import MAX_NOTE, STREAM, Trace, TraceSink
 from tomato.workers import traces as worker
 from tomato.workers.traces import TraceFiler
 

@@ -36,7 +36,13 @@ from tomato.catalog import cost_inr, embedding_cost_inr
 from tomato.gateway.auth import authenticate
 from tomato.gateway.background import start_task
 from tomato.gateway.cache import MAX_ANSWER, Found, Question, read_question
-from tomato.gateway.executor import AllProvidersFailed, Attempt, ClientRequestError, Executor, parse_chaos
+from tomato.gateway.executor import (
+    AllProvidersFailed,
+    Attempt,
+    ClientRequestError,
+    Executor,
+    parse_chaos,
+)
 from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal
 from tomato.gateway.routing import Target, candidates

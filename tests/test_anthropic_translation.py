@@ -2,8 +2,11 @@
 
 import json
 
-from tomato.providers.anthropic import (StreamTranslator, from_anthropic_response,
-                                        to_anthropic_request)
+from tomato.providers.anthropic import (
+    StreamTranslator,
+    from_anthropic_response,
+    to_anthropic_request,
+)
 
 
 def test_request_moves_system_and_converts_tools():

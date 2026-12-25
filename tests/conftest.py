@@ -8,8 +8,9 @@ import os
 
 # These must be set BEFORE the app modules read their settings.
 os.environ.setdefault("DATABASE_URL", "postgresql://tomato:tomato@localhost:5432/tomato")
-# Redis database 15 is used only by tests, and wiped before each test.
-os.environ["REDIS_URL"] = "redis://localhost:6379/15"
+# Redis database 15 is used only by tests, and wiped before each test. (TEST_REDIS_URL and DATABASE_URL
+# let two people, or CI, run the tests at the same time.)
+os.environ["REDIS_URL"] = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")
 # 1 dollar = 100 rupees keeps the sums in tests easy to follow.
 os.environ["USD_INR"] = "100"
 # Short timings so resilience tests run fast.

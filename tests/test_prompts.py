@@ -8,7 +8,13 @@ import uuid
 import pytest
 
 from tomato.gateway.app import app as gateway_app
-from tomato.prompts import Prompt, PromptError, in_test_group, read_request, variables_in
+from tomato.prompts import (
+    Prompt,
+    PromptError,
+    in_test_group,
+    read_request,
+    variables_in,
+)
 
 ADMIN = {"Authorization": "Bearer test-admin-token"}
 VIEWER = {"Authorization": "Bearer test-viewer-token"}
