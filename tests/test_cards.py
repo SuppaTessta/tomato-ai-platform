@@ -7,6 +7,7 @@ import pytest
 from tomato.control.admin import router
 from tomato.gateway import auth as cards_module
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.teams import EDITION
 
 from .test_gateway_basic import auth
@@ -179,8 +180,7 @@ async def test_a_failed_question_is_not_remembered(gateway, api_key, monkeypatch
 async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
     """Counting, budget, edition, resting models and circuits: everything travels together."""
     await crowd(gateway, api_key)                 # now the key is known
-    while gateway_app.state.background:
-        await asyncio.gather(*gateway_app.state.background)
+    await all_done(gateway_app.state.background)
     trips, walk = [], type(gateway_app.state.redis)._walk
 
     async def counting(self, orders):
@@ -197,4 +197,4 @@ async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
 
     monkeypatch.setattr(provider, "chat", noting)
     assert (await crowd(gateway, api_key))[0].status_code == 200
-    assert before == [1] and sorted(trips[0]) == ["GET", "HMGET", "HMGET", "MGET"]      # this key has no rate limit
+    assert before == [1] and sorted(trips[0]) == ["GET", "HMGET", "HMGET", "HMGET", "MGET"]      # this key has no rate limit

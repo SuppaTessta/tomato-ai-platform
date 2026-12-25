@@ -51,7 +51,7 @@ const EXAMPLE = [{ input: "My biryani arrived cold.", check: "contains", expecte
 function datasetCard(all, data) {
   const edit = async name => {
     const d = name ? await api(`/datasets/${name}`) : { description: "", examples: EXAMPLE };
-    const remove = name && session.role === "admin" && h("div", {}, sureButton("Delete this dataset", "Sure?", () => api(`/datasets/${name}`, "DELETE").then(() => { closePanel(); data.now(); })));
+    const remove = name && !d.locked && h("div", {}, sureButton("Delete this dataset", "Sure?", () => api(`/datasets/${name}`, "DELETE").then(() => { closePanel(); data.now(); })));
     openPanel(name || "New dataset", [form(session.mayEdit && !d.locked && "Save dataset", {
       ...(!name && { name: ["Name", input("", "", { ...NAME, placeholder: "refund-cases" })] }),
       description: ["What does it test?", input("", d.description, { maxlength: 300 })],
@@ -133,9 +133,9 @@ function versions(p, load) {
     load();
   }));
   const top = p.locked && session.mayEdit
-    ? h("p", { class: "soft" }, "The platform's own agent uses this prompt. With the test login you can compare its versions and switch between them. To write new versions, create a prompt of your own.")
+    ? h("p", { class: "soft" }, "This prompt does not belong to you. You can compare its versions, but to change it, make a copy of your own.")
     : session.mayEdit && h("div", {}, h("button", { type: "button", onclick: write }, "Write a new version"));
-  const remove = session.role === "admin" && h("div", {}, sureButton("Delete this prompt", "Apps that use it get errors. Sure?", () => api(`/prompts/${p.name}`, "DELETE").then(() => go("prompts"))));
+  const remove = !p.locked && h("div", {}, sureButton("Delete this prompt", "Apps that use it get errors. Sure?", () => api(`/prompts/${p.name}`, "DELETE").then(() => go("prompts"))));
   return [top, p.versions.map(one), remove];
 }
 

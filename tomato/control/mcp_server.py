@@ -27,7 +27,7 @@ from mcp.types import ToolAnnotations
 from starlette.responses import JSONResponse
 
 from tomato.budgets import IST
-from tomato.control.access import role_of
+from tomato.control.access import caller_of
 
 Period = Literal["today", "yesterday", "last 7 days", "last 30 days", "this month"]
 
@@ -100,10 +100,10 @@ def build(state: Any) -> MCPServer:
     @server.tool(annotations=look)
     async def teams() -> dict[str, Any]:
         """All teams with their settings: budget and what is used of it this month, routing policy, banned topics.
-        Teams made by automatic tests are left out."""
+        Teams made by automatic tests and by visitors are left out."""
         rows = await state.pool.fetch(
             """SELECT id, name, routing_policy, budget_inr::float8 AS budget_inr, blocked_topics, cache_enabled FROM teams
-               WHERE name NOT LIKE 'eval-%' ORDER BY name LIMIT 200""")
+               WHERE owner IN ('admin', 'platform') ORDER BY name LIMIT 200""")
         out = []
         for r in rows:
             used = await state.budgets.usage(str(r["id"]))
@@ -153,7 +153,8 @@ class McpDoor:
             return
         request = Request(scope, receive)
         try:
-            role_of(request)
+            if (await caller_of(request)).role == "team":
+                raise HTTPException(403, "These tools show the numbers of all teams, so a team's key is not enough.")
         except HTTPException as no:
             headers = {"WWW-Authenticate": "Bearer"} if no.status_code == 401 else None
             await JSONResponse({"detail": no.detail}, no.status_code, headers)(scope, receive, send)

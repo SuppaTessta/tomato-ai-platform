@@ -191,7 +191,7 @@ async def test_money_does_not_drift(redis):
     # With ordinary decimals, 0.1 added 1000 times gives 99.9999999999986.
     budgets = BudgetTracker(redis)
     for _ in range(1000):
-        await budgets.record("t", 0.1, 1, 1)
+        await budgets.record({"team_id": "t"}, 0.1, 1, 1)
     assert (await budgets.usage("t")).spent_inr == 100.0
 
 

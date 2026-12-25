@@ -35,7 +35,7 @@ function show() {
   leave = PAGES[name][1](document.querySelector("main"), rest);
 }
 
-// Asks the server who this key belongs to: "admin", "tester", "viewer", or null if it doesn't know the key.
+// Asks the server who this key belongs to: "admin", "visitor", "viewer", "team", or null if it doesn't know the key.
 async function roleOf(key) {
   const reply = await fetch("/api/admin/me", { headers: { Authorization: `Bearer ${key}` } });
   if (reply.status === 401) return null;
@@ -53,7 +53,7 @@ async function enter(key) {
     h("header", {},
       h("div", { class: "brand" }, h("img", { src: "icon.svg", alt: "" }), "Tomato AI Platform"),
       h("nav", {}, links),
-      session.role !== "admin" && h("span", { class: "tag" }, session.role === "viewer" ? "read-only" : "test login"),
+      session.role !== "admin" && h("span", { class: "tag" }, { viewer: "read-only", visitor: "visitor", team: "one team" }[session.role]),
       h("button", { type: "button", onclick: signOut }, "Sign out")),
     h("main", {}));
   show();
@@ -70,13 +70,14 @@ async function login(message = "") {
     field("Access key", key), complaint, h("button", { class: "go" }, "Sign in"), guest));
   key.focus();
 
-  // The server only answers this if guests are welcome (GUEST_LOGIN). They get the test key.
-  const reply = await fetch("/api/guest").catch(() => null);
-  if (reply?.ok) {
-    const { key: testKey } = await reply.json();
-    guest.onclick = () => tryKey(testKey);
-    guest.hidden = false;
-  }
+  // Everybody who wants to try things gets a small team of their own (if GUEST_LOGIN is on).
+  guest.hidden = false;
+  guest.onclick = async () => {
+    const reply = await fetch("/api/guest", { method: "POST" });
+    const { key: own, detail } = await reply.json();
+    if (own) tryKey(own);
+    else complaint.textContent = detail;
+  };
 }
 
 addEventListener("hashchange", () => session.role && show());

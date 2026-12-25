@@ -13,6 +13,7 @@ from redis.exceptions import ConnectionError as RedisIsDown
 from redis.exceptions import ResponseError
 
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.gateway.limits import RateLimiter
 from tomato.redis_trips import SharedTrips
 
@@ -115,6 +116,5 @@ async def test_a_crowd_needs_few_trips_to_redis(gateway, api_key, trips):
     """Rate limit, budget, resting model, circuit, note of success, trace: that was six trips for every
     request, 300 for this crowd. Together they need about eight."""
     assert {r.status_code for r in await crowd(gateway, *[api_key] * 50)} == {200}
-    while gateway_app.state.background:
-        await asyncio.gather(*gateway_app.state.background)
+    await all_done(gateway_app.state.background)
     assert len(trips) < 60 and sum(trips) < 200       # fewer trips, and fewer questions on each of them

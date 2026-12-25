@@ -103,8 +103,9 @@ async def refund(pool: asyncpg.Pool, chat_id: UUID, customer: str, call_id: str,
         if locked is None:
             return {"ok": False, "why": "This customer has no such order."}
         o = _view(await conn.fetchrow(f"{_ORDER} AND o.id = $3", chat_id, customer, order_id.strip().upper()))
-        if await conn.fetchval("SELECT 1 FROM agent_refunds WHERE chat_id = $1 AND call_id = $2", chat_id, call_id):
-            return {"ok": True, "refunded_inr": amount_inr, "note": "This refund was already paid."}
+        paid = await conn.fetchval("SELECT amount_inr FROM agent_refunds WHERE chat_id = $1 AND call_id = $2", chat_id, call_id)
+        if paid is not None:
+            return {"ok": True, "refunded_inr": float(paid), "note": "This refund was already paid."}
         left = round(o["total_inr"] - o["already_refunded_inr"], 2)
         amount = round(float(amount_inr), 2)
         why = None

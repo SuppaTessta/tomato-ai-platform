@@ -21,6 +21,7 @@ from uuid import UUID
 
 import httpx
 import httpx2
+import redis.asyncio as aioredis
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -28,8 +29,9 @@ from pydantic import BaseModel, Field
 from tomato.agent import analyst, loop, shop
 from tomato.agent.seed import seed
 from tomato.config import get_settings
-from tomato.control.access import role_of
+from tomato.control.access import caller_of, not_too_often
 from tomato.db import apply_schema, create_pool
+from tomato.gateway.limits import RateLimiter
 from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import service_key
 
@@ -49,18 +51,27 @@ async def lifespan(app: FastAPI):
         return httpx.AsyncClient(base_url=settings.gateway_url, timeout=90, headers={"Authorization": f"Bearer {key}"})
     app.state.gateway = await gateway_for("Refund agent", budget_inr=settings.agent_budget_inr, rpm=60, blocked_topics=["politics"])
     app.state.analyst_gateway = await gateway_for("Platform analyst", budget_inr=settings.agent_budget_inr / 2, rpm=30)
+    app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.5)
+    app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)      # visitors: per hour
     app.state.busy = set()                       # chats that are being answered right now
     app.state.tasks = set()
     yield
     await asyncio.gather(*app.state.tasks, return_exceptions=True)
     await app.state.gateway.aclose()
     await app.state.analyst_gateway.aclose()
+    await app.state.redis.aclose()
     await pool.close()
 
 
-# Everybody who may look at the control room may also talk to the agent. The refunds are play money.
-app = FastAPI(title="Tomato Refund Agent", lifespan=lifespan)
-guarded = [Depends(role_of)]
+async def let_in(request: Request) -> None:
+    """Whoever may look at the whole control room may also talk to the agent. The refunds are play money."""
+    request.state.caller = await caller_of(request)
+    if request.state.caller.role == "team":
+        raise HTTPException(403, "Please sign in as a visitor for this.")
+
+
+app = FastAPI(title="Tomato Refund Agent", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+guarded = [Depends(let_in)]
 
 
 class ChatIn(BaseModel):
@@ -121,6 +132,7 @@ async def say(request: Request, chat_id: UUID, body: MessageIn):
     customer = await _customer_of(request, chat_id)
     if chat_id in state.busy:
         raise HTTPException(409, "The agent is still answering your last message.")
+    await not_too_often(request, "messages to the agent", 60)
     state.busy.add(chat_id)
     events: asyncio.Queue[dict | None] = asyncio.Queue()
 
@@ -147,6 +159,7 @@ async def say(request: Request, chat_id: UUID, body: MessageIn):
 
 @app.post("/agent/ask", dependencies=guarded)
 async def ask(request: Request, body: QuestionIn):
+    await not_too_often(request, "questions", 30)
     headers = {"Authorization": request.headers["authorization"]}      # the visitor's own key opens the MCP door
     try:
         async with httpx2.AsyncClient(base_url=request.app.state.settings.control_url, headers=headers, timeout=30) as control:

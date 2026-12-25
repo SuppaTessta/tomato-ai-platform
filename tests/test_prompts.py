@@ -8,6 +8,7 @@ import uuid
 import pytest
 
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.prompts import (
     Prompt,
     PromptError,
@@ -50,8 +51,7 @@ async def registry(control, gateway, api_key):
 
 async def seen_by_provider(r):
     """The messages as the provider got them (they are kept in the trace)."""
-    while gateway_app.state.background:
-        await asyncio.gather(*gateway_app.state.background)
+    await all_done(gateway_app.state.background)
     trace = json.loads((await gateway_app.state.redis.xrevrange("traces", count=1))[0][1]["trace"])
     assert trace["id"] == r.headers["x-tomato-trace-id"]
     return trace

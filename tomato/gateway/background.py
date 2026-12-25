@@ -15,3 +15,10 @@ def start_task(running: set[asyncio.Task], work: Coroutine[Any, Any, None]) -> a
     running.add(task)
     task.add_done_callback(running.discard)
     return task
+
+
+async def all_done(running: set[asyncio.Task]) -> None:
+    """Waits until there is no work left. Paperwork can start more paperwork, so we look again."""
+    while running:
+        await asyncio.wait(running)
+        await asyncio.sleep(0)          # one moment for `discard` above. Without it, we could go round here forever

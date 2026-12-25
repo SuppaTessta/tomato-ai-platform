@@ -7,6 +7,7 @@ The steps, in order. Each of them may end the journey by raising a Refusal:
   check_limits            too fast? out of money?                   429
   read_form               is the request well-formed?               400
   fill_prompt             put the named prompt from the registry in front
+  check_size              is it short enough?                       413
   hide_personal_details   the black marker; from here on nobody sees phone numbers
   check_topic             is this team allowed to talk about this?  400
   choose_models           which models may answer, best first
@@ -47,7 +48,7 @@ from tomato.gateway.limits import RateDecision
 from tomato.gateway.replies import Refusal
 from tomato.gateway.routing import Target, all_models, candidates
 from tomato.gateway.trace import ReplyCollector, Trace
-from tomato.gateway.usage import count_tokens, text_length
+from tomato.gateway.usage import count_tokens, what_goes_in
 from tomato.guardrails.pii import Redactor, redact_request
 from tomato.guardrails.structured import BadFormat, OutputFormat
 from tomato.guardrails.topics import latest_user_text
@@ -55,6 +56,8 @@ from tomato.guardrails.topics import latest_user_text
 log = logging.getLogger("tomato.gateway")
 
 MAX_BODY_BYTES = 10 * 1024 * 1024
+MAX_PICTURES = 10
+MAX_ANSWERS = 4                  # "n": several answers to one question, and each one costs
 
 
 def _parse(raw: bytes) -> Any:
@@ -98,6 +101,7 @@ class ChatCall:
             await self.check_limits()
             await self.read_form()
             await self.fill_prompt()
+            self.check_size()
             self.hide_personal_details()
             await self.check_topic()
             await self.choose_models()
@@ -161,18 +165,16 @@ class ChatCall:
             limit = body.get(name)
             if limit is not None and (type(limit) is not int or limit < 1):
                 raise Refusal(400, f"'{name}' must be a whole number, 1 or more.")
-        # One request must not be able to eat a month's budget: budgets are checked before a call,
-        # but its price is only known afterwards. So both of its ends get a limit.
-        settings = self.state.settings
-        if text_length(body["messages"]) > settings.max_input_chars:
-            raise Refusal(413, f"The messages have more than {settings.max_input_chars} characters.", code="request_too_large")
-        field = "max_completion_tokens" if body.get("max_completion_tokens") else "max_tokens"
-        body[field] = min(body.get(field) or settings.max_output_tokens, settings.max_output_tokens)
+        answers = body.get("n")
+        if answers is not None and (type(answers) is not int or not 1 <= answers <= MAX_ANSWERS):
+            raise Refusal(400, f"'n' must be a whole number from 1 to {MAX_ANSWERS}.")
+        field, longest = "max_completion_tokens" if body.get("max_completion_tokens") else "max_tokens", self.state.settings.max_output_tokens
+        body[field] = min(body.get(field) or longest, longest)
         try:
             self.format = OutputFormat.from_request(body)
         except BadFormat as e:
             raise Refusal(400, str(e), code="invalid_response_format") from None
-        if self.format and body.get("n") not in (None, 1):
+        if self.format and answers not in (None, 1):
             raise Refusal(400, "'n' must be 1 together with 'response_format'.")
         self.body = body
         self.trace.stream = bool(body.get("stream"))
@@ -192,6 +194,18 @@ class ChatCall:
             raise Refusal(400, str(e), code=e.code) from None
         self.trace.prompt, self.trace.prompt_version = prompt.name, prompt.version
         self.body["messages"] = [{"role": "system", "content": text}, *self.body["messages"]]
+
+    def check_size(self) -> None:
+        """One request must not be able to eat a month's budget: budgets are checked before a call, but
+        its price is only known afterwards. So what goes in gets a limit here, and what comes out got one
+        in read_form."""
+        most = self.state.settings.max_input_chars
+        chars, pictures = what_goes_in(self.body)
+        if chars > most:
+            raise Refusal(413, f"The request has {chars} characters of text (messages, tools and formats), {most} are allowed.",
+                          code="request_too_large")
+        if pictures > MAX_PICTURES:
+            raise Refusal(413, f"The request has {pictures} pictures, {MAX_PICTURES} are allowed.", code="request_too_large")
 
     def hide_personal_details(self) -> None:
         self.body, hidden = redact_request(self.body, self.redactor)
@@ -270,7 +284,7 @@ class ChatCall:
             raise self._nobody_answered(e) from e
         self._answered(target, attempts)
         message = (result.get("choices") or [{}])[0].get("message") or {}
-        await self._bill(target, *count_tokens(result.get("usage"), messages, message))
+        await self._bill(target, *count_tokens(result.get("usage"), body, message))
         return result
 
     async def _ask_small_model(self, body: dict[str, Any]) -> str:
@@ -279,7 +293,7 @@ class ChatCall:
         targets = candidates("auto", "cheapest", self.state.providers, None, None)
         target, result, _ = await self.executor.chat(targets, self.chaos, body)
         message = result["choices"][0]["message"]
-        prompt, completion = count_tokens(result.get("usage"), body["messages"], message)
+        prompt, completion = count_tokens(result.get("usage"), body, message)
         await self._bill_helper(self._price(target, prompt, completion), prompt, completion)
         return message.get("content") or ""
 
@@ -311,12 +325,12 @@ class ChatCall:
         self.trace.completion_tokens += completion
         self.trace.cost_inr += inr
         self.answer_cost += inr
-        await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion,
+        await self.state.budgets.record(self.team, inr, prompt, completion,
                                         requests=1 if first else 0, cache=self.trace.cache if first else None)
 
     async def _bill_helper(self, inr: float, prompt: int, completion: int = 0) -> None:
         self.trace.cost_inr += inr
-        await self.state.budgets.record(str(self.team["team_id"]), inr, prompt, completion, requests=0)
+        await self.state.budgets.record(self.team, inr, prompt, completion, requests=0)
 
     async def _bill_embedding(self) -> None:
         """Only the money. Embedding tokens are not chat tokens, so a token budget ignores them."""
@@ -361,7 +375,7 @@ class ChatCall:
         self.trace.response = found.answer["message"]
         if found.how == "same meaning":           # next time, this wording is found without embedding and judge
             self.to_save = (found.answer, found.saved_inr, found.created_at)
-        await self.state.budgets.record(str(self.team["team_id"]), 0, 0, 0, cache="hit")
+        await self.state.budgets.record(self.team, 0, 0, 0, cache="hit")
         result = {"id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
                   "model": found.answer["model"],
                   "choices": [{"index": 0, "message": found.answer["message"], "finish_reason": "stop"}],
@@ -434,7 +448,7 @@ class ChatCall:
 
         async def close_the_books() -> None:
             message = reply.message()
-            await self._bill(target, *count_tokens(reply.usage, self.body["messages"], message))
+            await self._bill(target, *count_tokens(reply.usage, self.body, message))
             self.trace.response = self.redactor.message(message)
             if outcome == 200:
                 self._remember({"message": message, "finish_reason": reply.finish_reason})

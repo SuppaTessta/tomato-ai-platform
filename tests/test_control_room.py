@@ -39,15 +39,6 @@ def test_texts_can_never_become_html():
         assert not dangerous.search(file.read_text()), file
 
 
-async def test_guests_get_the_viewer_key_and_only_if_we_want_guests(control, monkeypatch):
-    assert (await control.get("/api/guest")).status_code == 404             # off unless switched on
-    settings = control_app.state.settings
-    monkeypatch.setattr(control_app.state, "settings", type(settings)(guest_login=True))
-    assert (await control.get("/api/guest")).json() == {"key": "test-viewer-token"}
-    monkeypatch.setattr(control_app.state, "settings", type(settings)(guest_login=True, viewer_token=""))
-    assert (await control.get("/api/guest")).status_code == 404
-
-
 async def test_a_request_travels_all_the_way_to_the_dashboard(gateway, control):
     made = await control.post("/api/admin/teams", headers={"Authorization": "Bearer test-admin-token"},
                               json={"name": f"Journey {asyncio.get_running_loop().time()}"})

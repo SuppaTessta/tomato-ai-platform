@@ -39,6 +39,7 @@ from tomato.config import get_settings
 from tomato.db import apply_schema, create_pool
 from tomato.embeddings import build_embedder
 from tomato.gateway.auth import Cards
+from tomato.gateway.background import all_done
 from tomato.gateway.breaker import CircuitBreaker
 from tomato.gateway.cache import SemanticCache
 from tomato.gateway.chat import ChatCall
@@ -76,7 +77,7 @@ async def lifespan(app: FastAPI):
     app.state.cards = Cards(app.state.pool, app.state.redis)
     app.state.latency = LatencyTracker(app.state.redis)
     app.state.limiter = RateLimiter(app.state.redis)
-    app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
+    app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr, settings.strangers_day_inr)
     app.state.topics = TopicGuard(app.state.redis)
     app.state.traces = TraceSink(app.state.redis)
     app.state.embedder = build_embedder(settings)
@@ -91,8 +92,7 @@ async def lifespan(app: FastAPI):
     gc.freeze()
     yield
     gc.unfreeze()
-    if app.state.background:
-        await asyncio.gather(*app.state.background, return_exceptions=True)
+    await all_done(app.state.background)
     for p in app.state.providers.values():
         await p.aclose()
     if app.state.embedder:

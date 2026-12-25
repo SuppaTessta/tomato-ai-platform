@@ -82,7 +82,7 @@ EXAMPLES = [
 
 async def _bring_prompt(conn: asyncpg.Connection, name: str, description: str, *versions: tuple[str, str]) -> None:
     """Creates a prompt with these (text, note) versions, the last one live. Does nothing if the name exists."""
-    if await conn.fetchval("INSERT INTO prompts (name, description, live_version) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING name",
+    if await conn.fetchval("INSERT INTO prompts (name, description, live_version, owner) VALUES ($1, $2, $3, 'platform') ON CONFLICT DO NOTHING RETURNING name",
                            name, description, len(versions)):
         for number, (text, note) in enumerate(versions, 1):
             await conn.execute("INSERT INTO prompt_versions (prompt, version, template, note) VALUES ($1, $2, $3, $4)", name, number, text, note)
@@ -95,5 +95,5 @@ async def seed(pool: asyncpg.Pool) -> None:
                             (VERSION_1, "First try: no rules"), (VERSION_2, "With the refund rules"))
         await _bring_prompt(conn, analyst.PROMPT, "Answers questions about the platform itself, with the tools of our MCP server",
                             (analyst.FIRST_VERSION, "First version"))
-        await conn.execute("INSERT INTO datasets (name, description, examples) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        await conn.execute("INSERT INTO datasets (name, description, examples, owner) VALUES ($1, $2, $3, 'platform') ON CONFLICT DO NOTHING",
                            DATASET, "The agent has just looked up the order. Does it do the right thing next?", json.dumps(EXAMPLES))

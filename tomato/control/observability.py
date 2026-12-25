@@ -16,13 +16,13 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from tomato.control.access import check_access
+from tomato.control.access import PLATFORM, Caller, check_access, visible_team
 from tomato.gateway.trace import STREAM
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
@@ -81,14 +81,16 @@ class SharedAnswers:
 
 
 @router.get("/me")
-async def me(role: str = Depends(check_access)):
-    return {"role": role}
+async def me(request: Request, caller: Annotated[Caller, Depends(check_access)]):
+    team = caller.team_id and await request.app.state.pool.fetchval("SELECT name FROM teams WHERE id = $1", caller.team_id)
+    return {"role": caller.role, "team": team, "team_id": caller.team_id}
 
 
 @router.get("/metrics")
 async def metrics(request: Request, hours: int = 24, team: UUID | None = None):
     if hours not in WINDOWS:
         raise HTTPException(422, f"hours must be one of {sorted(WINDOWS)}")
+    team = visible_team(request, team)
     try:
         return await request.app.state.reports.get((hours, team), lambda: _report(request.app.state, hours, team))
     except asyncpg.QueryCanceledError:
@@ -133,7 +135,8 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
         "timeline": [{**_numbers(r), "t": r["t"].isoformat()} for r in timeline],
         "provider_troubles": [dict(r) for r in troubles],
         "traces_waiting": waiting,               # notes in the paper tray that nobody has filed yet
-        "platform": {"spent_inr": month, "budget_inr": state.settings.platform_budget_inr or None},    # this month
+        # This month, everybody together. For a single team that is none of its business.
+        "platform": None if team else {"spent_inr": month, "budget_inr": state.settings.platform_budget_inr or None},
     }
 
 
@@ -165,13 +168,28 @@ async def list_traces(request: Request, team: UUID | None = None, outcome: Liter
         f"""SELECT {_SUMMARY} FROM traces
             WHERE ($1::uuid IS NULL OR team_id = $1) AND ($2::text IS NULL OR session_id = $2)
               AND ($3::timestamptz IS NULL OR created_at < $3) AND {condition}
-            ORDER BY created_at DESC LIMIT $4""", team, session, before, max(1, min(limit, 200)))
+            ORDER BY created_at DESC LIMIT $4""", visible_team(request, team), session, before, max(1, min(limit, 200)))
     return {"traces": [_story(r) for r in rows]}
 
 
 @router.get("/traces/{trace_id}")
 async def get_trace(request: Request, trace_id: UUID):
-    row = await request.app.state.pool.fetchrow("SELECT * FROM traces WHERE id = $1", trace_id)
-    if row is None:
+    row = await request.app.state.pool.fetchrow(
+        "SELECT x.*, t.owner FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE x.id = $1", trace_id)
+    if row is None or visible_team(request, row["team_id"]) != row["team_id"]:
         raise HTTPException(404, "No such trace. (A new one takes a moment to arrive.)")
-    return _story(row)
+    return _without_secrets(request.state.caller, _story(row))
+
+
+def _without_secrets(caller: Caller, story: dict[str, Any]) -> dict[str, Any]:
+    """Everybody may see THAT something was asked, how long it took and what it cost. What was said is
+    for the team itself and for people who may see everything. Visitors can also read what our demo
+    programs said (the pages of these programs tell them so)."""
+    owner = story.pop("owner")
+    story["texts_hidden"] = caller.role == "visitor" and owner not in (PLATFORM, caller.name)
+    if story["texts_hidden"]:
+        story["request"] = story["response"] = None
+    if caller.role in ("visitor", "team"):        # a company's error message can contain details of our account
+        for attempt in story["attempts"]:
+            attempt.pop("error", None)
+    return story

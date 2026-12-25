@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -43,6 +44,7 @@ class Tour:
         self.providers: list[str] = []
         self.team_key = ""            # for the gateway, from the test hook
         self.guest: dict[str, str] = {}      # for the control room, from the "Try it without a key" button
+        self.name = f"tour-{secrets.token_hex(4)}"      # for our own prompt and dataset
         self.first_trace = ""
 
     async def stop(self, name: str, visit: Callable[[], Awaitable[str]]) -> None:
@@ -76,8 +78,9 @@ class Tour:
         return r.json()
 
     async def trace(self, trace_id: str) -> dict[str, Any]:
+        """A team's key opens the control room, too, and only there the team can read what was said."""
         for _ in range(40):           # it travels through the queue first
-            r = await self.http.get(f"/api/admin/traces/{trace_id}", headers=self.guest)
+            r = await self.http.get(f"/api/admin/traces/{trace_id}", headers={"Authorization": f"Bearer {self.team_key}"})
             if r.status_code == 200:
                 return r.json()
             await asyncio.sleep(0.25)
@@ -91,8 +94,8 @@ class Tour:
         self.providers = (await self.http.get("/api/eval/providers")).json()["providers"]
         need(len(self.providers) >= 2, f"at least two providers are needed, found {self.providers}")
         self.team_key = await self.new_team()
-        r = await self.http.get("/api/guest")
-        need(r.status_code == 200, "no test login: set TESTER_TOKEN and GUEST_LOGIN=true")
+        r = await self.http.post("/api/guest")
+        need(r.status_code == 200, "visitors can't come in: set GUEST_LOGIN=true")
         self.guest = {"Authorization": f"Bearer {r.json()['key']}"}
         stranger = await self.chat(user("hi"), "tmt_wrong")
         need(stranger.status_code == 401, f"a wrong key got {stranger.status_code}")
@@ -187,25 +190,23 @@ class Tour:
         return f"first time: {seen[0]}, same words: {seen[1]}, other words: {seen[2]}, another team: miss"
 
     async def prompt_versions(self) -> str:
-        await self.http.post("/api/admin/prompts", headers=self.guest, json={"name": "tour", "template": "Answer in one short sentence."})
-        old = (await self.control("POST", "/api/admin/prompts/tour/versions", 201, template="You wait tables in {{city}}. One short sentence."))["version"]
-        new = (await self.control("POST", "/api/admin/prompts/tour/versions", 201, template="You are a poet in {{city}}. One short sentence."))["version"]
+        await self.control("POST", "/api/admin/prompts", 201, name=self.name, template="You wait tables in {{city}}. One short sentence.")
+        await self.control("POST", f"/api/admin/prompts/{self.name}/versions", 201, template="You are a poet in {{city}}. One short sentence.")
         used = []
-        for version in (old, new, old):
-            await self.control("POST", "/api/admin/prompts/tour/live", version=version, force=True)
-            _, r = await self.answer(user("What do you recommend today?"), prompt={"id": "tour", "variables": {"city": "Kolkata"}})
-            used.append(r.headers["x-tomato-prompt"])
-        need(used == [f"tour@{old}", f"tour@{new}", f"tour@{old}"], f"wrong versions: {used}")
+        for version in (1, 2, 1):
+            await self.control("POST", f"/api/admin/prompts/{self.name}/live", version=version)
+            _, r = await self.answer(user("What do you recommend today?"), prompt={"id": self.name, "variables": {"city": "Kolkata"}})
+            used.append(r.headers["x-tomato-prompt"].removeprefix(self.name))
+        need(used == ["@1", "@2", "@1"], f"wrong versions: {used}")
         return f"live: {used[0]}, promoted: {used[1]}, back again: {used[2]}, without a restart"
 
     async def tasting(self) -> str:
-        await self.control("PUT", "/api/admin/datasets/tour", examples=[
+        await self.control("PUT", f"/api/admin/datasets/{self.name}", examples=[
             {"input": "What is 6 times 7? Only the number.", "variables": {"city": "Kolkata"}, "check": "contains", "expected": "42"},
             {"input": "Which city do you live in? Only its name.", "variables": {"city": "Kolkata"}, "check": "contains", "expected": "Kolkata"}])
         everything = (await self.control("GET", "/api/admin/models"))["models"]
         models = [next(m for m in everything if m.startswith(p + "/")) for p in self.providers[:2]]
-        versions = [v["version"] for v in (await self.control("GET", "/api/admin/prompts/tour"))["versions"]]
-        run = await self.control("POST", "/api/admin/evals", 201, prompt="tour", dataset="tour", versions=sorted(versions)[-2:], models=models)
+        run = await self.control("POST", "/api/admin/evals", 201, prompt=self.name, dataset=self.name, versions=[1, 2], models=models)
         for _ in range(180):
             run = await self.control("GET", f"/api/admin/evals/{run['id']}")
             if run["status"] not in ("waiting", "running"):
@@ -256,10 +257,13 @@ class Tour:
     async def locked_doors(self) -> str:
         team = next(t for t in (await self.control("GET", "/api/admin/teams"))["teams"] if t["name"] == "Refund agent")
         await self.control("PATCH", f"/api/admin/teams/{team['id']}", 403, budget_inr=0)
-        await self.control("DELETE", "/api/admin/prompts/refund-agent", 403)
+        await self.control("POST", "/api/admin/prompts/refund-agent/live", 403, version=1)
         r = await self.http.get("/api/admin/teams")
         need(r.status_code == 401, f"without a key: {r.status_code}")
-        return "the test login can't switch off the refund agent; without a key there is no access"
+        need((await self.control("GET", f"/api/admin/traces/{self.first_trace}"))["texts_hidden"], "a visitor can read what others said")
+        for thing in ("prompts", "datasets"):         # our own things we may change, and even delete
+            await self.control("DELETE", f"/api/admin/{thing}/{self.name}")
+        return "a visitor can't touch the refund agent or read other teams' texts, but can delete what is their own; without a key there is no access"
 
     async def run(self) -> int:
         print(f"A tour of {self.base_url}\n")
@@ -270,7 +274,7 @@ class Tour:
                             ("speed limit", self.too_fast), ("budget", self.too_much), ("banned topic", self.banned_topic),
                             ("personal details", self.personal_details), ("checked JSON", self.checked_json), ("cache", self.cache),
                             ("prompt versions", self.prompt_versions), ("comparison", self.tasting), ("refund agent", self.refund_agent),
-                            ("dashboard", self.dashboard), ("MCP and questions", self.mcp), ("test login", self.locked_doors)):
+                            ("dashboard", self.dashboard), ("MCP and questions", self.mcp), ("who may do what", self.locked_doors)):
             await self.stop(name, visit)
         print("\nEverything works." if not self.failed else f"\n{self.failed} of 17 stops FAILED.")
         return self.failed

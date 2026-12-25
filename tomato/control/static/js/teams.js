@@ -48,9 +48,9 @@ export function teams(page) {
       await changed(t.id);
     });
     return [
-      t.locked && session.mayEdit && h("p", { class: "soft" }, "This team belongs to the platform itself, so the test login can't change it. Create a team of your own to try things."),
+      t.locked && session.mayEdit && h("p", { class: "soft" }, "This team does not belong to you, so you can't change it. Create a team of your own to try things."),
       settings, cache(t), keys(t), routes(t),
-      session.role === "admin" && h("div", {}, sureButton("Delete this team", "Its apps stop working at once. Sure?", () => api(`/teams/${t.id}`, "DELETE").then(() => { closePanel(); data.now(); }))),
+      editable && h("div", {}, sureButton("Delete this team", "Its apps stop working at once. Sure?", () => api(`/teams/${t.id}`, "DELETE").then(() => { closePanel(); data.now(); }))),
     ];
   }
 

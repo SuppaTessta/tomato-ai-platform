@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS teams (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Who may change the team (see tomato/control/access.py): 'admin', 'platform' (it belongs to one of our
+-- own programs), or a visitor. Visitors are called like their first team, and they own that one, too.
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin';
+UPDATE teams SET owner = name WHERE owner = 'admin' AND name LIKE 'eval-%';   -- from before we had this column
+
 -- Settings of the team's semantic cache (see tomato/gateway/cache.py).
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_enabled   BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS cache_threshold REAL    NOT NULL DEFAULT 0.90;   -- 1 = same meaning
@@ -124,6 +129,8 @@ CREATE TABLE IF NOT EXISTS prompts (
     test_percent INTEGER NOT NULL DEFAULT 0 CHECK (test_percent BETWEEN 0 AND 100),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE prompts ADD COLUMN IF NOT EXISTS owner       TEXT NOT NULL DEFAULT 'admin';   -- like teams.owner
+ALTER TABLE prompts ADD COLUMN IF NOT EXISTS copied_from TEXT;                             -- the prompt it began as
 CREATE TABLE IF NOT EXISTS prompt_versions (
     prompt     TEXT NOT NULL REFERENCES prompts(name) ON DELETE CASCADE,
     version    INTEGER NOT NULL,
@@ -160,6 +167,8 @@ CREATE TABLE IF NOT EXISTS datasets (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin';
+
 -- Eval runs: every example, asked with every chosen version, on every chosen model.
 CREATE TABLE IF NOT EXISTS eval_runs (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -173,6 +182,7 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     finished_at TIMESTAMPTZ,
     alive_at    TIMESTAMPTZ                   -- the runner's sign of life; if it gets old, another one takes over
 );
+ALTER TABLE eval_runs ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin';
 CREATE TABLE IF NOT EXISTS eval_results (
     run_id     UUID NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
     example    INTEGER NOT NULL,              -- position in eval_runs.examples

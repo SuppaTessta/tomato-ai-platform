@@ -90,7 +90,6 @@ make_settings() {
   set_value POSTGRES_PASSWORD "$(secret)"
   set_value ADMIN_TOKEN "$(secret)"
   set_value VIEWER_TOKEN "look-$(openssl rand -hex 8)"
-  set_value TESTER_TOKEN "try-$(openssl rand -hex 8)"
   set_value GUEST_LOGIN true
   local ip name
   ip=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')

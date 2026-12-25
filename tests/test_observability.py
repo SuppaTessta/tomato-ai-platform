@@ -109,8 +109,8 @@ async def test_one_trace_in_full(control, shop):
 
 
 async def test_a_viewer_may_look_but_not_touch(control, shop):
-    assert (await control.get("/api/admin/me", headers=VIEWER)).json() == {"role": "viewer"}
-    assert (await control.get("/api/admin/me", headers=ADMIN)).json() == {"role": "admin"}
+    assert (await control.get("/api/admin/me", headers=VIEWER)).json()["role"] == "viewer"
+    assert (await control.get("/api/admin/me", headers=ADMIN)).json()["role"] == "admin"
     assert (await control.get("/api/admin/teams", headers=VIEWER)).status_code == 200
     for method, path in (("POST", "/api/admin/teams"), ("PATCH", f"/api/admin/teams/{uuid.uuid4()}"),
                          ("DELETE", f"/api/admin/keys/{uuid.uuid4()}")):

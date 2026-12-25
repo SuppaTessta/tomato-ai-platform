@@ -6,11 +6,9 @@ database directly.
 
 Endpoints:
   /                          the control room: the web page in tomato/control/static
-  /api/admin/...             teams, keys, budgets, routes     (needs ADMIN_TOKEN)
-  /api/admin/metrics, traces the dashboard's numbers          (ADMIN_TOKEN or VIEWER_TOKEN)
-  /api/admin/prompts, datasets, evals                         (reading: VIEWER_TOKEN)
-  /mcp                       the same numbers for AI assistants (ADMIN_TOKEN or VIEWER_TOKEN)
-  GET  /api/guest            the test key, for visitors       (needs GUEST_LOGIN)
+  /api/admin/...             everything that needs a key. Who may do what: access.py
+  /mcp                       the dashboard's numbers for AI assistants
+  POST /api/guest            a small team for a visitor       (needs GUEST_LOGIN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
   GET  /healthz
@@ -18,21 +16,27 @@ Endpoints:
 
 from __future__ import annotations
 
+import json
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Any
 
 import redis.asyncio as aioredis
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
 from tomato.control import admin, mcp_server, observability, registry
+from tomato.control.access import address_of
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.limits import RateLimiter
 from tomato.logs import hide_personal_details_in_logs
-from tomato.teams import create_team_with_key, eval_team_name
+from tomato.teams import create_team_with_key
+
+STRANGERS_PER_MINUTE = 300       # new teams from one address
+VISITORS_RPM = 30
 
 
 @asynccontextmanager
@@ -44,8 +48,9 @@ async def lifespan(app: FastAPI):
     await apply_schema(app.state.pool)
     app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True,
                                         socket_timeout=0.5, socket_connect_timeout=0.5)
-    app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr)
+    app.state.budgets = BudgetTracker(app.state.redis, settings.platform_budget_inr, settings.strangers_day_inr)
     app.state.limiter = RateLimiter(app.state.redis)
+    app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)      # visitors: per hour
     app.state.reports = observability.SharedAnswers(settings.report_seconds)
     async with mcp_server.running(app.state):
         yield
@@ -53,7 +58,7 @@ async def lifespan(app: FastAPI):
     await app.state.pool.close()
 
 
-app = FastAPI(title="Tomato Control Plane", lifespan=lifespan)
+app = FastAPI(title="Tomato Control Plane", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(admin.router)
 app.include_router(observability.router)
 app.include_router(registry.router)
@@ -90,40 +95,49 @@ async def healthz():
     return {"status": "ok"}
 
 
-@app.get("/api/guest")
-async def guest_key(request: Request):
-    """Lets visitors in with one click. Hands out the test key (or the read-only one), never the admin key."""
+async def _one_more_stranger(request: Request, name: str, **limits: Any) -> str:
+    """Anybody on the internet may call this. So there is a speed limit for every address. The new team
+    belongs to itself: whoever has its key may change it (see access.py)."""
+    decision = await request.app.state.limiter.hit(f"strangers:{address_of(request)}", STRANGERS_PER_MINUTE)
+    if not decision.allowed:
+        raise HTTPException(429, "Too many new teams from your address. Try again in a minute.",
+                            {"Retry-After": str(decision.retry_after_s)})
+    return (await create_team_with_key(request.app.state.pool, name, owner=name, **limits))["api_key"]
+
+
+@app.post("/api/guest")
+async def guest(request: Request):
+    """Lets visitors in with one click. Everybody gets a small team of their own."""
     settings = request.app.state.settings
-    key = settings.tester_token or settings.viewer_token
-    if not (settings.guest_login and key):
+    if not settings.guest_login:
         raise HTTPException(status_code=404, detail="Not Found")
-    return {"key": key}
+    limits = {"budget_inr": settings.visitor_budget_inr, "rpm": VISITORS_RPM}
+    return {"key": await _one_more_stranger(request, f"visitor-{secrets.token_hex(4)}", **limits), **limits}
 
 
 @app.post("/api/eval/team")
-async def eval_create_team(request: Request, payload: Annotated[dict | None, Body()] = None):
+async def eval_create_team(request: Request):
     require_eval_hooks(request)
-    payload = payload or {}
-    rpm = payload.get("rpm")
-    budget = payload.get("budget_inr")
-    topics = payload.get("blocked_topics") or []
+    try:
+        wish = json.loads(await request.body() or b"{}") or {}      # whatever the content type says
+        rpm, budget, topics = wish.get("rpm"), wish.get("budget_inr"), wish.get("blocked_topics") or []
+    except (ValueError, AttributeError):
+        raise HTTPException(400, "The body must be a JSON object, or empty.") from None
     if isinstance(rpm, float) and rpm.is_integer():
         rpm = int(rpm)                    # accept 5.0 as 5
-    if rpm is not None and (not isinstance(rpm, int) or rpm < 0):
+    if rpm is not None and (type(rpm) is not int or rpm < 0):
         raise HTTPException(400, "rpm must be a whole number, 0 or more")
-    if budget is not None and (not isinstance(budget, (int, float)) or budget < 0):
-        raise HTTPException(400, "budget_inr must be a non-negative number")
+    if budget is not None and (type(budget) not in (int, float) or not budget >= 0):      # "not >=" also catches NaN
+        raise HTTPException(400, "budget_inr must be a number, 0 or more")
     if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
-        raise HTTPException(400, "blocked_topics must be a list of strings")
+        raise HTTPException(400, "blocked_topics must be a list of texts")
 
-    # Anybody on the internet may call this. So there is a speed limit, and a team that asks for
-    # no budget gets a small one: enough for thousands of test questions, not enough to hurt.
-    if not (await request.app.state.limiter.hit("eval-teams", 60)).allowed:
-        raise HTTPException(429, "Too many new test teams. Try again in a minute.")
-    budget = float(budget) if budget is not None else request.app.state.settings.eval_team_budget_inr
-    created = await create_team_with_key(request.app.state.pool, eval_team_name(), rpm=rpm,
-                                         budget_inr=budget, blocked_topics=topics)
-    return {"api_key": created["api_key"]}
+    settings = request.app.state.settings
+    if budget is None:
+        budget = settings.eval_team_budget_inr
+    return {"api_key": await _one_more_stranger(
+        request, f"eval-{secrets.token_hex(5)}", rpm=rpm and min(rpm, 1_000_000), blocked_topics=topics,
+        budget_inr=min(budget, settings.strangers_team_max_inr))}   # enough for thousands of questions, not enough to hurt
 
 
 @app.get("/api/eval/providers")

@@ -57,11 +57,9 @@ class Settings:
     # The mock providers are for local tests only. Never enable them on the live server.
     mock_provider_enabled: bool = field(default_factory=lambda: _bool("MOCK_PROVIDER_ENABLED"))
     admin_token: str = field(default_factory=lambda: _secret("ADMIN_TOKEN"), repr=False)
-    # For visitors who want to try things (see control/access.py for what they can't do).
-    tester_token: str = field(default_factory=lambda: _secret("TESTER_TOKEN"), repr=False)
-    # May look at the dashboard and the traces, but can't change or create anything.
+    # May look at everything, but can't change or create anything.
     viewer_token: str = field(default_factory=lambda: _secret("VIEWER_TOKEN"), repr=False)
-    # Offer visitors a button that signs them in with the tester's key, or else the viewer's.
+    # May visitors come in and try things ("Try it without a key")? What they can do: control/access.py.
     guest_login: bool = field(default_factory=lambda: _bool("GUEST_LOGIN"))
     # How long traces are kept.
     trace_days: int = _setting("TRACE_DAYS", "60", int)
@@ -73,8 +71,13 @@ class Settings:
     # --- Protecting the bill ---
     # Rupees per month for everything together. A last safety net above the teams' budgets. 0 = none.
     platform_budget_inr: float = _setting("PLATFORM_BUDGET_INR", "2000", float)
-    # Monthly budget of a test team that asks for none. Anybody can create test teams.
+    # Strangers can create teams: with the test hook, and as visitors. What such a team gets per month if
+    # it asks for nothing, the most it can get, and what all of them together may spend in one day. So a
+    # stranger with bad intentions can spoil one day, but not the whole month.
     eval_team_budget_inr: float = _setting("EVAL_TEAM_BUDGET_INR", "25", float)
+    visitor_budget_inr: float = _setting("VISITOR_BUDGET_INR", "5", float)
+    strangers_team_max_inr: float = _setting("STRANGERS_TEAM_MAX_INR", "100", float)
+    strangers_day_inr: float = _setting("STRANGERS_DAY_INR", "150", float)
     # One single request can't become expensive: longest answer, and longest text we accept.
     max_output_tokens: int = _setting("MAX_OUTPUT_TOKENS", "4096", int)
     max_input_chars: int = _setting("MAX_INPUT_CHARS", "200000", int)

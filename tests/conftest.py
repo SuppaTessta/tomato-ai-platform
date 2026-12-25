@@ -21,6 +21,7 @@ os.environ["MOCK_PROVIDER_ENABLED"] = "true"
 os.environ["EVAL_HOOKS_ENABLED"] = "true"
 os.environ["ADMIN_TOKEN"] = "test-admin-token"
 os.environ["VIEWER_TOKEN"] = "test-viewer-token"
+os.environ["GUEST_LOGIN"] = "true"
 os.environ["REPORT_SECONDS"] = "0"            # tests want fresh numbers every time
 # Many tests send the same message twice and want two real answers. test_cache.py switches it on.
 os.environ["CACHE_ENABLED"] = "false"

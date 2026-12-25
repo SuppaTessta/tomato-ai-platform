@@ -1,32 +1,41 @@
-"""Who may use the control plane? Three keys, from "everything" to "only looking".
+"""Who may use the control plane, and what may they change?
 
-  ADMIN_TOKEN    everything
-  TESTER_TOKEN   for visitors who want to try things: may create teams, prompts and comparisons,
-                 but can't touch what the platform itself needs, and can't delete anything
-  VIEWER_TOKEN   only reading (every request that isn't a GET is refused)
+  ADMIN_TOKEN      an admin may do everything
+  VIEWER_TOKEN     a viewer may look at everything, and change nothing
+  a team's key     people of a product team see their own team, and change nothing
+  a visitor's key  a visitor may look around, create things, and change what they have created
 
-A note on "failing": rate limits fail OPEN (if in doubt, let the request
-through) because availability matters most there. Security checks must fail
-CLOSED (if in doubt, refuse). So if nobody has set a proper token, this API
-refuses everyone instead of being open to the world.
+VISITORS. "Try it without a key" on the start page gives every visitor a small team of their own, with
+its own key and its own budget. This key opens both doors: the gateway and the control room. The same
+goes for the teams that the test hook makes.
+
+Whatever a visitor creates gets an OWNER: the name of that first team. Visitors may change what belongs
+to them and nothing else. So nobody can spoil the demo for the next one.
+
+A note on "failing": rate limits fail OPEN (if in doubt, let the request through) because
+availability matters most there. Security checks must fail CLOSED (if in doubt, refuse). So as long
+as nobody has set a real ADMIN_TOKEN, nobody is an admin.
 """
 
 from __future__ import annotations
 
-import re
 import secrets
+from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from fastapi import HTTPException, Request
 
-Role = Literal["admin", "tester", "viewer"]
+from tomato.security import hash_key
 
-# What our own programs live on. A visitor could otherwise break the demo for everybody else.
-OWN_TEAMS = {"Refund agent", "Platform analyst", "Evals", "Load test"}
-OWN_PROMPTS = {"refund-agent", "platform-analyst"}
-OWN_DATASETS = {"refund-decisions"}
-# Everything else that can be deleted is for admins only.
-TESTERS_MAY_DELETE = re.compile(r"/(?:keys|routes)/[^/]+$|/cache$")
+ADMINS, PLATFORM = "admin", "platform"       # owners that are not visitors. The second one: our own programs
+
+
+@dataclass(frozen=True)
+class Caller:
+    role: Literal["admin", "viewer", "team", "visitor"]
+    name: str = ""                   # who will own what they create
+    team_id: UUID | None = None      # the team whose key it is
 
 
 def _same(given: str, expected: str) -> bool:
@@ -36,42 +45,60 @@ def _same(given: str, expected: str) -> bool:
     return secrets.compare_digest(given.encode(), expected.encode())
 
 
-def role_of(request: Request) -> Role:
+async def caller_of(request: Request) -> Caller:
     """Whose key is this? 401 if we don't know it."""
     settings = request.app.state.settings
-    keys: dict[Role, str] = {}
-    if settings.admin_token and settings.admin_token != "change-me":  # noqa: S105
-        keys["admin"] = settings.admin_token
-    if settings.tester_token:
-        keys["tester"] = settings.tester_token
-    if settings.viewer_token:
-        keys["viewer"] = settings.viewer_token
-    if not keys:
-        raise HTTPException(503, "Admin API is disabled: set a real ADMIN_TOKEN.")
     given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    role = next((r for r, key in keys.items() if _same(given, key)), None)
-    if role is None:
-        raise HTTPException(401, "Invalid admin token.")
-    return role
+    if settings.admin_token and settings.admin_token != "change-me" and _same(given, settings.admin_token):  # noqa: S105
+        return Caller("admin", ADMINS)
+    if settings.viewer_token and _same(given, settings.viewer_token):
+        return Caller("viewer")
+    team = await request.app.state.pool.fetchrow(
+        """SELECT t.id, t.owner FROM api_keys k JOIN teams t ON t.id = k.team_id
+           WHERE k.key_hash = $1 AND k.revoked_at IS NULL""", hash_key(given))
+    if team is None:
+        raise HTTPException(401, "This key is not known.")
+    return Caller("team" if team["owner"] in (ADMINS, PLATFORM) else "visitor", team["owner"], team["id"])
 
 
-def check_access(request: Request) -> Role:
-    """Used in front of the whole admin API. Changing something needs more than a viewer's key,
-    and that is decided here, once, by the kind of request. A new endpoint can't forget to check."""
-    role = role_of(request)
-    if role == "viewer" and request.method not in ("GET", "HEAD"):
-        raise HTTPException(403, "This login may look, but not change anything.")
-    if role == "tester" and request.method == "DELETE" and not TESTERS_MAY_DELETE.search(request.url.path):
-        raise HTTPException(403, "The test login can't delete this.")
-    return role
+async def check_access(request: Request) -> Caller:
+    """Stands in front of the whole admin API. Whether somebody may change anything at all is decided
+    here, once. Whether they may change THIS thing: see must_own()."""
+    caller = request.state.caller = await caller_of(request)
+    if caller.role in ("viewer", "team") and request.method not in ("GET", "HEAD"):
+        raise HTTPException(403, "This key may look, but not change anything.")
+    return caller
 
 
-def is_locked(request: Request, name: str, own: set[str]) -> bool:
-    return name in own and role_of(request) != "admin"
+def may_change(request: Request, owner: str) -> bool:
+    caller: Caller = request.state.caller
+    return caller.role == "admin" or (caller.role == "visitor" and caller.name == owner)
 
 
-def hands_off(request: Request, name: str, own: set[str]) -> None:
-    """Refuses testers who want to change something that our own programs need."""
-    if is_locked(request, name, own):
-        raise HTTPException(403, f"'{name}' belongs to the platform itself, so the test login can't change it. "
+def must_own(request: Request, owner: str, what: str) -> None:
+    if not may_change(request, owner):
+        raise HTTPException(403, f"'{what}' does not belong to you, so you can't change it. "
                                  "Create one of your own to try this.")
+
+
+def visible_team(request: Request, wanted: UUID | None) -> UUID | None:
+    """People of a team see their own team, whatever they ask for."""
+    caller: Caller = request.state.caller
+    return caller.team_id if caller.role == "team" else wanted
+
+
+def address_of(request: Request) -> str:
+    """Where does the request come from? Our front door (Caddy, or Railway's) writes it into X-Real-IP
+    and overwrites whatever a clever visitor has put there."""
+    return request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+
+
+async def not_too_often(request: Request, what: str, per_hour: int) -> None:
+    """Visitors may try everything, but not a thousand times, because it costs real money. We count by
+    address: a new visitor's key is free, a new address is not."""
+    if request.state.caller.role != "visitor":
+        return
+    decision = await request.app.state.visits.hit(f"{what}:{address_of(request)}", per_hour)
+    if not decision.allowed:
+        raise HTTPException(429, f"Visitors may do this {per_hour} times per hour. Please come back a little later.",
+                            {"Retry-After": str(decision.retry_after_s)})

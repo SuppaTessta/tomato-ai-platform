@@ -12,6 +12,7 @@ import pytest
 
 from tomato.control.app import app as control_app
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.gateway.cache import Question, may_mean_the_same, read_question
 from tomato.providers.mock import MockProvider
 
@@ -37,8 +38,7 @@ class Team:
         r = await self.gateway.post("/v1/chat/completions", headers={**self.key, **(headers or {})}, json={
             "model": "auto", "messages": [*before, {"role": "user", "content": text}], **more})
         assert r.status_code == 200, r.text
-        while gateway_app.state.background:                  # saving happens after the answer
-            await asyncio.gather(*gateway_app.state.background)
+        await all_done(gateway_app.state.background)  # saving happens after the answer
         return r
 
     async def cache(self, text, **more):

@@ -20,7 +20,6 @@ as() { local who=$1; shift; HOME=$(home_of "$who") setpriv --reuid="$who" --regi
 # The same for programs that run in the background (with "&" behind it). "exec" turns the helper shell
 # itself into the program. So $! is the program's own number, and our "please stop" reaches it.
 become() { local who=$1; shift; HOME=$(home_of "$who") exec setpriv --reuid="$who" --regid="$who" --init-groups -- "$@"; }
-random() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
 
 # Two small stores with one user need no passwords, because nobody outside this container can
 # reach them: Postgres has no network address at all, and Redis listens only to this container.
@@ -65,15 +64,6 @@ start_postgres() {
   export DATABASE_URL="postgresql://tomato@/tomato?host=/run/postgresql"
 }
 
-# The visitors' keys must stay the same after a restart, so they live on the disk. The admin's key
-# is a real secret. It comes from the host's settings, and without it nobody is let in as admin.
-visitors_keys() {
-  local file="$DISK/visitors-keys" tester viewer
-  [ -s "$file" ] || (umask 077; echo "try-$(random) look-$(random)" > "$file")
-  read -r tester viewer < "$file"
-  export TESTER_TOKEN=${TESTER_TOKEN:-$tester} VIEWER_TOKEN=${VIEWER_TOKEN:-$viewer}
-}
-
 stop() {                                    # our program first: it finishes the answers it is giving
   [ -z "$test" ] || kill -TERM "$test" 2> /dev/null || true
   [ -z "$app" ] || { kill -TERM "$app" 2> /dev/null || true; wait "$app" || true; }
@@ -102,7 +92,6 @@ main() {
     say "WARNING: there is no disk at $DISK. Everything will be forgotten at the next restart."
   fi
   mkdir -p "$DISK"
-  visitors_keys
   case ${ADMIN_TOKEN:-change-me} in
     change-me) say "ADMIN_TOKEN is not set, so nobody can sign in as admin." ;;
   esac

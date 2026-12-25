@@ -1,6 +1,5 @@
 """Evals: are right answers called right, and does a run survive everything that can happen to it?"""
 
-import asyncio
 import dataclasses
 import json
 import uuid
@@ -11,6 +10,7 @@ import pytest
 from tomato.control.app import app as control_app
 from tomato.evals import grade, problems_in
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.teams import service_key
 from tomato.workers.evals import Runner
 
@@ -114,8 +114,7 @@ async def lab(control, gateway):
 
 async def notes_of(run):
     """The traces of a run, still in the queue."""
-    while gateway_app.state.background:
-        await asyncio.gather(*gateway_app.state.background)
+    await all_done(gateway_app.state.background)
     notes = [json.loads(fields["trace"]) for _, fields in await gateway_app.state.redis.xrange("traces")]
     return [t for t in notes if t["session_id"] == f"eval-{run['id']}"]
 

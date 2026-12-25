@@ -13,6 +13,7 @@ from tomato.agent import loop, seed, shop
 from tomato.agent.app import app as agent_app
 from tomato.agent.tools import TOOLS, run_tool
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 
 VIEWER = {"Authorization": "Bearer test-viewer-token"}
 PRIYA, ARJUN, SANA = "Priya Sharma", "Arjun Mehta", "Sana Khan"
@@ -183,8 +184,7 @@ async def test_a_chat_through_the_real_gateway(agent, pool):
     events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
     assert [e["type"] for e in events] == ["tool", "answer"] and events[0]["name"] == "list_orders"      # the mock uses the first tool once
     assert events[-1]["prompt"] == "refund-agent@2" and "[PHONE_1]" in events[-1]["text"]                 # hidden by the gateway
-    while gateway_app.state.background:
-        await asyncio.gather(*gateway_app.state.background)
+    await all_done(gateway_app.state.background)
     notes = [json.loads(f["trace"]) for _, f in await gateway_app.state.redis.xrange("traces")]
     mine = [t for t in notes if t["session_id"] == chat["session"]]
     assert len(mine) == 2 and {t["team_name"] for t in mine} == {"Refund agent"} and all(t["cache"] == "off" for t in mine)
