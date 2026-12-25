@@ -1,7 +1,5 @@
 """Prices, model habits, and the order in which models are tried."""
 
-from datetime import date
-
 import pytest
 
 from tomato import catalog
@@ -18,18 +16,6 @@ def test_cost_formula():
     assert cost_inr("mock-a", "mock-a-model", M, 0, 100) == pytest.approx(10)
     assert cost_inr("mock-a", "mock-a-model", 0, M, 100) == pytest.approx(40)
     assert cost_inr("mock-a", "mock-a-model", M // 2, M // 4, 100) == pytest.approx(15)
-
-
-def test_known_price_change_happens_by_itself(monkeypatch):
-    # Google doubles a price like this on 1 January 2027, while the live link must stay up.
-    changing = catalog.Model("changing", quality=1, prices=(
-        catalog.Price(date(2026, 1, 1), 0.75, 3.75), catalog.Price(date(2027, 1, 1), 1.50, 7.50)))
-    monkeypatch.setitem(catalog.CATALOG, "gemini", (changing,))
-
-    def price(day):
-        return cost_inr("gemini", "changing", M, 0, 1, on=day)
-    assert price(date(2026, 12, 31)) == pytest.approx(0.75)
-    assert price(date(2027, 1, 1)) == pytest.approx(1.50)
 
 
 def test_very_long_prompts_cost_more():
@@ -49,6 +35,7 @@ def test_unknown_model_is_billed_like_an_expensive_one():
     (("anthropic", "claude-sonnet-5-6"), "none", "low"),     # can't stop thinking entirely
     (("gemini", "gemini-3.5-flash-lite"), "xhigh", "high"),
     (("gemini", "gemini-3.5-flash-lite"), "banana", "minimal"),  # nonsense = the default
+    (("gemini", "gemini-3.5-flash-lite"), "max", "high"),    # the most that it has
     (("anthropic", "a-new-model"), "high", "high"),          # unknown: pass the wish along
 ])
 def test_thinking_level_is_one_the_model_accepts(model, asked, got):

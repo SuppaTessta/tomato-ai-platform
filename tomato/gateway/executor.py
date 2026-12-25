@@ -90,11 +90,11 @@ def parse_chaos(header: str | None) -> set[str]:
     """'fail-provider=gemini'  ->  {'gemini'}.
     Also accepts several: 'fail-provider=gemini,anthropic' or '...; fail-provider=x'."""
     names: set[str] = set()
-    for directive in (header or "").split(";"):
+    for directive in (header or "").lower().split(";"):
         key, _, value = directive.partition("=")
-        if key.strip().lower() == "fail-provider":
-            names.update(v.strip() for v in value.split(",") if v.strip())
-    return names
+        if key.strip() == "fail-provider":
+            names.update(v.strip(" \"'") for v in value.split(","))
+    return names - {""}
 
 
 def backoff_seconds(attempt_no: int, settings: Settings, retry_after_s: float | None) -> float:
@@ -173,11 +173,10 @@ class Executor:
             if name in given_up:
                 continue
             if name in chaos:
+                # A test. The shared circuit breaker doesn't hear of it: other teams must not notice.
                 attempts.append(Attempt(name, target.model, ok=False, status=503,
                                         error="forced failure (X-Tomato-Chaos)", reason="chaos"))
                 given_up.add(name)
-                if self.settings.chaos_trips_breaker:
-                    await self.breaker.record_failure(name)
                 continue
             look = await self._what_we_know()
             if left := look.seconds_to_rest(target.label):
