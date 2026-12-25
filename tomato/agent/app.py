@@ -3,8 +3,8 @@
 It is a separate program with its own tables. It has no key of any AI company. All it knows is
 the gateway's address and the API key of its own team.
 
-  GET  /agent/customers              the pretend customers to choose from
-  POST /agent/chats                  start a chat as one of them
+  GET  /agent/customers              the pretend customers to choose from, and the shop's rules for money
+  POST /agent/chats                  start a chat as one of them, maybe with other instructions
   GET  /agent/chats/{id}             the customer's orders, with what was refunded so far
   POST /agent/chats/{id}/messages    say something; the answer comes as a stream of events
   POST /agent/feedback               thumbs up or down for an answer
@@ -26,6 +26,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from tomato import prompts
 from tomato.agent import analyst, loop, shop
 from tomato.agent.seed import seed
 from tomato.config import get_settings
@@ -36,6 +37,9 @@ from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import service_key
 
 log = logging.getLogger("tomato.agent")
+
+MAX_INSTRUCTIONS = 6_000                 # characters. Ours have about 2,000
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -76,6 +80,8 @@ guarded = [Depends(let_in)]
 
 class ChatIn(BaseModel):
     customer: str
+    prompt: str = loop.PROMPT            # its own instructions, or a copy of them
+    version: int | None = None           # None: the live one
 
 
 class MessageIn(BaseModel):
@@ -105,14 +111,37 @@ async def healthz():
 
 @app.get("/agent/customers", dependencies=guarded)
 async def customers():
-    return {"customers": [{"name": name, "city": person["city"]} for name, person in shop.DEMO.items()]}
+    return {"customers": [{"name": name, "city": person["city"]} for name, person in shop.DEMO.items()], "rules": shop.RULES}
+
+
+async def _instructions(request: Request, name: str, version: int | None) -> int | None:
+    """May a chat use this prompt? Returns the version to use. Visitors can try the agent with a copy that
+    they have changed. The rules for money are in the code (shop.py), so nothing can go wrong there. But
+    our own budget pays for these chats, so the text must be short. A version never changes. That is why
+    we choose the version of a copy now, and not again for every message."""
+    pool = request.app.state.pool
+    prompt = await pool.fetchrow("SELECT live_version FROM prompts WHERE name = $1 AND (name = $2 OR copied_from = $2)", name, loop.PROMPT)
+    if prompt is None:
+        raise HTTPException(422, "The agent only follows its own instructions, or a copy of them.")
+    if name == loop.PROMPT and version is None:
+        return None                      # the live one, whichever that is at the next message
+    version = version or prompt["live_version"]
+    text = await pool.fetchval("SELECT template FROM prompt_versions WHERE prompt = $1 AND version = $2", name, version)
+    if text is None:
+        raise HTTPException(422, f"'{name}' has no version {version}.")
+    if len(text) > MAX_INSTRUCTIONS:
+        raise HTTPException(422, f"These instructions are too long for the agent. {MAX_INSTRUCTIONS:,} characters are enough.")
+    if unknown := [v for v in prompts.variables_in(text) if v != "customer_name"]:
+        raise HTTPException(422, f"These instructions need {', '.join(unknown)}. The agent only knows customer_name.")
+    return version
 
 
 @app.post("/agent/chats", status_code=201, dependencies=guarded)
 async def start_chat(request: Request, body: ChatIn):
     if body.customer not in shop.DEMO:
         raise HTTPException(422, "No such customer.")
-    return await get_chat(request, await shop.open_chat(request.app.state.pool, body.customer))
+    version = await _instructions(request, body.prompt, body.version)
+    return await get_chat(request, await shop.open_chat(request.app.state.pool, body.customer, body.prompt, version))
 
 
 @app.get("/agent/chats/{chat_id}", dependencies=guarded)

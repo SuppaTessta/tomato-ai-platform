@@ -4,12 +4,100 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato AI Platform</title>
+<meta name="description" content="An internal AI gateway: 40 product teams send their requests here. It picks the model, takes over when a provider is down, hides personal details and keeps every team inside its budget.">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="app.css">
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
-<div id="app"><p class="loading">Loading…</p></div>
+<a class="jump" href="#main">Skip to the content</a>
+<div id="app">
+<header>
+  <a class="brand" href="#start"><img src="icon.svg" alt=""> Tomato AI Platform</a>
+  <nav aria-label="On this page"><a href="#problems">What it solves</a><a href="#connect">For developers</a><a href="#brief">The brief</a></nav>
+  <button type="button" id="sign-in">Sign in</button>
+</header>
+<main id="main" class="start" tabindex="-1">
+  <div class="hero">
+    <div>
+      <h1>Every AI request at Tomato goes through here</h1>
+      <p class="lead">Tomato delivers food. Its 40 product teams use AI for support, search and menus. This gateway picks the model, takes over when a provider is down, hides phone numbers, keeps every team inside its budget, and records what happened.</p>
+      <div class="calls"><a class="button" href="#playground/phone">Try it yourself</a><a href="#overview">Look at the dashboard</a></div>
+      <p class="fine">No sign-up. You get a team of your own, a key and ₹5 to spend.</p>
+      <div id="now" hidden>
+        <h2>On this server right now</h2>
+        <dl class="now">
+          <div><dd data-live="providers"></dd><dt>providers in service</dt></div>
+          <div><dd data-live="requests"></dd><dt>requests in the last 24 hours</dt></div>
+          <div><dd data-live="overhead"></dd><dt>is what the gateway adds, or less, for 95 of 100 requests</dt></div>
+          <div><dd data-live="rescued"></dd><dt>answers in 30 days came from a second model after the first one failed</dt></div>
+          <div><dd data-live="hidden"></dd><dt>personal details hidden in 30 days</dt></div>
+        </dl>
+        <p class="fine" data-live="at"></p>
+      </div>
+    </div>
+    <section class="card example" aria-labelledby="example-title">
+      <div class="card-head"><h2 id="example-title">One request, step by step</h2><span class="soft">A real one, from 25 Dec</span></div>
+      <div id="example"></div>
+    </section>
+  </div>
+
+  <section id="problems">
+    <h2>Four problems, and what happens now</h2>
+    <div class="problems">
+      <article><h3>The bill was unpredictable.</h3><div><p>Every team has a budget for the month, in rupees and in tokens. When it is used up, the gateway says no with a clear message. The overview shows where the month will end.</p><p class="fact" data-live="bill"></p></div><a href="#overview">See who spends what</a></article>
+      <article><h3>One provider outage took customer support down for 3 hours.</h3><div><p>If a model fails, the next one answers in the same request. After 5 failures in a row, a provider gets a break of 20 seconds.</p><p class="fact" data-live="outage"></p></div><a href="#playground/outage">Shut a provider down</a></article>
+      <article><h3>Nobody knew which prompt version was live.</h3><div><p>Prompts have numbered versions. One click makes a version live, one click goes back. Nothing is deployed.</p><p class="fact" data-live="prompt"></p></div><a href="#prompts/refund-agent">See the versions</a></article>
+      <article><h3>Customer phone numbers leaked into logs.</h3><div><p>Phone numbers, emails, Aadhaar, PAN and card numbers become labels before a model or a log sees them. In Hindi and Bengali digits, too.</p><p class="fact" data-live="details"></p></div><a href="#playground/phone">Hide a phone number</a></article>
+    </div>
+  </section>
+
+  <section id="connect" class="connect">
+    <div>
+      <h2>Change two lines</h2>
+      <p class="soft">The gateway speaks the OpenAI format. An app keeps its library and changes the address and the key.</p>
+      <ul><li>“auto” lets the team's policy choose the model.</li><li>stream and tools work as usual.</li><li>Every answer says in its headers who answered and what it cost.</li></ul>
+    </div>
+    <div class="card code-card">
+      <div class="card-head"><h3>Python</h3><button type="button" class="small-button" id="get-key">Put a test key in</button><button type="button" class="small-button" id="copy">Copy</button></div>
+<pre id="code" tabindex="0">from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://&lt;this address&gt;/v1",
+    api_key="your key",
+)
+reply = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": "Where is my order?"}],
+)
+print(reply.choices[0].message.content)</pre>
+    </div>
+  </section>
+
+  <section id="brief">
+    <h2>The brief, point by point</h2>
+    <p>Everything that was asked for, and where to see it working on this server.</p>
+    <div class="card brief scroll"><table>
+      <thead><tr><th>Asked for</th><th>How it works here</th><th>See it</th></tr></thead>
+      <tbody>
+        <tr><td>Gateway</td><td>One address for Claude, Gemini and OpenRouter. Streaming and tool calls work with the OpenAI library.</td><td><a href="#playground/stream">Watch it stream</a></td></tr>
+        <tr><td>Routing and resilience</td><td>Cheapest, fastest or best quality. Retries, fallback and a circuit breaker.</td><td><a href="#playground/outage">Shut a provider down</a></td></tr>
+        <tr><td>Budgets and rate limits</td><td>Rupees and tokens per team and month, requests per minute and key, clear 429 answers.</td><td><a href="#playground/limit">Go over the limit</a></td></tr>
+        <tr><td>Semantic cache</td><td>Finds the same question in other words. Five checks stop a wrong answer.</td><td><a href="#playground/twice">Ask the same thing twice</a></td></tr>
+        <tr><td>Guardrails</td><td>Hides personal details, refuses banned topics, checks JSON and repairs it once.</td><td><a href="#playground/phone">Hide a phone number</a></td></tr>
+        <tr><td>Prompt registry and evals</td><td>Numbered versions, a comparison of versions and models, one click to go live.</td><td><a href="#prompts/refund-agent">See a prompt</a></td></tr>
+        <tr><td>Traces and dashboard</td><td>One record per request, written after the answer. p50, p95, errors and spend by team.</td><td><a href="#overview">Open the dashboard</a></td></tr>
+        <tr><td>Refund agent</td><td>An agent with four tools. It only talks to models through this gateway.</td><td><a href="#agent">Talk to it</a></td></tr>
+        <tr><td>Admin pages</td><td>Teams, keys, budgets, policies and named routes.</td><td><a href="#teams">See the teams</a></td></tr>
+        <tr><td>Bonus</td><td>An MCP server and a box that answers questions about the platform, A/B tests of prompts, personal details in Hindi.</td><td><a href="#overview">Ask the platform</a></td></tr>
+        <tr><td>Load test</td><td>50 streams at once: the gateway adds 14 ms (p95). Measured on 24 Dec on a machine with 2 cores.</td><td><a href="https://github.com/SuppaTessta/tomato-ai-platform#load-test">How we measured</a></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <footer><a href="https://github.com/SuppaTessta/tomato-ai-platform">Code on GitHub</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/DECISIONS.md">95 decisions and what was rejected</a><a href="https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/AI_USAGE_LOG.md">How AI was used</a></footer>
+</main>
+</div>
 <div id="tip" role="status" hidden></div>
 </body>
 </html>

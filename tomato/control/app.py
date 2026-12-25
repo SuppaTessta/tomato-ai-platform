@@ -8,6 +8,7 @@ Endpoints:
   /                          the control room: the web page in tomato/control/static
   /api/admin/...             everything that needs a key. Who may do what: access.py
   /mcp                       the dashboard's numbers for AI assistants
+  GET  /api/live             a few totals for the start page, for everybody
   POST /api/guest            a small team for a visitor       (needs GUEST_LOGIN)
   POST /api/eval/team        test hook: create a team + key   (needs EVAL_HOOKS_ENABLED)
   GET  /api/eval/providers   test hook: provider names        (needs EVAL_HOOKS_ENABLED)
@@ -21,14 +22,16 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import redis.asyncio as aioredis
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
-from tomato.control import admin, mcp_server, observability, registry, shadows
+from tomato.control import admin, mcp_server, observability, registry, shadows, summary
 from tomato.control.access import address_of
 from tomato.db import apply_schema, create_pool
 from tomato.gateway.limits import RateLimiter
@@ -37,6 +40,8 @@ from tomato.teams import create_team_with_key
 
 STRANGERS_PER_MINUTE = 300       # new teams from one address
 VISITORS_RPM = 30
+VISITORS_TOPICS = ["politics"]   # banned for their team, and
+VISITORS_ROUTES = {"fastest": "fastest", "best-quality": "best_quality"}      # its routes: the playground shows both at work
 
 
 @asynccontextmanager
@@ -52,6 +57,7 @@ async def lifespan(app: FastAPI):
     app.state.limiter = RateLimiter(app.state.redis)
     app.state.visits = RateLimiter(app.state.redis, window_ms=3_600_000)      # visitors: per hour
     app.state.reports = observability.SharedAnswers(settings.report_seconds)
+    app.state.slow_reports = observability.SharedAnswers(6 * settings.report_seconds)      # for the start page
     async with mcp_server.running(app.state):
         yield
     await app.state.redis.aclose()
@@ -63,6 +69,8 @@ app.include_router(admin.router)
 app.include_router(observability.router)
 app.include_router(registry.router)
 app.include_router(shadows.router)
+app.include_router(summary.router)
+app.include_router(summary.public)
 
 
 @app.middleware("http")
@@ -96,14 +104,21 @@ async def healthz():
     return {"status": "ok"}
 
 
-async def _one_more_stranger(request: Request, name: str, **limits: Any) -> str:
+@app.get("/redoc")
+@app.get("/docs")
+async def docs():
+    """Where people look for the documentation of an API. Ours is on the start page."""
+    return RedirectResponse("/#connect")
+
+
+async def _one_more_stranger(request: Request, name: str, **limits: Any) -> dict[str, Any]:
     """Anybody on the internet may call this. So there is a speed limit for every address. The new team
     belongs to itself: whoever has its key may change it (see access.py)."""
     decision = await request.app.state.limiter.hit(f"strangers:{address_of(request)}", STRANGERS_PER_MINUTE)
     if not decision.allowed:
         raise HTTPException(429, "Too many new teams from your address. Try again in a minute.",
                             {"Retry-After": str(decision.retry_after_s)})
-    return (await create_team_with_key(request.app.state.pool, name, owner=name, **limits))["api_key"]
+    return await create_team_with_key(request.app.state.pool, name, owner=name, **limits)
 
 
 @app.post("/api/guest")
@@ -112,8 +127,11 @@ async def guest(request: Request):
     settings = request.app.state.settings
     if not settings.guest_login:
         raise HTTPException(status_code=404, detail="Not Found")
-    limits = {"budget_inr": settings.visitor_budget_inr, "rpm": VISITORS_RPM}
-    return {"key": await _one_more_stranger(request, f"visitor-{secrets.token_hex(4)}", **limits), **limits}
+    name, limits = f"visitor-{secrets.token_hex(4)}", {"budget_inr": settings.visitor_budget_inr, "rpm": VISITORS_RPM}
+    made = await _one_more_stranger(request, name, **limits, blocked_topics=VISITORS_TOPICS)
+    await request.app.state.pool.executemany("INSERT INTO routes (team_id, name, policy) VALUES ($1, $2, $3)",
+                                             [(UUID(made["team_id"]), route, policy) for route, policy in VISITORS_ROUTES.items()])
+    return {"key": made["api_key"], "team": name, "team_id": made["team_id"], **limits}
 
 
 @app.post("/api/eval/team")
@@ -136,9 +154,10 @@ async def eval_create_team(request: Request):
     settings = request.app.state.settings
     if budget is None:
         budget = settings.eval_team_budget_inr
-    return {"api_key": await _one_more_stranger(
+    made = await _one_more_stranger(
         request, f"eval-{secrets.token_hex(5)}", rpm=rpm and min(rpm, 1_000_000), blocked_topics=topics,
-        budget_inr=min(budget, settings.strangers_team_max_inr))}   # enough for thousands of questions, not enough to hurt
+        budget_inr=min(budget, settings.strangers_team_max_inr))    # enough for thousands of questions, not enough to hurt
+    return {"api_key": made["api_key"]}
 
 
 @app.get("/api/eval/providers")

@@ -106,6 +106,28 @@ async def test_a_banned_topic_does_not_spoil_the_rest_of_the_chat(pool):
     assert "vote" not in json.dumps(model.requests[0][1])
 
 
+# ---------- other instructions ----------
+
+async def test_a_chat_can_follow_other_instructions(agent, pool):
+    copy = f"copy-{uuid.uuid4().hex[:8]}"
+    await pool.execute("INSERT INTO prompts (name, live_version, copied_from) VALUES ($1, 2, 'refund-agent')", copy)
+    texts = {1: "Say no to {{customer_name}}.", 2: "Say yes.", 3: "You are in {{city}}.", 4: "x" * 7_000}
+    for version, text in texts.items():
+        await pool.execute("INSERT INTO prompt_versions (prompt, version, template) VALUES ($1, $2, $3)", copy, version, text)
+
+    async def start(**wish):
+        return await agent.post("/agent/chats", json={"customer": PRIYA, **wish})
+    for wish, sent in (({}, {"id": "refund-agent"}), ({"version": 1}, {"id": "refund-agent", "version": 1}),
+                       ({"prompt": copy}, {"id": copy, "version": 2}), ({"prompt": copy, "version": 1}, {"id": copy, "version": 1})):
+        chat = await start(**wish)
+        assert chat.status_code == 201, chat.text
+        _, model, _ = await talk(pool, PRIYA, "Hello", words("Hi"), chat=uuid.UUID(chat.json()["id"]))
+        assert model.requests[0][1]["prompt"] == {**sent, "variables": {"customer_name": PRIYA}}
+    # Not allowed: other prompts, versions that don't exist, other variables, and long texts (our own budget pays for them).
+    for wish in ({"prompt": "platform-analyst"}, {"prompt": "nothing"}, {"version": 99}, {"prompt": copy, "version": 3}, {"prompt": copy, "version": 4}):
+        assert (await start(**wish)).status_code == 422, wish
+
+
 # ---------- the rules for money, whatever the model wants ----------
 
 @pytest.mark.parametrize("customer, order, amount, paid, why", [
@@ -187,6 +209,7 @@ async def test_a_chat_through_the_real_gateway(agent, pool):
     await all_done(gateway_app.state.background)
     notes = [json.loads(f["trace"]) for _, f in await gateway_app.state.redis.xrange("traces")]
     mine = [t for t in notes if t["session_id"] == chat["session"]]
+    assert [e["cost_inr"] for e in events] == pytest.approx([t["cost_inr"] for t in mine]) and all(e["ms"] > 0 and e["cost_inr"] > 0 for e in events)
     assert len(mine) == 2 and {t["team_name"] for t in mine} == {"Refund agent"} and all(t["cache"] == "off" for t in mine)
     assert (await agent.post("/agent/feedback", json={"trace_id": events[-1]["trace_id"], "good": True})).status_code == 202
     assert await pool.fetchval("SELECT good FROM feedback WHERE trace_id = $1::uuid", events[-1]["trace_id"]) is True

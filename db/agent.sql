@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS agent_chats (
     messages   JSONB NOT NULL DEFAULT '[]',   -- kept here, so that a visitor can't invent tool results
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Which instructions does the agent follow in this chat? A prompt of the registry, and a version of it (NULL: the live one).
+ALTER TABLE agent_chats ADD COLUMN IF NOT EXISTS prompt  TEXT NOT NULL DEFAULT 'refund-agent';
+ALTER TABLE agent_chats ADD COLUMN IF NOT EXISTS version INTEGER;
 CREATE TABLE IF NOT EXISTS agent_orders (
     chat_id      UUID NOT NULL REFERENCES agent_chats(id) ON DELETE CASCADE,
     id           TEXT NOT NULL,

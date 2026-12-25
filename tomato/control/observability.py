@@ -20,9 +20,10 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from tomato.control.access import Caller, check_access, may_read, visible_team
+from tomato.control.access import ADMINS, PLATFORM, Caller, check_access, may_read, visible_team
+from tomato.control.summary import protected
 from tomato.gateway.trace import STREAM
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
@@ -45,6 +46,11 @@ _STATS = f"""
     percentile_cont(0.95) WITHIN GROUP (ORDER BY x.latency_ms) {_ANSWERED} AS p95_ms,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY x.overhead_ms) {_ANSWERED} AS overhead_p50_ms,
     percentile_cont(0.95) WITHIN GROUP (ORDER BY x.overhead_ms) {_ANSWERED} AS overhead_p95_ms"""
+# Visitors and automatic tests get teams of their own, hundreds of them. In a report all of them are one line,
+# unless somebody asks for one of these teams. The same goes for teams that have been deleted.
+_KNOWN = f"$2::uuid IS NOT NULL OR t.owner IN ('{ADMINS}', '{PLATFORM}')"
+_TEAM = f"""CASE WHEN {_KNOWN} THEN x.team_id END AS team_id,
+            CASE WHEN {_KNOWN} THEN x.team_name WHEN t.owner IS NULL THEN 'Deleted teams' ELSE 'Visitors and tests' END AS name"""
 _WHERE = "x.created_at > now() - $1::interval AND ($2::uuid IS NULL OR x.team_id = $2)"
 
 
@@ -105,8 +111,9 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
             await conn.execute("SET LOCAL statement_timeout = '15s'")      # no report may block the database
             totals = await conn.fetchrow(f"SELECT {_STATS} FROM traces x WHERE {_WHERE}", window, team)
             teams = await conn.fetch(
-                f"SELECT x.team_id, max(x.team_name) AS name, {_STATS} FROM traces x WHERE {_WHERE} "
-                "GROUP BY x.team_id ORDER BY cost_inr DESC, requests DESC LIMIT 100", window, team)
+                f"SELECT {_TEAM}, {_STATS} FROM traces x LEFT JOIN teams t ON t.id = x.team_id WHERE {_WHERE} "
+                "GROUP BY 1, 2 ORDER BY cost_inr DESC, requests DESC LIMIT 100", window, team)
+            done = await protected(conn, window, team)
             models = await conn.fetch(
                 f"SELECT x.provider, x.model, {_STATS} FROM traces x WHERE {_WHERE} AND x.model IS NOT NULL "
                 "GROUP BY x.provider, x.model ORDER BY requests DESC", window, team)
@@ -130,7 +137,8 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
         waiting = month = None
     return {
         "hours": hours, "step_seconds": int(step.total_seconds()), "totals": _numbers(totals),
-        "teams": [{**_numbers(r), "team_id": str(r["team_id"])} for r in teams],
+        "teams": [{**_numbers(r), "team_id": r["team_id"] and str(r["team_id"])} for r in teams],
+        "protected": done,                       # what the platform did for the teams
         "models": [_numbers(r) for r in models],
         "timeline": [{**_numbers(r), "t": r["t"].isoformat()} for r in timeline],
         "provider_troubles": [dict(r) for r in troubles],
@@ -140,11 +148,33 @@ async def _report(state: Any, hours: int, team: UUID | None) -> dict[str, Any]:
     }
 
 
-_SUMMARY = ("id, created_at, team_id, team_name, session_id, route, policy, requested_model, prompt, prompt_version, stream, "
-            "provider, model, "
-            "status, error_code, prompt_tokens, completion_tokens, cost_inr, latency_ms, first_words_ms, overhead_ms, "
-            "cache, saved_inr, fallback, guardrails")
-_OUTCOMES = {"ok": "status < 400", "refused": "status BETWEEN 400 AND 498", "failed": "status >= 500"}
+_SUMMARY = ", ".join(f"x.{name}" for name in (
+    "id", "created_at", "team_id", "team_name", "session_id", "route", "policy", "requested_model", "prompt", "prompt_version", "stream",
+    "provider", "model", "status", "error_code", "prompt_tokens", "completion_tokens", "cost_inr", "latency_ms", "first_words_ms",
+    "overhead_ms", "cache", "saved_inr", "fallback", "guardrails"))
+# What was asked: the newest message of the user, shortened. A message is a text, or a list of texts and pictures.
+_QUESTION = """(SELECT left(CASE jsonb_typeof(m->'content') WHEN 'string' THEN m->>'content'
+                            ELSE (SELECT string_agg(p->>'text', ' ') FROM jsonb_path_query(m, '$.content[*]') p) END, 200)
+                FROM jsonb_path_query(x.request, '$.messages[*]') WITH ORDINALITY AS a(m, i)
+                WHERE m->>'role' = 'user' ORDER BY i DESC LIMIT 1) AS question"""
+
+# Whose request is it? What a visitor may read depends on the answer, so the list and the single request
+# must ask in exactly the same way. The team "Shadow tests" repeats what other teams' customers said. These texts
+# still belong to the team that is being tested. (If it was deleted, nobody owns them any more.)
+_OWNED_TRACES = """traces x LEFT JOIN teams t ON t.id = x.team_id
+    LEFT JOIN shadow_tests s ON x.session_id = 'shadow-' || s.id LEFT JOIN teams tested ON tested.id = s.team_id"""
+_OWNER = "CASE WHEN t.name = 'Shadow tests' THEN tested.owner ELSE t.owner END"
+
+# The filters of the list. The keys are what a client may send, the conditions are our own texts.
+Outcome = Literal["ok", "refused", "failed"]
+_OUTCOMES = {None: "true", "ok": "x.status < 400", "refused": "x.status BETWEEN 400 AND 498", "failed": "x.status >= 500"}
+Did = Literal["fallback", "cache", "hidden", "repaired"]
+_DID = {None: "true", "fallback": "x.fallback AND x.status < 400", "cache": "x.cache = 'hit'", "hidden": "x.guardrails ? 'hidden'",
+        "repaired": "x.guardrails->>'json' = 'repaired'"}
+Source = Literal["main", "mine", "strangers", "evals"]
+_TESTERS = "('Evals', 'Shadow tests', 'Load test')"          # our own programs that only try things out: too many, and not real
+_SOURCES = {None: "true", "main": f"t.owner IN ('{ADMINS}', '{PLATFORM}', $4) AND x.team_name NOT IN {_TESTERS}", "mine": "t.owner = $4",
+            "strangers": f"t.owner NOT IN ('{ADMINS}', '{PLATFORM}')", "evals": "x.team_name = 'Evals'"}
 
 
 def _story(row: asyncpg.Record) -> dict[str, Any]:
@@ -160,37 +190,53 @@ def _story(row: asyncpg.Record) -> dict[str, Any]:
 
 
 @router.get("/traces")
-async def list_traces(request: Request, team: UUID | None = None, outcome: Literal["ok", "refused", "failed"] | None = None,
-                      session: str | None = None, before: datetime | None = None, limit: int = 50):
-    """The newest first. For the next page, pass the created_at of the last one as `before`."""
-    condition = _OUTCOMES[outcome] if outcome else "true"     # one of our own texts, never the client's
+async def list_traces(request: Request, team: UUID | None = None, outcome: Outcome | None = None, did: Did | None = None,
+                      source: Source | None = None, session: str | None = None, before: datetime | None = None, limit: int = 50):
+    """The newest first. For the next page, pass the created_at of the last one as `before`.
+    `did`: what the platform did for the app. `source`: whose requests ("main": of the teams and of the caller)."""
+    caller: Caller = request.state.caller
     rows = await request.app.state.pool.fetch(
-        f"""SELECT {_SUMMARY} FROM traces
-            WHERE ($1::uuid IS NULL OR team_id = $1) AND ($2::text IS NULL OR session_id = $2)
-              AND ($3::timestamptz IS NULL OR created_at < $3) AND {condition}
-            ORDER BY created_at DESC LIMIT $4""", visible_team(request, team), session, before, max(1, min(limit, 200)))
-    return {"traces": [_story(r) for r in rows]}
+        f"""SELECT {_SUMMARY}, {_QUESTION}, {_OWNER} AS owner, $4::text AS caller FROM {_OWNED_TRACES}
+            WHERE ($1::uuid IS NULL OR x.team_id = $1) AND ($2::text IS NULL OR x.session_id = $2)
+              AND ($3::timestamptz IS NULL OR x.created_at < $3) AND {_OUTCOMES[outcome]} AND {_DID[did]} AND {_SOURCES[source]}
+            ORDER BY x.created_at DESC LIMIT $5""", visible_team(request, team), session, before, caller.name, max(1, min(limit, 200)))
+    return {"traces": [_without_secrets(caller, _story(r)) for r in rows]}
 
 
 @router.get("/traces/{trace_id}")
-async def get_trace(request: Request, trace_id: UUID):
-    # The team "Shadow tests" repeats what other teams' customers said. These texts still belong to the team
-    # that is being tested. (If it was deleted, nobody owns them any more, and visitors can't read them.)
-    row = await request.app.state.pool.fetchrow(
-        """SELECT x.*, CASE WHEN t.name = 'Shadow tests' THEN tested.owner ELSE t.owner END AS owner
-           FROM traces x LEFT JOIN teams t ON t.id = x.team_id
-                LEFT JOIN shadow_tests s ON x.session_id = 'shadow-' || s.id LEFT JOIN teams tested ON tested.id = s.team_id
-           WHERE x.id = $1""", trace_id)
-    if row is None or visible_team(request, row["team_id"]) != row["team_id"]:
-        raise HTTPException(404, "No such trace. (A new one takes a moment to arrive.)")
-    return _without_secrets(request.state.caller, _story(row))
+async def get_trace(request: Request, trace_id: UUID, wait: Annotated[float, Query(ge=0, le=5)] = 0):
+    """One request in full. A new record travels through the queue first. `wait`: if it isn't there yet, keep
+    looking for so many seconds. That is quicker, and kinder to the network, than asking again and again."""
+    for look in range(int(wait * 10) + 1):
+        if look:
+            await asyncio.sleep(0.1)
+        row = await request.app.state.pool.fetchrow(
+            f"SELECT x.*, {_OWNER} AS owner FROM {_OWNED_TRACES} WHERE x.id = $1", trace_id)
+        if row and visible_team(request, row["team_id"]) == row["team_id"]:
+            return _without_secrets(request.state.caller, _story(row))
+    raise HTTPException(404, "No such request. (A new one takes a moment to arrive.)")
+
+
+# What the asking app has written itself. A stranger could write anything there.
+_WRITTEN_BY_THE_APP = ("request", "response", "question", "session_id", "requested_model", "route", "prompt", "prompt_version")
 
 
 def _without_secrets(caller: Caller, story: dict[str, Any]) -> dict[str, Any]:
-    story["texts_hidden"] = not may_read(caller, story.pop("owner"))
+    """Everybody may see THAT something was asked, how long it took and what it cost. What was said is
+    for the team itself and for people who may see everything. Visitors can also read what our demo
+    programs said (the pages of these programs tell them so)."""
+    owner = story.pop("owner")
+    story.pop("caller", None)
+    story["mine"] = caller.role == "visitor" and owner == caller.name
+    story["texts_hidden"] = not may_read(caller, owner)
     if story["texts_hidden"]:
-        story["request"] = story["response"] = None
+        story.update({name: None for name in _WRITTEN_BY_THE_APP if name in story})
+        story["guardrails"].pop("json_problems", None)                # they quote the answer
+        if topic := story["guardrails"].get("topic"):
+            topic["blocked"] = bool(topic["blocked"])                 # that it was banned, but not its name
+        if owner != ADMINS:
+            story["team_name"] = "A visitor" if owner else "A deleted team"
     if caller.role in ("visitor", "team"):        # a company's error message can contain details of our account
-        for attempt in story["attempts"]:
+        for attempt in story.get("attempts") or []:
             attempt.pop("error", None)
     return story

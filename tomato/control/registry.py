@@ -91,7 +91,7 @@ async def list_prompts(request: Request):
         """SELECT p.*, count(v.version) AS versions,
                   (SELECT max(live_at) FROM prompt_history h WHERE h.prompt = p.name) AS live_since
            FROM prompts p JOIN prompt_versions v ON v.prompt = p.name GROUP BY p.name ORDER BY p.name""")
-    return {"prompts": [dict(r) for r in rows]}
+    return {"prompts": [{**dict(r), "locked": not may_change(request, r["owner"])} for r in rows]}
 
 
 @router.post("/prompts", status_code=201)

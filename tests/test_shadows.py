@@ -468,7 +468,7 @@ async def test_visitors_can_not_read_what_other_teams_said(shop, visitors, contr
     await filer.prepare()
     await filer.run_once(10)
     copies = (await shop.call(somebody_else, "GET", f"/traces?session=shadow-{test['id']}")).json()["traces"]
-    assert len(copies) == 2
+    assert len(copies) == 2 and "secret" not in json.dumps(copies)                     # the list has a column with the question
     for trace in copies:
         assert "secret" in (await shop.call(me, "GET", f"/traces/{trace['id']}")).text
         assert "secret" not in (await shop.call(somebody_else, "GET", f"/traces/{trace['id']}")).text
