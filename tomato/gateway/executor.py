@@ -42,6 +42,7 @@ from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.lookout import Look, Lookout
 from tomato.gateway.rests import RestingModels
 from tomato.gateway.routing import Target
+from tomato.gateway.usage import count_tokens
 from tomato.providers import ProviderError
 from tomato.providers.base import progress, queue_time_s
 from tomato.providers.pieces import has_words
@@ -53,6 +54,10 @@ LOOK_AGAIN_S = 0.1
 
 # A model asked to think hard may stay silent for a while without being broken.
 THINKING_PATIENCE = 4
+# If nobody else can help, waiting is better than an error.
+LAST_HOPE_PATIENCE = 3
+# A long question takes time to read: one more second for each 10,000 tokens.
+READS_TOKENS_PER_S = 10_000
 
 
 @dataclass
@@ -137,7 +142,7 @@ class Patience:
             self.alarm.reschedule(self.sent_at + self.whole_s)
 
     def is_over(self) -> ProviderError:
-        said = f"no whole answer within {self.whole_s:g}s" if self.begun else f"no words within {self.silence_s:g}s"
+        said = f"no whole answer within {self.whole_s:g}s" if self.begun else f"no words within {self.silence_s:.3g}s"
         return ProviderError(self.name, said, retry_same=False, is_silent=True)
 
 
@@ -164,19 +169,20 @@ class Executor:
         return await self.look_around()
 
     async def _run(
-        self, targets: list[Target], chaos: set[str], call: Callable[[Target], Awaitable[T]]
+        self, targets: list[Target], chaos: set[str], call: Callable[[Target, bool], Awaitable[T]]
     ) -> tuple[Target, T, list[Attempt]]:
+        """`call` asks one model. It also learns whether this is the last hope, because then it can wait longer."""
         attempts: list[Attempt] = []
         given_up: set[str] = set()  # companies that can't help with this request
         skipped: list[Target] = []  # because their circuit is open
         resting: list[tuple[float, Target]] = []  # busy models, and in how many seconds they are back
         refused: ProviderError | None = None  # the first "bad request" answer we got
 
-        async def attempt(target: Target) -> tuple[T] | None:
+        async def attempt(target: Target, last_hope: bool) -> tuple[T] | None:
             """(value,) on success, None to move on to the next model."""
             nonlocal refused
             try:
-                return (await self._try_provider(target, call, attempts),)
+                return (await self._try_provider(target, lambda t: call(t, last_hope), attempts),)
             except ProviderError as e:
                 if e.is_client_error:
                     if refused is not None:  # two companies agree: it IS the request
@@ -188,7 +194,11 @@ class Executor:
                     given_up.add(target.provider.name)
                 return None
 
-        for target in targets:
+        def can_help(t: Target, look: Look) -> bool:
+            name = t.provider.name
+            return name not in given_up | chaos | set(look.open_until) and not look.seconds_to_rest(t.label)
+
+        for i, target in enumerate(targets):
             name = target.provider.name
             if name in given_up:
                 continue
@@ -214,7 +224,7 @@ class Executor:
                 attempts.append(Attempt(name, target.model, ok=False, reason="circuit_open"))
                 skipped.append(target)
                 given_up.add(name)
-            elif done := await attempt(target):
+            elif done := await attempt(target, not any(can_help(t, look) for t in targets[i + 1 :])):
                 return target, done[0], attempts
 
         back_in_s, first_back = min(resting, key=lambda r: r[0], default=(0.0, None))
@@ -225,7 +235,7 @@ class Executor:
                 self.outside_s += back_in_s
                 await asyncio.sleep(back_in_s)
             attempts.append(Attempt(target.provider.name, target.model, ok=False, reason="last_resort"))
-            if done := await attempt(target):
+            if done := await attempt(target, target is skipped[-1]):
                 return target, done[0], attempts
 
         if refused is not None:
@@ -299,12 +309,17 @@ class Executor:
         effort = catalog.find(target.provider.name, target.model).effort_for(body.get("reasoning_effort"))
         return normal_s * (THINKING_PATIENCE if catalog.thinks_hard(effort) else 1)
 
+    def _silence_limit(self, target: Target, body: dict[str, Any], last_hope: bool) -> float:
+        """How long this model may take until its first words."""
+        normal_s = self.settings.first_chunk_timeout_s * (LAST_HOPE_PATIENCE if last_hope else 1)
+        return self._time_limit(normal_s, target, body) + count_tokens(None, body, {})[0] / READS_TOKENS_PER_S
+
     async def chat(
         self, targets: list[Target], chaos: set[str], body: dict[str, Any]
     ) -> tuple[Target, dict[str, Any], list[Attempt]]:
-        async def call(t: Target) -> dict[str, Any]:
-            silence_s, whole_s = self.settings.first_chunk_timeout_s, self.settings.provider_timeout_s
-            patience = Patience(t, self._time_limit(silence_s, t, body), self._time_limit(whole_s, t, body))
+        async def call(t: Target, last_hope: bool) -> dict[str, Any]:
+            whole_s = self._time_limit(self.settings.provider_timeout_s, t, body)
+            patience = Patience(t, self._silence_limit(t, body, last_hope), whole_s)
             try:
                 async with patience.alarm:
                     return await t.provider.chat({**body, "model": t.model})
@@ -324,8 +339,8 @@ class Executor:
         back until there is something worth sending.
         """
 
-        async def call(t: Target) -> tuple[list[dict], AsyncGenerator[dict]]:
-            patience = Patience(t, self._time_limit(self.settings.first_chunk_timeout_s, t, body))
+        async def call(t: Target, last_hope: bool) -> tuple[list[dict], AsyncGenerator[dict]]:
+            patience = Patience(t, self._silence_limit(t, body, last_hope))
             stream = t.provider.stream({**body, "model": t.model})
             early: list[dict] = []
             try:

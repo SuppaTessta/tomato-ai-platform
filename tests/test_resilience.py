@@ -157,6 +157,42 @@ async def test_slow_first_chunk_falls_back(gateway, api_key):
     assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("question", "shut", "who"),
+    [
+        ("[mock-a:slow=200] hi", "", "mock-b"),  # somebody else can help at once
+        ("[mock-a:slow=200] [mock-b:slow=200] hi", "", "mock-b"),  # nobody is left after mock-b, so it gets more time
+        ("[mock-a:slow=200] hi", "mock-b", "mock-a"),  # nobody else is there from the beginning
+        ("[mock-a:slow=200] " + "rice and dal " * 700, "", "mock-a"),  # a long question takes time to read
+    ],
+    ids=["leaves", "last hope", "only hope", "long question"],
+)
+async def test_we_are_only_impatient_if_somebody_else_can_help(gateway, api_key, question, shut, who, stream):
+    settings = gateway_app.state.settings
+    gateway_app.state.settings = dataclasses.replace(settings, first_chunk_timeout_s=0.1)
+    headers = {**auth(api_key), **({"X-Tomato-Chaos": f"fail-provider={shut}"} if shut else {})}
+    try:
+        r = await gateway.post("/v1/chat/completions", json=chat(question, stream=stream), headers=headers)
+    finally:
+        gateway_app.state.settings = settings
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == who
+
+
+async def test_a_broken_company_is_nobody_who_can_help(gateway, api_key):
+    """mock-b's circuit is open. Leaving a slow mock-a for it would end in an error."""
+    settings = gateway_app.state.settings
+    bad = chat("[mock-b:fail=500] hi", model="mock-b/mock-b-model")
+    for _ in range(6):
+        await gateway.post("/v1/chat/completions", json=bad, headers=auth(api_key))
+    gateway_app.state.settings = dataclasses.replace(settings, first_chunk_timeout_s=0.1)
+    try:
+        r = await gateway.post("/v1/chat/completions", json=chat("[mock-a:slow=200] hi"), headers=auth(api_key))
+    finally:
+        gateway_app.state.settings = settings
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-a"
+
+
 async def test_pinned_provider_still_has_fallback(gateway, api_key):
     body = {"model": "mock-b/mock-b-model", "messages": [{"role": "user", "content": "[mock-b:fail=500] hi"}]}
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))

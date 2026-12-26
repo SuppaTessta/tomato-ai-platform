@@ -117,8 +117,8 @@ class Settings:
     # --- Resilience (M2) ---
     # Longest we wait for a complete (non-streaming) answer.
     provider_timeout_s: float = _setting("PROVIDER_TIMEOUT_S", "60", float)
-    # Longest we wait for a stream's first words.
-    first_chunk_timeout_s: float = _setting("FIRST_CHUNK_TIMEOUT_S", "10", float)
+    # Longest we wait for the first words, if another model can help. The executor knows when to wait longer.
+    first_chunk_timeout_s: float = _setting("FIRST_CHUNK_TIMEOUT_S", "5", float)
     # Tries per provider before moving to the next one (1 = no retry).
     max_attempts_per_provider: int = _setting("MAX_ATTEMPTS_PER_PROVIDER", "2", int)
     # Wait before a retry: base * 2^attempt, plus random jitter, capped at max.

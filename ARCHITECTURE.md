@@ -105,7 +105,7 @@ the second round the others follow. What happens after a failure depends on what
 | 429 "too many per minute" | this model rests as long as it asks for, at most a minute, and the next one takes over |
 | 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
 | 503, 529 "overloaded" | once more, then the next one. Another model of the same company may still be fine |
-| no first word after 10 s, or no end after 60 s | the next one, at once: we have waited long enough |
+| no first word after 5 s (15 s if nobody else can help), or no end after 60 s | the next one, at once: we have waited long enough |
 | 401, 403, 404 | the next one: our key or a model name is wrong |
 | 400, 413, 422 | one second opinion from another company. If it refuses, too, the request is wrong: tell the client |
 

@@ -154,7 +154,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - **Trade-off:** availability over exactness. The response header
   `X-Tomato-Fallback: true` makes the switch visible to the client.
 
-### D20. Streaming fallback only before the first chunk; first-chunk timeout 15 s (10 s since D114)
+### D20. Streaming fallback only before the first chunk; first-chunk timeout 15 s (5 s since D118)
 - Once bytes reach the client we're committed (HTTP 200 already sent), so a
   mid-stream failure becomes an SSE error event and a breaker failure.
 - A provider that sends nothing for 15 s counts as failed, so a hung provider
@@ -278,7 +278,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
   slow this morning is tested again.
 
 ### D39. A timeout is not retried on the same provider
-- Limits: 60 s for a full answer, 15 s for a stream's first words (since D114: 10 s for the first words
+- Limits: 60 s for a full answer, 15 s for a stream's first words (since D118: 5 s for the first words
   of every answer), four times that when the client asks for deep thinking. After waiting that long,
   asking the same model again would double the wait; the next one is the better bet.
 
@@ -1032,7 +1032,7 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - **Why so long?** Without a stream, a company sends nothing until the whole answer is ready. From outside, a long answer that is
   being written and a company that hangs look the same: silence. So we had to be patient with both.
 - **Now we ask for a stream in any case,** and put the pieces together for a customer who wants the answer in one go. The first words
-  must be there after 10 seconds, the last ones after 60. A model that is asked to think hard gets four times as long.
+  must be there after 10 seconds (5 since D118), the last ones after 60. A model that is asked to think hard gets four times as long.
 - The wait in our own queue (D91) doesn't count. That is not the company's silence. Before, it did count, and in a crowd a healthy
   company could be given up too early.
 - **A silent model doesn't speak for its company.** That evening, gemini-3.1-flash-lite hung in one of six cases, while
@@ -1071,3 +1071,15 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - **The judge fills in a form:** a reason in one sentence, then A, B or SAME. Asked for a single word, Claude Haiku explained itself
   first, and nobody could read its verdict. The report shows the reason, and says "today's answer" instead of A.
 - **Rejected: leaving expensive answers out of the average.** The team really pays for them.
+
+### D118. Five seconds of silence are enough, if somebody else can help (extends D114)
+- From one evening to the next (25 and 26 December), gemini-3.1-flash-lite went silent in 8 of 76 requests on the live server. The
+  other models never did. D114 caught it every time, but every time the customer waited 10 seconds for nothing.
+- So we looked at the last 1,400 requests there. The slowest *whole* answer of a healthy model took 5.7 seconds, and 99 of 100
+  answers of Claude Haiku took less than 2.7. For the *first* words, 5 seconds are enough.
+- **But only while another model can help.** The last one gets 15 seconds, because waiting is better than an error. The free spare
+  at OpenRouter needs that: a short answer took it up to 10.5 seconds. A company whose circuit is open is no help, and
+  neither is a model that rests.
+- **A long question takes time to read:** one more second for each 10,000 tokens.
+- **Rejected: taking the model off the menu.** Nine times out of ten it is fine, and it is Google's cheapest one. **Patience from
+  each model's own times** (say, eight times its usual one): one more question to Redis for every request, to gain a second or two.
