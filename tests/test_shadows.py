@@ -32,12 +32,17 @@ TODAY, CANDIDATE, JUDGE = "mock-a/mock-a-model", "mock-b/mock-b-model", "mock-b/
 MENU = {TODAY: 1, CANDIDATE: 2, JUDGE: 5}
 
 
+def verdict(word, reason="They say the same."):
+    """What a judge answers."""
+    return json.dumps({"reason": reason, "verdict": word})
+
+
 class Restaurant:
     """A team whose customers ask, a clerk, and models that say what the test tells them to."""
 
     def __init__(self, call, redis, http):  # noqa: F811
         self.call, self.redis, self.http = call, redis, http
-        self.says = {TODAY: "On its way.", CANDIDATE: "It comes soon.", JUDGE: "SAME"}  # or a list: one after the other
+        self.says = {TODAY: "On its way.", CANDIDATE: "It comes soon.", JUDGE: verdict("SAME")}  # or a list
         self.takes_s = {TODAY: 0.0, CANDIDATE: 0.0, JUDGE: 0.0}
         self.finish = "stop"
         self.asked = []  # what the companies were asked: (model, request)
@@ -243,7 +248,6 @@ async def test_personal_details_reach_nobody(shop):
 
 async def test_a_pair_from_the_order_to_the_report(shop):
     shop.takes_s = {TODAY: 0.05, CANDIDATE: 0.15, JUDGE: 0.0}
-    shop.says[JUDGE] = "same."
     test = await shop.start()
     order = await shop.order("Where is my food?", temperature=0.5, max_tokens=50, stream_options=None)
     report = await shop.report(test)
@@ -253,7 +257,8 @@ async def test_a_pair_from_the_order_to_the_report(shop):
         "On its way.",
         "It comes soon.",
     )
-    assert (pair["verdict"], pair["why"], pair["live_model"]) == ("same", f"judged by {JUDGE}", TODAY)
+    assert (pair["verdict"], pair["live_model"]) == ("same", TODAY)
+    assert pair["why"] == f"They say the same. (Judge: {JUDGE})"
     # 100 tokens in and 10 out, with the prices in catalog.py and 100 rupees per dollar
     assert (pair["live_cost_inr"], pair["candidate_cost_inr"]) == (0.0014, 0.0028)
     assert 50 <= pair["live_latency_ms"] < 140 and 150 <= pair["candidate_latency_ms"] < 300
@@ -313,25 +318,36 @@ async def test_our_own_checks_do_not_make_todays_model_look_slow_or_expensive(sh
 
 
 @pytest.mark.parametrize(
-    "word, first_better, second_better",
+    "said, first_better, second_better",
     [
-        ("A", "live", "candidate"),
-        ("**b**", "candidate", "live"),
-        (" same.\n", "same", "same"),
-        ("Both are good", "unclear", "unclear"),
+        (verdict("A"), "live", "candidate"),
+        (verdict("B"), "candidate", "live"),
+        (verdict("SAME"), "same", "same"),
+        ("Both answers are reasonable. The system prompt asks for", "unclear", "unclear"),  # a real judge, 26 Dec
         ("", "unclear", "unclear"),
     ],
 )
-async def test_the_judge_does_not_know_whose_answer_is_whose(shop, monkeypatch, word, first_better, second_better):
-    shop.says[JUDGE] = word
+async def test_the_judge_does_not_know_whose_answer_is_whose(shop, monkeypatch, said, first_better, second_better):
+    shop.says[JUDGE] = said
     test = await shop.start()
-    for order, verdict in ((["live", "candidate"], first_better), (["candidate", "live"], second_better)):
+    for order, better in ((["live", "candidate"], first_better), (["candidate", "live"], second_better)):
         monkeypatch.setattr(worker.random, "sample", lambda *_, order=order: order)
         await shop.order()
-        assert (await shop.report(test))["results"][0]["verdict"] == verdict
+        assert (await shop.report(test))["results"][0]["verdict"] == better
         material = next(body for model, body in reversed(shop.asked) if model == JUDGE)["messages"][1]["content"]
         a, b = [shop.says[{"live": TODAY, "candidate": CANDIDATE}[side]] for side in order]
         assert f"<answer_a>\n{a}\n</answer_a>\n<answer_b>\n{b}\n</answer_b>" in material
+
+
+async def test_the_reader_learns_who_is_who(shop, monkeypatch):
+    """The judge speaks of A and B, because it must not know more. The report must not."""
+    shop.says[JUDGE] = verdict("A", "Answer A is kinder, but answer B can answer a question.")
+    test = await shop.start()
+    monkeypatch.setattr(worker.random, "sample", lambda *_: ["candidate", "live"])
+    await shop.order()
+    assert (await shop.report(test))["results"][0]["why"].startswith(
+        "The candidate's answer is kinder, but today's answer can answer a question. (Judge: "
+    )
 
 
 async def test_without_a_judge_there_is_no_verdict(shop):
@@ -657,14 +673,34 @@ async def test_the_numbers_of_a_report(shop, finished):
         "UPDATE shadow_results SET verdict = 'same' WHERE test_id = $1::uuid AND verdict = 'unclear'", finished["id"]
     )
     assert (await shop.report(finished))["conclusion"] == (
-        "mock-b-model would cost 75% less and answer 0.5 s sooner. In 18 of 20 pairs its answer was as good or better. "
-        "It gave no answer to 1 of 21 requests."
+        "No clear difference. The candidate won 1 pair, today's answers won 2, and 17 were equally good. "
+        "By luck, that happens in 100 of 100 tests. The candidate gave no answer to 1 of 21 requests. "
+        "mock-b-model would cost 75% less and answer 0.5 s sooner."
     )
     assert [p["question"] for p in (await shop.report(finished, query="?verdict=live"))["results"]] == [
         "question 19",
         "question 18",
     ]
     assert (await shop.call(ADMIN, "GET", f"/shadows/{finished['id']}?verdict=perfect")).status_code == 422
+
+
+async def test_a_few_expensive_answers_can_not_hide_in_the_average(shop, finished):
+    """The first long test on the live server said "43% less". Two answers of an expensive model had made 59% of the bill."""
+    (only,) = (await shop.report(finished))["by_model"]
+    assert only == {"model": TODAY, "answers": 20, "cost_of_1000_inr": 4, "share_of_cost": 1, "p50_ms": 1050}
+    await control_app.state.pool.execute(
+        """UPDATE shadow_results SET live_model = $2, live_cost_inr = 0.076 WHERE test_id = $1::uuid AND question = 'question 1'""",
+        finished["id"],
+        JUDGE,
+    )
+    usual, expensive = (await shop.report(finished))["by_model"]
+    assert (usual["model"], usual["answers"], usual["share_of_cost"]) == (TODAY, 19, 0.5)
+    assert (expensive["model"], expensive["answers"], expensive["share_of_cost"], expensive["cost_of_1000_inr"]) == (
+        JUDGE,
+        1,
+        0.5,
+        76,
+    )
 
 
 async def test_assistants_can_ask_for_the_report(shop, finished, control):
@@ -681,6 +717,41 @@ async def test_assistants_can_ask_for_the_report(shop, finished, control):
 
 
 @pytest.mark.parametrize(
+    "won, lost, words",
+    [
+        (
+            2,
+            13,
+            "Today's answers are better. The candidate won 2 pairs, today's answers won 13, and 7 were equally good. "
+            "By luck, that happens in less than 1 of 100 tests.",
+        ),
+        (
+            13,
+            4,
+            "The candidate's answers are better. The candidate won 13 pairs, today's answers won 4, and 7 were equally good. "
+            "By luck, that happens in 5 of 100 tests.",
+        ),
+        (
+            9,
+            4,
+            "No clear difference. The candidate won 9 pairs, today's answers won 4, and 7 were equally good. "
+            "By luck, that happens in 27 of 100 tests.",
+        ),
+        (
+            0,
+            13,
+            "Today's answers are better. The candidate won no pair, today's answers won 13, and 7 were equally good.",
+        ),
+    ],
+)
+def test_the_first_sentence_says_who_is_better(won, lost, words):
+    """The same rule as in the comparisons of prompts: a difference that a coin shows, too, is no difference."""
+    side = {"p50_ms": 1000, "cost_of_1000_inr": 4}
+    verdicts = {"same": 7, "candidate": won, "live": lost, "unclear": 2, "no_answer": 0}
+    assert conclusion("company/new-cook", side, side, verdicts).startswith(words)
+
+
+@pytest.mark.parametrize(
     "live, candidate, words",
     [
         ((1000, 10), (600, 3.8), "would cost 62% less and answer 0.4 s sooner."),
@@ -691,7 +762,7 @@ async def test_assistants_can_ask_for_the_report(shop, finished, control):
         ((1000, 0), (1000, 2), "would cost more, because today's answers are free, and"),
         ((1000, 0), (1000, 0), "would be free, like today and"),
         ((1000, 2), (1000, 0), "would cost 100% less and"),
-        ((1000, 10), (1000, None), "In 25 of 30 pairs"),  # nothing but broken JSON: there is no price
+        ((1000, 10), (1000, None), "in 100 of 100 tests."),  # nothing but broken JSON: there is no price
     ],
 )
 def test_the_conclusion_is_written_by_plain_rules(live, candidate, words):
@@ -700,7 +771,11 @@ def test_the_conclusion_is_written_by_plain_rules(live, candidate, words):
 
     verdicts = {"same": 20, "candidate": 5, "live": 5, "unclear": 9, "no_answer": 0}
     text = conclusion("company/new-cook", side(*live), side(*candidate), verdicts)
-    assert words in text and text.endswith("In 25 of 30 pairs its answer was as good or better.")
+    assert (
+        text.startswith("No clear difference. ")
+        and words in text
+        and (candidate[1] is not None or text.endswith(words))
+    )
     assert "too little to decide" in conclusion(
         "company/new-cook", side(*live), side(*candidate), {**verdicts, "same": 9}
     )

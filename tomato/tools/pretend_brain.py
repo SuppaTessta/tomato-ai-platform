@@ -112,7 +112,10 @@ def good_answer(question: str) -> str:
 def better_answer(question: str) -> str:
     """The judge of shadow tests: whoever isn't sure loses. Everything else is equally good."""
     a, b = (NOT_SURE in part(f"answer_{letter}", question) for letter in "ab")
-    return "SAME" if a == b else "B" if a else "A"
+    if a == b:
+        return json.dumps({"reason": "Answer A and answer B help the customer equally.", "verdict": "SAME"})
+    good, bad = ("B", "A") if a else ("A", "B")
+    return json.dumps({"reason": f"Answer {bad} isn't sure, and answer {good} says what to do.", "verdict": good})
 
 
 # The instructions for these jobs begin like this.

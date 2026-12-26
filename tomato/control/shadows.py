@@ -24,6 +24,7 @@ from tomato.control.access import (
     visible_team,
 )
 from tomato.control.registry import Form, list_models
+from tomato.evals import luck
 from tomato.teams import announce_change
 from tomato.workers.shadows import TEAM
 
@@ -116,20 +117,36 @@ def _view(r: asyncpg.Record) -> dict[str, Any]:
 
 
 def conclusion(model: str, live: dict[str, Any], candidate: dict[str, Any], verdicts: dict[str, int]) -> str:
-    """The report in two sentences. Plain rules write them, not a model, so they can't flatter anybody."""
-    good = verdicts["same"] + verdicts["candidate"]
-    judged = good + verdicts["live"]
+    """The report in a few sentences. Plain rules write them, not a model, so they can't flatter anybody.
+    Quality comes first: a cheap model with worse answers is no bargain."""
+    judged = verdicts["same"] + verdicts["candidate"] + verdicts["live"]
     silent = (
-        f" It gave no answer to {verdicts['no_answer']} of {sum(verdicts.values())} requests."
+        f" The candidate gave no answer to {verdicts['no_answer']} of {sum(verdicts.values())} requests."
         if verdicts["no_answer"]
         else ""
     )
     if judged < ENOUGH:
         return f"Judged pairs so far: {judged}. That is too little to decide, {ENOUGH} are the minimum.{silent}"
-    quality = f"In {good} of {judged} pairs its answer was as good or better.{silent}"
+    quality = f"{_who_is_better(verdicts)}{silent}"
     if candidate["cost_of_1000_inr"] is None:  # nothing but broken JSON: there is no price
         return quality
-    return f"{model.split('/', 1)[1]} would {_price(live, candidate)} and {_speed(live, candidate)}. {quality}"
+    return f"{quality} {model.split('/', 1)[1]} would {_price(live, candidate)} and {_speed(live, candidate)}."
+
+
+def _who_is_better(verdicts: dict[str, int]) -> str:
+    won, lost = verdicts["candidate"], verdicts["live"]
+    chance = luck(won, lost)  # the same rule as in the comparisons of prompts
+    better = (
+        "No clear difference."
+        if chance >= 0.05
+        else f"{'The candidate' if won > lost else 'Today'}'s answers are better."
+    )
+    pairs = {0: "no pair", 1: "1 pair"}.get(won, f"{won} pairs")
+    often = "less than 1" if chance < 0.01 else f"{chance * 100:.0f}"
+    return (
+        f"{better} The candidate won {pairs}, today's answers won {lost}, and {verdicts['same']} were equally good. "
+        f"By luck, that happens in {often} of 100 tests."
+    )
 
 
 def _price(live: dict[str, Any], candidate: dict[str, Any]) -> str:
@@ -152,6 +169,15 @@ def _speed(live: dict[str, Any], candidate: dict[str, Any]) -> str:
 
 
 # ---------- the endpoints ----------
+
+
+# One row for each model that gave today's answers. An average can hide that two expensive answers made up most of the bill.
+_BY_MODEL = """
+    SELECT live_model AS model, count(*) AS answers, avg(live_cost_inr)::float8 * 1000 AS cost_of_1000_inr,
+           coalesce(sum(live_cost_inr) / nullif(sum(sum(live_cost_inr)) OVER (), 0), 0)::float8 AS share_of_cost,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY live_latency_ms) AS p50_ms
+    FROM shadow_results WHERE test_id = $1 AND candidate_latency_ms IS NOT NULL
+    GROUP BY live_model ORDER BY answers DESC, live_model"""
 
 
 async def _find(request: Request, test_id: UUID) -> dict[str, Any]:
@@ -231,7 +257,8 @@ async def get_test(request: Request, test_id: UUID, verdict: Verdict | None = No
     texts_hidden = not may_read(request.state.caller, test["team_owner"])
     if texts_hidden:
         pairs = [{**p, "question": None, "live_answer": None, "candidate_answer": None, "why": None} for p in pairs]
-    return {**test, "texts_hidden": texts_hidden, "results": pairs}
+    by_model = [dict(r) for r in await request.app.state.pool.fetch(_BY_MODEL, test_id)]
+    return {**test, "by_model": by_model, "texts_hidden": texts_hidden, "results": pairs}
 
 
 @router.post("/{test_id}/stop")

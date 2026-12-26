@@ -283,7 +283,8 @@ the same result, the page says "No clear winner" (`tomato/evals.py`).
 "What if this team used the other model?" The gateway puts copies of some requests with their answers into a tray, *after* the
 customer has got his. A clerk asks the candidate, and a third model judges which answer is better, without knowing the names, and
 with a coin deciding which one it reads first. If the candidate wants to use a tool, that is only written down: nobody gets a
-refund twice. The report compares quality, time and price, and says "too little to decide" below 20 judged pairs.
+refund twice. The report says who is better and how sure that is, shows the judge's reason for every pair, and compares time and
+price, also for each of today's models. Below 20 judged pairs it says "too little to decide".
 
 ## Refund agent
 

@@ -1039,6 +1039,8 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   gemini-3.5-flash-lite answered every time. So the company's other model may still be asked, before the spare with its 50
   questions a day.
 - One way of asking instead of two also makes the program shorter.
+- It helped for real the next day. At 12:47 and at 13:04 on 26 December, Gemini said nothing on the live server. After 10 seconds,
+  Claude was asked. The customers had their answers after 11.4 and 10.8 seconds, and not after more than a minute.
 - **Rejected: less patience with whole answers.** It would cut long answers that are fine.
 - **Rejected: asking the next company while the first one is still silent.** It pays twice, and nobody can explain the bill.
 
@@ -1057,3 +1059,15 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   answers, the test can't start. It would wait for its first pair for ever.
 - The list of tests leaves out what other visitors try, like the lists of prompts and comparisons.
 - **Rejected: fixing the team to one model during the test.** A test must not change what customers get.
+
+### D117. A report that can't mislead (extends D108)
+- The first finished shadow test (24 pairs, 26 December) said: "gemini-3.5-flash-lite would cost 43% less. In 9 of 22 pairs its
+  answer was as good or better." Both sentences are true, and both lead to the wrong decision.
+- **The price:** two of today's 24 answers came from the expensive Claude model, and made up 59% of the cost. The model that gives 20
+  of the 24 answers is cheaper than the candidate. So a table now shows every model that answered: how often, how fast, at what
+  price, and its share of the cost.
+- **The quality:** "9 of 22" sounds harmless. But today's answers won 13 pairs, and the candidate won 2. So the first sentence now
+  says who is better, and how often luck alone would show such a result. It is the same rule as in the comparisons.
+- **The judge fills in a form:** a reason in one sentence, then A, B or SAME. Asked for a single word, Claude Haiku explained itself
+  first, and nobody could read its verdict. The report shows the reason, and says "today's answer" instead of A.
+- **Rejected: leaving expensive answers out of the average.** The team really pays for them.

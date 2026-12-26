@@ -97,6 +97,7 @@ function reportOf(t, filter) {
       h("div", { class: "meter" }, h("i", { style: { width: `${t.pairs / t.wanted * 100}%` } }))),
     t.why && problem(new Error(`The platform stopped this test: ${t.why}`)),
     t.pairs > 0 && h("div", { class: "two" }, card("Result", h("p", {}, t.conclusion), verdictBar(t.verdicts)), sideBySide(t)),
+    t.by_model.length > 1 && whoAnswered(t.by_model),
     pairs(t, filter),
   ].filter(Boolean);
 }
@@ -111,7 +112,7 @@ function verdictBar(verdicts) {
 }
 
 function sideBySide(t) {
-  const column = (name, models) => h("span", {}, name, h("br"), h("span", { class: "soft" }, models.map(short).join(", ")));
+  const column = (name, models) => h("span", {}, name, h("br"), h("span", { class: "soft" }, models.length > 1 ? `${models.length} models` : models.map(short).join("")));
   const row = (name, write, field) => [name, write(t.live[field]), write(t.candidate[field])];
   return card("Side by side",
     h("div", { class: "sides" }, table({ words: ["Measured"], numbers: [column("Today", t.live.models), column("Candidate", t.candidate.models)] }, [
@@ -120,11 +121,20 @@ function sideBySide(t) {
     h("p", { class: "soft" }, "Both sides are measured with the same questions. Requests that today's model could not answer are not copied, so that share is not known here."));
 }
 
+// "43% less" can be true, and still mislead: here one sees whether a few expensive answers have made up most of today's bill.
+function whoAnswered(models) {
+  return card("Who gave today's answers",
+    h("p", { class: "soft" }, "The team's rule chooses the model, and another one steps in when it fails. A few answers of an expensive model can make up most of the bill."),
+    table({ words: ["Model"], numbers: ["Answers", "Response time, p50", "Cost of 1,000 answers", "Share of the cost"] },
+      models.map(m => [short(m.model), count(m.answers), millis(m.p50_ms), rupees(m.cost_of_1000_inr), percent(m.share_of_cost)])));
+}
+
 function pairs(t, filter) {
   const answer = (p, side) => h("div", {}, h("span", { class: "long" }, p[`${side}_answer`] || "–"),
     h("span", { class: "soft" }, `${millis(p[`${side}_latency_ms`])}, ${rupees(p[`${side}_cost_inr`])}`));
+  const reason = p => h("div", {}, nameOf(p.verdict), h("span", { class: "long soft" }, (p.why || "").replace(/ \(Judge: .*\)$/, "")));
   const rows = t.results.map(p => Object.assign(
-    [h("span", { class: "long" }, p.question || "–"), answer(p, "live"), answer(p, "candidate"), nameOf(p.verdict)], { id: p.trace_id, pair: p }));
+    [h("span", { class: "long" }, p.question || "–"), answer(p, "live"), answer(p, "candidate"), reason(p)], { id: p.trace_id, pair: p }));
   const empty = t.pairs ? "No pair with this verdict." : "No pairs yet. From now on, every request that another model than the candidate answers can become one.";
   return card("Pairs",
     t.texts_hidden && h("p", { class: "soft" }, "What was said is only shown to the team itself."),

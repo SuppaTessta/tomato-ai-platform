@@ -161,7 +161,8 @@ async def test_the_judge_of_shadow_tests_sees_who_is_not_sure():
     shadows = pytest.importorskip("tomato.workers.shadows")  # it comes with the branch "shadow"
 
     async def verdict(a: str, b: str) -> str:
-        return (await ask(shadows.judge_request(QUESTIONS[0]["messages"], a, b)["messages"]))["content"]
+        said = (await ask(shadows.judge_request(QUESTIONS[0]["messages"], a, b)["messages"]))["content"]
+        return json.loads(said)["verdict"]
 
     assert await verdict("You can cancel it in the app.", "Sure! You can cancel it in the app.") == "SAME"
     assert await verdict(NOT_SURE, "You can cancel it in the app.") == "B"
