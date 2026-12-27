@@ -108,8 +108,11 @@ async function show() {
   tidyUp();
   document.title = `${PAGES[name][0]}, Tomato AI Platform`;
   for (const link of app.querySelectorAll("header nav a")) {
-    if (link.hash === `#${name}`) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+    if (link.hash !== `#${name}`) link.removeAttribute("aria-current");
+    else {
+      link.setAttribute("aria-current", "page");
+      link.parentElement.scrollLeft = link.offsetLeft - link.parentElement.offsetLeft - 60; // on a phone, the menu is wider than the screen
+    }
   }
   const page = document.getElementById("main");
   scrollTo(0, 0);

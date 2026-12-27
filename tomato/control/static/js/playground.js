@@ -181,6 +181,7 @@ export function playground(page, [wanted, id]) {
       }
       if (slow) api(`/keys/${slow.id}`, "DELETE", null, me.key).catch(() => {});
       if (current === "twice" && runs.length > 1) shown = 1; // the interesting one
+      if (runs.length > 1) fill(runs[shown].request);        // the form and the code belong to the row that is open
       draw();
       say.textContent = runs.length > 1 ? TOGETHER[current](runs.map(r => r.trace)) : headline(runs[shown].trace);
     } catch (e) {
@@ -219,7 +220,7 @@ export function playground(page, [wanted, id]) {
     const by = t => (t.cache === "hit" ? "the cache" : t.status >= 400 ? (t.status === 429 ? "refused (429)" : "nobody") : t.model.split("/").at(-1));
     return h("section", { class: "card runs" }, !busy && h("h2", {}, TOGETHER[current](runs.map(r => r.trace))), h("table", {}, h("thead", {}, h("tr", {}, ["Request", "Answered by"].map(x => h("th", {}, x)), ["Took", "Cost"].map(x => h("th", { class: "num" }, x)))),
       h("tbody", {}, runs.map((r, i) => h("tr", { "aria-selected": String(i === shown) },
-        h("td", {}, h("button", { class: "plain", type: "button", onclick: () => { shown = i; draw(); } }, h("b", {}, r.request.label), h("small", {}, r.request.message))),
+        h("td", {}, h("button", { class: "plain", type: "button", onclick: () => { shown = i; fill(r.request); draw(); } }, h("b", {}, r.request.label), h("small", {}, r.request.message))),
         h("td", {}, by(r.trace)), h("td", { class: "num" }, millis(r.trace.latency_ms)), h("td", { class: "num" }, rupees(r.trace.cost_inr)))))));
   }
 

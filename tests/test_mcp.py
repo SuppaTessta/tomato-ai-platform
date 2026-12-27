@@ -94,6 +94,9 @@ async def test_which_team_spent_the_most_yesterday(control, yesterday):
     answer = await use(control, "spending", period="yesterday")
     assert [t["name"] for t in answer["teams"]][:2] == [b, a] and answer["teams"][0]["spent_inr"] == 9001
     assert (await use(control, "spending", period="today"))["teams"][0]["name"] == a
+    assert {"visitors, tests and deleted teams"} <= {
+        t["name"] for t in answer["other_spending"]
+    }  # no team of the company
 
 
 async def test_health_of_one_team(control, yesterday):

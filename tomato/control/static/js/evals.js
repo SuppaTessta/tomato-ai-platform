@@ -119,10 +119,10 @@ function verdictCard(run, prompt, reload) {
 
 // The answer, and the reason for it. (v.luck: see luck() in tomato/evals.py)
 function howSure(v) {
-  if (v.only_best + v.only_second === 0) return ["Not sure", "On every question both were right, or both were wrong."];
+  if (v.only_best + v.only_second === 0) return ["Not sure", "Both did equally well on every question."];
   const times = n => (n === 1 ? "once" : n ? `${n} times` : "never"), often = v.luck < 0.01 ? "less than 1" : Math.round(v.luck * 100);
   return [v.luck < 0.01 ? "Very sure" : isClear(v) ? "Quite sure" : "Not sure",
-    `Version ${v.best} alone was right ${times(v.only_best)}, version ${v.second} alone ${times(v.only_second)}. By luck, that happens in ${often} of 100 comparisons.`];
+    `Counted by question, version ${v.best} did better ${times(v.only_best)}, version ${v.second} ${times(v.only_second)}. By luck, that happens in ${often} of 100 comparisons.`];
 }
 
 function prices(run, v) {

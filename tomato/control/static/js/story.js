@@ -28,7 +28,12 @@ export function headline(t) {
   if (t.cache === "hit") return t.cache_info?.how === "same words"
     ? `Answered from the cache in ${millis(t.latency_ms)}. No model was asked.`
     : "Answered from the cache: an earlier question meant the same.";
-  if (t.fallback) return `${listed(down.map(provider))} ${down.length > 1 ? "were" : "was"} down, so ${provider(t.provider)} answered. The app got its answer as usual.`;
+  if (t.fallback) {
+    // One model of a company can be silent while its sister answers. Then we name the models.
+    const gone = down.filter(name => name !== t.provider), silent = called.filter(a => !a.ok && a.provider === t.provider).map(a => short(a.model));
+    const why = [gone.length && `${listed(gone.map(provider))} ${gone.length > 1 ? "were" : "was"} down`, silent.length && `${listed([...new Set(silent)])} gave no answer`].filter(Boolean).join(", and ");
+    return `${why}, so ${silent.length ? short(t.model) : provider(t.provider)} answered. ${t.latency_ms < 3000 ? "The app got its answer as usual." : `The app waited ${millis(t.latency_ms)}.`}`;
+  }
   if (called.some(a => !a.ok)) return `The first try failed. ${provider(t.provider)} answered at the ${called.length === 2 ? "second" : "next"} try.`;
   if (t.guardrails.hidden) return `The model never saw ${details(t, true)}.`;
   if (t.guardrails.json === "repaired") return "The first JSON was wrong. One retry repaired it.";
@@ -52,7 +57,8 @@ function times(t) {
 
 function timeBar(t) {
   const { own, helper, models } = times(t);
-  const parts = [["own", "Gateway", own], ["helper", "Checks by a small model", helper], ["model", t.model ? short(t.model) : "Models", models]]
+  const lost = Math.min(models, t.model ? t.attempts.filter(a => !a.ok).reduce((sum, a) => sum + (a.latency_ms || 0) + (a.then_waited_ms || 0), 0) : 0);
+  const parts = [["own", "Gateway", own], ["helper", "Checks by a small model", helper], ["lost", "Tries that failed", lost], ["model", t.model ? short(t.model) : "Models", models - lost]]
     .filter(([, , ms]) => ms > 0.05);
   const bar = parts.map(([kind, , ms]) => h("i", { class: kind, style: { flexGrow: ms } }));
   return h("div", { class: "where" },

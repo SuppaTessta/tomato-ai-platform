@@ -191,6 +191,7 @@ form { display: grid; gap: 12px; }
 .timebar i:first-child { border-radius: 3px 0 0 3px; } .timebar i:last-child { border-radius: 0 3px 3px 0; } .timebar i:only-child { border-radius: 3px; }
 .timebar .own, .legend .own { background: var(--ink); } .timebar .helper, .legend .helper { background: var(--main-2); }
 .timebar .model, .legend .model { background: var(--main); }
+.timebar .lost, .legend .lost { background: var(--bad); }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 14px; } .legend .key { white-space: nowrap; gap: 5px; } .legend .key i { width: 9px; height: 9px; border-radius: 2px; } .legend b { color: var(--ink); font-weight: 600; }
 .stops { list-style: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.4; }
 .stops li { position: relative; display: grid; grid-template-columns: 22px 1fr auto; gap: 0 11px; padding-bottom: 11px; }
@@ -280,7 +281,6 @@ button.plain { border: 0; background: none; padding: 2px 0; min-height: 0; text-
 }
 
 /* narrow screens, fingers, people who don't want movement */
-@media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 760px) {
   header, main { padding-inline: 16px; } header .brand { flex: 1; } header .tag { display: none; }
   .top select { flex: 1 1 140px; max-width: none; } .setup > div { flex: 1 1 100%; } .setup .group { overflow-x: auto; scrollbar-width: none; } .setup .group button { white-space: nowrap; flex: 1 0 auto; }

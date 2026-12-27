@@ -153,7 +153,7 @@ function limits({ near, teams }) {
   const over = near.filter(t => t.share >= 1).length, soon = near.filter(t => t.share < 1 && t.runs_out).length, free = teams.filter(t => t.limit === null).length;
   const inShort = oneTeam() ? (over ? "Yes, we have reached it." : soon ? "Yes, we will reach it this month." : "No, everything lasts until the end of the month.")
     : over ? `${over > 1 ? `${over} teams have reached their` : "1 team has reached its"} limit${soon ? `, ${soon} more will this month` : ""}.`
-    : soon ? `${soon > 1 ? `${soon} teams will reach their` : "1 team will reach its"} limit this month.` : "Nobody. All budgets last until the end of the month.";
+    : soon ? `${soon > 1 ? `${soon} teams will reach their` : "1 team will reach its"} limit this month.` : "No team of the company. All their budgets last until the end of the month.";
   return answer(oneTeam() ? "Are we close to a limit?" : "Who is close to a limit?", inShort,
     near.length > 0 && h("ul", { class: "rows" }, near.map(t => h("li", {},
       h("div", { class: "line" }, h("a", { href: `#teams/${t.id}` }, t.name), h("span", {}, limitInWords(t))), meter(t.share, t.share >= 1)))),
@@ -202,7 +202,9 @@ function askBox() {
   };
   return h("section", { class: "card stack asking" }, h("h2", {}, "Ask the platform"),
     h("form", { class: "say", onsubmit: e => { e.preventDefault(); ask(box.value.trim()); } }, box, send),
-    h("div", { class: "chips" }, EXAMPLES.map(text => h("button", { type: "button", onclick: () => ask(text) }, text)), h("p", { class: "fine" }, "Everybody who visits this demo can read your question.")), reply);
+    h("div", { class: "chips" }, EXAMPLES.map(text => h("button", { type: "button", onclick: () => ask(text) }, text)), h("p", { class: "fine" }, "Everybody who visits this demo can read your question.")), reply,
+    h("p", { class: "fine" }, "Your own assistant can ask the same things. The address of the MCP server: ", h("code", {}, `${location.origin}/mcp`), ". ",
+      h("a", { href: "https://github.com/SuppaTessta/tomato-ai-platform/blob/main/docs/API.md#mcp-server", target: "_blank", rel: "noopener" }, "How to connect")));
 }
 
 // ---------- the numbers of a period ----------

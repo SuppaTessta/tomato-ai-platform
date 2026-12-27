@@ -52,8 +52,11 @@ def dates(period: Period, now: datetime | None = None) -> tuple[datetime, dateti
 
 _PERIOD_AND_TEAM = "created_at >= $1 AND created_at < $2 AND ($3::text IS NULL OR team_name ILIKE $3)"
 # Traces keep the name of their team, but not who made it.
+_PRODUCT_TEAM = f"team_id IN (SELECT id FROM teams WHERE owner = '{ADMINS}')"
 _NAME = f"""CASE WHEN team_id IN (SELECT id FROM teams WHERE owner IN ('{ADMINS}', '{PLATFORM}')) THEN team_name
                  ELSE 'visitors, tests and deleted teams' END"""
+# Visitors choose the names of their prompts, and a name can talk to an assistant.
+_PROMPT = f"CASE WHEN prompt IN (SELECT name FROM prompts WHERE owner IN ('{ADMINS}', '{PLATFORM}')) THEN prompt END"
 
 
 def build(state: Any) -> MCPServer:
@@ -73,20 +76,25 @@ def build(state: Any) -> MCPServer:
 
     @server.tool(annotations=look)
     async def spending(period: Period = "yesterday", by: Literal["team", "model"] = "team") -> dict[str, Any]:
-        """What was spent on AI, by team or by model, most expensive first. In Indian rupees."""
+        """What was spent on AI, by team or by model, most expensive first. In Indian rupees. `teams` are the product
+        teams of the company: the answer to "which team". `other_spending`: the platform's own programs, visitors and tests."""
         column = {"team": _NAME, "model": "coalesce(provider || '/' || model, 'no model was asked')"}[by]
         rows = await state.pool.fetch(
             f"""SELECT {column} AS name, sum(cost_inr)::float8 AS spent_inr, count(*) AS requests,
-                       sum(prompt_tokens + completion_tokens)::bigint AS tokens
+                       sum(prompt_tokens + completion_tokens)::bigint AS tokens, bool_or({_PRODUCT_TEAM}) AS is_team
                 FROM traces WHERE {_PERIOD_AND_TEAM} GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 50""",
             *dates(period),
             None,
         )
-        return {
-            **heading(period),
-            "total_inr": round(sum(r["spent_inr"] for r in rows), 4),
-            f"{by}s": [{**dict(r), "spent_inr": round(r["spent_inr"], 4)} for r in rows],
-        }
+        all_of_it = [
+            (r["is_team"], {k: r[k] for k in ("name", "requests", "tokens")} | {"spent_inr": round(r["spent_inr"], 4)})
+            for r in rows
+        ]
+        answer = {**heading(period), "total_inr": round(sum(r["spent_inr"] for r in rows), 4)}
+        if by == "model":
+            return {**answer, "models": [r for _, r in all_of_it]}
+        teams, others = [r for is_team, r in all_of_it if is_team], [r for is_team, r in all_of_it if not is_team]
+        return {**answer, "teams": teams, "other_spending": others}
 
     @server.tool(annotations=look)
     async def health(period: Period = "today", team: str = "") -> dict[str, Any]:
@@ -165,7 +173,7 @@ def build(state: Any) -> MCPServer:
         }[outcome]
         rows = await state.pool.fetch(
             f"""SELECT id AS trace_id, created_at, {_NAME} AS team, provider, model, status, error_code, latency_ms,
-                       cost_inr::float8 AS cost_inr, fallback, cache, prompt, prompt_version
+                       cost_inr::float8 AS cost_inr, fallback, cache, {_PROMPT} AS prompt, prompt_version
                 FROM traces WHERE {_PERIOD_AND_TEAM} AND {wanted} ORDER BY created_at DESC LIMIT $4""",
             *dates(period),
             team or None,
