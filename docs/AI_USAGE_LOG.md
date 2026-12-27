@@ -249,7 +249,8 @@ nothing else.
 
 **How it was checked:** no finding was believed before it was seen in the code or repeated. For each repair there is a test that fails with the old code. One more fault was found on the
 way: the judges had measured 3 and 6 seconds for a silent database, and our own experiment showed up to three minutes for a crowd. The repairs: D122 to D127. What we
-left as it is: D128.
+left as it is: D128. At the end, ten of the engineer's attack programs ran once more against the repaired version. 60 requests at once: one got through instead of 60.
+Empty lines: nobody else waited. Cache: 6 of 6 traps avoided.
 
 **What we learned from it:** all 854 tests came from the same mind as the code. They checked what that mind had thought of. One of them had even written the mistake down as the rule (D123).
 

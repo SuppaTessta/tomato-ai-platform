@@ -1207,4 +1207,4 @@ page like a stranger, one read all of the code and prepared the interview, one t
   wait hangs up. The next step would be one clock for everything.
 - **A/B tests only for prompts.** For models there are shadow tests, which harm no customer. After that, a route can be changed for everybody.
 - **Labels for tools.** An agent that needs the real phone number must put it back itself (D43). Doing that in the gateway means deciding whom to trust.
-- **Prompt variables are not checked for banned topics.** The app writes them, not the customer.
+- **Prompt variables and results of tools are not checked for banned topics.** The app writes them, not the customer.
