@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-CHARS_PER_TOKEN = 4  # a common rule of thumb for English
+CHARS_PER_TOKEN = 3  # about right for Claude. Gemini needs almost five, but a budget should err on the safe side
 TOKENS_PER_PICTURE = 1_600  # about what a large picture costs, however many bytes it has
 
 
@@ -40,11 +40,16 @@ def count_tokens(usage: dict[str, Any] | None, body: dict[str, Any], reply: dict
     """(prompt_tokens, completion_tokens) for billing.
 
     We always trust the provider's own count when it sends one. It is missing when the client hangs up
-    in the middle of a stream, because it comes at the very end. The company bills that request all the
-    same, so we estimate. Zero would be an invitation: ask, hang up, never pay.
+    in the middle of a stream, or when we do (cut() in providers/pieces.py), because it comes at the very end.
+    The company bills that request all the same, so we estimate. Zero would be an invitation: ask, hang up, never pay.
     """
     if usage and usage.get("prompt_tokens") is not None:
         return int(usage["prompt_tokens"]), int(usage.get("completion_tokens") or 0)
     chars, pictures = what_goes_in(body)
-    written = len(reply.get("content") or "") + _as_text(reply.get("tool_calls"))
-    return max(1, chars // CHARS_PER_TOKEN + pictures * TOKENS_PER_PICTURE), written // CHARS_PER_TOKEN
+    written = (len(reply.get("content") or "") + _as_text(reply.get("tool_calls"))) // CHARS_PER_TOKEN
+    limit = body.get("max_completion_tokens") or body.get("max_tokens") or written
+    return max(1, chars // CHARS_PER_TOKEN + pictures * TOKENS_PER_PICTURE), min(written, limit)
+
+
+def as_usage(prompt: int, completion: int) -> dict[str, int]:
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}

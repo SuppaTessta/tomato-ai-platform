@@ -32,7 +32,9 @@ function allTests(page) {
       .then(answer => start.replaceChildren(answer));
   }
   const data = repeat(10, async stillWanted => {
-    const answer = await api("/shadows").then(({ tests }) => (tests.length ? card("All tests", testTable(tests)) : note("No shadow test yet.")), problem);
+    const answer = await api("/shadows").then(({ tests }) => (tests.length
+      ? card("Tests", h("p", { class: "soft" }, "Those that other visitors have started are not listed."), testTable(tests))
+      : note("No shadow test yet.")), problem);
     if (stillWanted()) body.replaceChildren(answer);
   });
   return data.stop;

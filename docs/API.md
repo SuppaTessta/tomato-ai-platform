@@ -45,7 +45,7 @@ The usual OpenAI fields: `messages`, `stream`, `stream_options`, `tools`, `tool_
 - **What a company can't do** is left out for it: Claude ignores `temperature`, `top_p` and `seed`, Gemini ignores `seed`. Requests with
   pictures go to Gemini.
 - **Limits:** 10 MB, 200,000 characters and 10 pictures per request, otherwise a 413. An answer has at most 4,096 tokens. A larger
-  `max_tokens` is cut without an error.
+  `max_tokens` is cut without an error. The hidden notes of a model that thinks don't count against it, but they are on the bill.
 
 ### Headers you can send
 

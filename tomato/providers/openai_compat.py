@@ -115,7 +115,7 @@ class OpenAICompatProvider(HttpProvider):
                 usage.setdefault("completion_tokens_details", {})["reasoning_tokens"] = hidden
         return data
 
-    async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
+    async def _ask(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         # include_usage asks the provider to send its token counts.
         payload = {**self._prepare(body), "stream": True, "stream_options": {"include_usage": True}}
         tidier = _StreamTidier()

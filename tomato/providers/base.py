@@ -20,8 +20,9 @@ from typing import Any
 import httpx
 from httpx_aiohttp import AiohttpTransport
 
+from tomato import catalog
 from tomato.config import ProviderConfig
-from tomato.providers.pieces import ReplyCollector, has_words
+from tomato.providers.pieces import ReplyCollector, cut, has_words
 from tomato.providers.slots import Slots
 
 # ---------- What went wrong, and what should we do about it? ----------
@@ -184,6 +185,19 @@ class HttpProvider(Provider):
 
     def longest_queue_s(self) -> float:
         return QUEUE_S
+
+    def _ask(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
+        """What is different at every company: how to ask, and how to read the answer."""
+        raise NotImplementedError
+
+    def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
+        """A company stops an answer at the app's max_tokens. But a model that thinks got more room than that, for its notes
+        (see catalog.py), and it may fill it with words. Then nobody but us can stop it."""
+        answer, spec = self._ask(body), catalog.find(self.name, body["model"])
+        limit = body.get("max_completion_tokens") or body.get("max_tokens")
+        if limit and spec.output_limit(limit, spec.effort_for(body.get("reasoning_effort"))) > limit:
+            return cut(answer, limit * spec.letters_per_token)
+        return answer
 
     @contextmanager
     def _network_errors(self):

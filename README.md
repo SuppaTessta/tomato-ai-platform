@@ -12,7 +12,7 @@ No sign-up. "Try it yourself" gives you a team of your own, a key and ₹5 to sp
 
 ![The start page: what the platform does, live numbers, and one real request step by step](docs/pictures/start.png)
 
-Built solo for India AI Open 2026, Round 2 (AI Engineer, Scale), 21 to 26 December 2026.
+Built solo for India AI Open 2026, Round 2 (AI Engineer, Scale), 21 to 27 December 2026.
 
 ## Look at it in three minutes
 
@@ -142,13 +142,25 @@ ruff and mypy.
 ## What it can't do
 
 - Names, street addresses and text inside pictures are not recognised as personal details.
-- Whether a banned topic is meant is decided by a small model. It can be wrong, and if it doesn't answer, the request
-  passes and the record says "unchecked".
+- Whether a banned topic is meant is decided by a small model. In an exam with 77 messages, Claude Haiku was wrong once, and
+  Gemini three times. If nobody answers, the request passes and the record says "unchecked".
 - The cache is careful: with 36 test pairs in English and Hindi it gave no wrong answer, but missed 3 of 16 it could have
   used.
 - If Claude is down, Gemini takes over, and behind it OpenRouter. Our keys for both are free: about 30 questions a minute at
   Gemini, and 50 a day at OpenRouter. After that, customers get a 503 that says when to come back.
 - The live server is one small free container. If it restarts, it is away for about ten seconds.
+
+## AI usage log
+
+I built this with Claude (Anthropic) as pair programmer. **[The log](docs/AI_USAGE_LOG.md)** says for every day what the AI did,
+how it was checked, and where it was wrong. In short:
+
+- **The AI** read the documentation of the AI companies, and wrote most of the code, the tests and these texts.
+- **I** chose the scope, the stack, the AI companies and the host, typed in all keys myself, ran the long comparisons and shadow tests
+  on the live server, and asked for the reason behind every decision.
+- **How it was checked:** the code was broken on purpose 53 times, to see if the tests notice. They did 49 times, and the gaps were
+  closed. And the real models on the live server showed what no pretend model can, like an answer 280 times longer than the app had
+  asked for ([D120](docs/DECISIONS.md#d120-max_tokens-is-what-the-app-can-read-revises-d35)).
 
 ## Documents
 
@@ -156,7 +168,7 @@ ruff and mypy.
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | for whom it is, how we know that it helps, what we left out, what comes next |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the parts, the data model, where the hot path ends, what happens when something fails |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 119 decisions: what, why, and what was rejected. With a list of ten to read first |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 121 decisions: what, why, and what was rejected. With a list of ten to read first |
 | [docs/API.md](docs/API.md) | addresses, headers, errors |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | a free server, a server of your own |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | what to do when something is wrong |

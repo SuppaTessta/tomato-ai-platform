@@ -9,7 +9,9 @@ improves hard answers, but it is slower, it is billed as output, and it uses up
 the client's max_tokens. With a small limit the notes can eat everything and
 the reply comes back EMPTY. So we ask each model for the least thinking it can
 do, unless the client asks for more with OpenAI's `reasoning_effort` field, and
-we add some extra room for the notes (`thinking_room`).
+we add some extra room for the notes (`thinking_room`). What a model doesn't need
+for notes, it may fill with words. So with extra room, we watch the length of the
+answer ourselves (cut() in providers/pieces.py).
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ class Model:
     efforts: tuple[str, ...] = ()  # thinking levels it accepts; () = we don't know
     default_effort: str | None = None  # what we ask for when the client doesn't say
     thinking_room: int = 0  # extra output tokens reserved for hidden notes
+    letters_per_token: float = 7  # at most. A letter that isn't ASCII, like those of Hindi, counts twice
     can_force_tools: bool = True  # accepts "you MUST use a tool" (tool_choice "required")
 
     def effort_for(self, wanted: str | None) -> str | None:
@@ -59,8 +62,9 @@ class Model:
         return min(self.efforts, key=lambda e: abs(EFFORTS.index(e) - EFFORTS.index(wanted)))
 
     def output_limit(self, asked: int, effort: str | None) -> int:
-        """The client's max_tokens, plus room for the hidden notes if it thinks."""
-        return asked + (0 if effort in (None, "none") else self.thinking_room)
+        """The client's max_tokens, plus room for the hidden notes if it thinks. At "minimal" it doesn't: Gemini's
+        Flash-Lite models made no notes for 40 questions, sums and riddles among them (27 Dec 2026)."""
+        return asked + (0 if effort in (None, "none", "minimal") else self.thinking_room)
 
 
 def thinks_hard(effort: str | None) -> bool:
@@ -84,6 +88,7 @@ CATALOG: dict[str, tuple[Model, ...]] = {
             efforts=("none", "low", "medium", "high", "xhigh"),
             default_effort="none",
             thinking_room=4_000,
+            letters_per_token=3.5,
         ),
         # Always thinks; it can't be switched off.
         Model(
@@ -93,6 +98,7 @@ CATALOG: dict[str, tuple[Model, ...]] = {
             efforts=("low", "medium", "high", "xhigh"),
             default_effort="medium",
             thinking_room=8_000,
+            letters_per_token=3.5,
             can_force_tools=False,
         ),
     ),

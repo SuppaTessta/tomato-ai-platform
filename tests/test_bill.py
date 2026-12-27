@@ -154,7 +154,7 @@ PICTURE = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + 
     "more, tokens",
     [
         ({}, (1, 5)),
-        ({"tools": [BIG_TOOL]}, (10_000, 10_100)),
+        ({"tools": [BIG_TOOL]}, (13_300, 13_400)),
         (
             {"messages": [{"role": "user", "content": [{"type": "text", "text": "What is this?"}, PICTURE]}]},
             (1_600, 1_610),

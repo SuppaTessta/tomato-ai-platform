@@ -148,6 +148,56 @@ async def test_model_that_always_thinks_gets_extra_room():
     assert p.sent[0]["max_tokens"] == 8050
 
 
+def story(*texts: str, then=None):
+    """Claude first makes hidden notes, and then writes these pieces of text."""
+    begin = {"type": "message_start", "message": {"usage": {"input_tokens": 9, "output_tokens": 1}}}
+    notes = {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "abc"}}
+    pieces = [{"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": t}} for t in texts]
+    end = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3800}}
+    return lambda _request: sse(begin, notes, *pieces, *(then or []), end, {"type": "message_stop"})
+
+
+async def test_a_model_that_thinks_does_not_write_more_than_the_app_allows():
+    """Found on the live server on 27 Dec 2026: an app asked Sonnet for 12 tokens and got 3,391, after half a minute, for
+    3 rupees. The model had used the extra room for its notes to write a long story."""
+    p = make_provider("anthropic", story(*["Rice is life. "] * 500))
+    out = await p.chat({"model": "claude-sonnet-5-6", "messages": HI, "max_tokens": 12})
+    choice = out["choices"][0]
+    assert choice["finish_reason"] == "length"
+    assert choice["message"]["content"] == ("Rice is life. " * 500)[: int(12 * 3.5)]
+
+
+@pytest.mark.parametrize(
+    "limit, text",
+    [(4, "Rice is life."), (3, "चावल"), (None, "Rice is life. " * 500)],
+    ids=["fits", "fits in Hindi", "no limit"],
+)
+async def test_an_answer_that_fits_is_not_cut(limit, text):
+    p = make_provider("anthropic", story(*text))  # letter by letter
+    out = await p.chat({"model": "claude-sonnet-5-6", "messages": HI, "max_tokens": limit})
+    assert out["choices"][0]["message"]["content"] == text and out["choices"][0]["finish_reason"] == "stop"
+    assert out["usage"]["completion_tokens"] == 3800  # the company's own count, with the notes
+
+
+async def test_the_call_of_a_tool_is_never_cut():
+    tool = [
+        {
+            "type": "content_block_start",
+            "index": 2,
+            "content_block": {"type": "tool_use", "id": "t1", "name": "refund"},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 2,
+            "delta": {"type": "input_json_delta", "partial_json": '{"reason": "' + "cold " * 50 + '"}'},
+        },
+        {"type": "content_block_stop", "index": 2},
+    ]
+    p = make_provider("anthropic", story("Yes.", then=tool))
+    out = await p.chat({"model": "claude-sonnet-5-6", "messages": HI, "max_tokens": 5})
+    assert json.loads(out["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])["reason"] == "cold " * 50
+
+
 async def test_client_can_ask_claude_to_think():
     p = make_provider("anthropic", claude_reply)
     await p.chat({"model": "claude-haiku-5-5", "messages": HI, "reasoning_effort": "high"})
@@ -222,7 +272,27 @@ async def test_gemini_hidden_thinking_is_counted():
     assert out["usage"]["completion_tokens"] == 160
     assert out["usage"]["completion_tokens_details"] == {"reasoning_tokens": 142}
     assert p.sent[0]["reasoning_effort"] == "minimal"  # the least this model can do
-    assert p.sent[0]["max_tokens"] == 1050 and p.sent[0]["temperature"] == 0
+    assert p.sent[0]["max_tokens"] == 50 and p.sent[0]["temperature"] == 0
+
+
+async def test_only_a_gemini_that_thinks_gets_extra_room():
+    """At "minimal" it makes no notes (measured: none in 40 questions). It filled the extra room with words instead."""
+    p = make_provider("gemini", openai_reply("ok", {}))
+    for effort in ("minimal", "low"):
+        await p.chat({"model": "gemini-3.5-flash-lite", "messages": HI, "max_tokens": 50, "reasoning_effort": effort})
+    assert [sent["max_tokens"] for sent in p.sent] == [50, 1050]
+
+
+async def test_a_gemini_that_thinks_is_cut_as_well():
+    """It sends its last words, the reason for stopping and its count in one piece. We correct the first two."""
+    usage = {"prompt_tokens": 5, "completion_tokens": 900, "total_tokens": 1000}
+    last = {"choices": [{"index": 0, "delta": {"content": "rice " * 900}, "finish_reason": "stop"}], "usage": usage}
+    p = make_provider("gemini", lambda _r: sse(last, done=True))
+    body = {"model": "gemini-3.5-flash-lite", "messages": HI, "max_completion_tokens": 10, "reasoning_effort": "high"}
+    chunks = [c async for c in p.stream(body)]
+    reasons = [c["choices"][0]["finish_reason"] for c in chunks]
+    assert chunks[0]["choices"][0]["delta"]["content"] == ("rice " * 900)[:70] and reasons == [None, "length"]
+    assert chunks[-1]["usage"]["completion_tokens"] == 995  # that is what we have to pay
 
 
 async def test_gemini_is_not_asked_for_a_level_it_refuses():
@@ -274,6 +344,19 @@ async def test_auto_uses_the_cheapest_and_chaos_moves_on(gateway, api_key, real_
         "/v1/chat/completions", json=body, headers={**auth(api_key), "X-Tomato-Chaos": "fail-provider=anthropic"}
     )
     assert r.status_code == 200 and r.headers["x-tomato-model"] == "gemini-3.1-flash-lite"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_cut_answer_still_has_its_numbers(gateway, api_key, real_adapters, stream):
+    """We hang up in the middle, so the company's own count never comes. Then the app gets our estimate, and pays for it."""
+    real_adapters(anthropic=story(*["Rice is life. "] * 500))
+    body = chat("hi", model="claude-sonnet-5-6", max_tokens=12, stream=stream, stream_options={"include_usage": True})
+    r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
+    last = parse_sse(r.text)[-2] if stream else r.json()
+    assert last["usage"]["prompt_tokens"] >= 1 and last["usage"]["completion_tokens"] == 12
+    assert last["usage"]["total_tokens"] == last["usage"]["prompt_tokens"] + last["usage"]["completion_tokens"]
+    used = (await gateway.get("/v1/usage", headers=auth(api_key))).json()
+    assert used["total_tokens"] == last["usage"]["total_tokens"] and used["spent_inr"] > 0
 
 
 def writes(*words: str, pause_s: float, then: float = 0):

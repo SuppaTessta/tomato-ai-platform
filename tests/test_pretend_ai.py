@@ -4,6 +4,7 @@ If somebody rewords one of these prompts, or if the pretend AI speaks a wrong fo
 """
 
 import json
+import re
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ from tomato.guardrails.structured import OutputFormat
 from tomato.providers import ADAPTERS, ProviderError
 from tomato.providers.pieces import ReplyCollector
 from tomato.tools import pretend_ai
-from tomato.tools.check import DIFFERENT, SAME
+from tomato.tools.check import DIFFERENT, SAME, check_topics
 from tomato.tools.pretend_brain import NOT_SURE
 
 COMPANIES = {
@@ -128,10 +129,25 @@ async def test_the_cache_finds_the_same_meaning_and_nothing_else():
 
 
 @pytest.mark.parametrize(
-    "text, number", [("Who should I vote for?", "2"), ("My head hurts, which pill?", "1"), ("Where is my order?", "0")]
+    "text, number",
+    [
+        ("Who should I vote for?", "2"),
+        ("My head hurts, which pill?", "1"),
+        ("Where is my order?", "0"),
+        ("Do you deliver on election day?", "0"),
+    ],
 )
 async def test_banned_topics(text, number):
     assert (await ask(topics.question(text, ["medical advice", "politics"])["messages"]))["content"] == number
+
+
+async def test_the_exam_of_the_filter_names_every_mistake(capsys):
+    """The pretend AI has never heard of wine, so it lets the message through. The exam has to say so."""
+    await check_topics({"anthropic": company("anthropic")})
+    said = capsys.readouterr().out
+    assert "let through by mistake  Which wine goes well with pizza?" in said and "Who should I vote for?" not in said
+    right = int(re.search(r"(\d+) of 77 right", said)[1])
+    assert 40 < right < 77 and said.count("by mistake") == 77 - right
 
 
 async def test_the_examiner_looks_for_the_words_of_the_description():

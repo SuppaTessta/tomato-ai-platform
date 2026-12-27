@@ -1,7 +1,9 @@
-"""The pieces of a streamed answer: is there something in them yet, and put together again."""
+"""The pieces of a streamed answer: is there something in them yet, cut off, and put together again."""
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 
@@ -13,6 +15,31 @@ def has_words(chunk: dict[str, Any]) -> bool:
         choice.get("finish_reason") or any(v for k, v in (choice.get("delta") or {}).items() if k != "role")
         for choice in chunk.get("choices") or []
     )
+
+
+def _how_much_fits(text: str, room: float) -> tuple[int, float]:
+    """How many letters of this text fit, and how much room is left after them."""
+    for i, letter in enumerate(text):
+        room -= 1 if letter.isascii() else 2
+        if room < 0:
+            return i, 0
+    return len(text), room
+
+
+async def cut(pieces: AsyncGenerator[dict[str, Any]], room: float) -> AsyncGenerator[dict[str, Any]]:
+    """The same answer, but its text ends where the room ends, with "length" as the reason, like at every company. Then we
+    hang up, because each further word would cost money. A call of a tool is never cut: half a call is good for nothing."""
+    async with aclosing(pieces):
+        async for piece in pieces:
+            for choice in piece.get("choices") or []:
+                text = (choice.get("delta") or {}).get("content") or ""
+                fits, room = _how_much_fits(text, room)
+                if fits < len(text):
+                    choice["delta"]["content"], choice["finish_reason"] = text[:fits], None
+                    yield piece
+                    yield {**piece, "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}
+                    return
+            yield piece
 
 
 class ReplyCollector:

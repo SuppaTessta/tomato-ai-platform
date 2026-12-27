@@ -283,7 +283,7 @@ class AnthropicProvider(HttpProvider):
             # send (images). That's a 400, NOT a sign that Anthropic is unhealthy.
             raise ProviderError(self.name, f"can't translate this request: {e!r}", status=400, retry_same=False) from e
 
-    async def stream(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
+    async def _ask(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
         translator = StreamTranslator(body["model"])
         async for event in self._post_stream("v1/messages", {**self._translate(body), "stream": True}):
             for chunk in translator.handle(event):

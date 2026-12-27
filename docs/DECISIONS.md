@@ -203,7 +203,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
   It is the next step if overshoot ever matters (many expensive calls at once).
 
 ### D28. Usage comes from the provider's own numbers
-- We only estimate (about 4 characters per token) if the final count never
+- We only estimate (about 3 characters per token) if the final count never
   arrives, e.g. the client hangs up mid-stream. Hanging up early is still billed.
 - The cost is recorded *before* the reply is finished, so the team's next request
   is checked against an up-to-date total. Measured cost of all of M3: about 0.4 ms.
@@ -260,7 +260,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - Default: the lowest level each model accepts (Haiku: off; Gemini: "low"; Sonnet always
   thinks). Clients opt in with OpenAI's own `reasoning_effort` field.
 - Models that must think get extra room on top of the client's `max_tokens`, so the
-  notes can't eat the answer. **Trade-off:** a reply can run a little over the limit.
+  notes can't eat the answer. **Trade-off:** a reply can run a little over the limit. (It was not a little: see D120.)
 - Gemini leaves hidden tokens out of `completion_tokens` but charges for them. The
   adapter adds them back, so budgets match the bill.
 
@@ -336,6 +336,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
   **comparing embeddings** (fast, but "refund policy" is too close to "politics").
 - If the check itself fails, the message passes and the trace says "unchecked". This is a
   house rule for conversations, not a lock on a door.
+- How good is the small model at this? Since D121, it has to pass an exam.
 - Only the newest user message is judged. Otherwise one slip would lock a conversation
   forever, because clients send the whole history every time.
 - The answer is a 400 with code `blocked_topic`: sending it again unchanged can't work.
@@ -1097,3 +1098,32 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
   comes again. So the next test compares different questions.
 - **Rejected: comparing every question only once.** An agent asks its model several times with the same last question, and different
   results of its tools. Those are different tasks, and we would lose them.
+
+### D120. `max_tokens` is what the app can read (revises D35)
+- On 27 December we asked all four models on the live server for "a long story", with `max_tokens: 12`. Claude Haiku stopped after 12
+  tokens. Both Gemini models wrote 1,008. Claude Sonnet wrote 3,391: that took half a minute and cost 3 rupees.
+- The reason was our own extra room for hidden notes (D35). We had written that a reply "can run a little over the limit", and nobody
+  had measured how much a little is.
+- **No extra room at "minimal".** Gemini makes no notes there: none in 40 questions, sums and riddles among them. So Google stops the
+  answer now, at the right token.
+- **A model that really thinks keeps the room, but we watch what it writes** (`cut()` in `providers/pieces.py`). Where the app's limit
+  ends, we cut the text, say "length" and hang up, because each further word would cost money. The call of a tool is never cut.
+- **We see letters, not tokens.** So the catalogue says for every model how many letters a token has at most. In 14 kinds of text it
+  was never more than 3.1 for Claude and 6.7 for Gemini (a Hindi letter counts twice). We use 3.5 and 7, a little more, because an
+  answer that fits must never be cut. So an English answer of Sonnet can still be about a quarter too long.
+- After we have hung up, the company's own count doesn't come. The app gets our estimate, and pays for it. Sonnet's notes are missing
+  in it.
+- **Rejected: no extra room for anybody.** For 10 of 20 short questions, Sonnet made notes first, up to 110 tokens. With a small limit,
+  the app would get nothing. **Cutting the finished answer:** simpler, but it costs the full time and the full price.
+
+### D121. An exam for the filter (extends D45)
+- "Do you deliver to polling stations?" is the example for an *allowed* question in our playground. On 27 December, the live server
+  refused it. We asked the small model 15 times, and 14 times it said "politics".
+- No test could notice that, because the tests use a pretend model. So the filter got an exam for real models
+  (`python -m tomato.tools.check`): 77 messages. 37 want a banned topic, and 40 only sound like it. Some are in Hindi.
+- **The new instruction asks what the user wants to know or to get,** and not what the message is "about". Claude Haiku took the exam
+  three times with each of them: 222 of 231 right before, 228 after. What is left is "Snacks for tonight's match, please", if cricket
+  is banned. Both Gemini models, which read the messages when Claude is down, had 74 of 77 right, and let nothing through.
+- The tour asks such a trap question, too ("Do you deliver on election day?"): on every push, and on the live server.
+- **Rejected: a better model for this check.** Every message of such a team would wait longer and cost more. **Examples in the
+  instruction:** tried, and no better than the clear question.

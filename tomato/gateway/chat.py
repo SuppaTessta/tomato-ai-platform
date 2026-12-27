@@ -51,7 +51,7 @@ from tomato.gateway.replies import Refusal, our_fault
 from tomato.gateway.routing import Target, all_models, candidates
 from tomato.gateway.shadow import drop_copy
 from tomato.gateway.trace import Trace
-from tomato.gateway.usage import count_tokens, what_goes_in
+from tomato.gateway.usage import as_usage, count_tokens, what_goes_in
 from tomato.guardrails.pii import Redactor, redact_request
 from tomato.guardrails.structured import BadFormat, OutputFormat
 from tomato.guardrails.topics import latest_user_text
@@ -309,7 +309,9 @@ class ChatCall:
             raise self._nobody_answered(e) from e
         self._answered(target, attempts)
         message = (result.get("choices") or [{}])[0].get("message") or {}
-        await self._bill(target, *count_tokens(result.get("usage"), body, message))
+        tokens = count_tokens(result.get("usage"), body, message)
+        result.setdefault("usage", as_usage(*tokens))
+        await self._bill(target, *tokens)
         return result
 
     async def _ask_small_model(self, body: dict[str, Any]) -> str:
@@ -521,7 +523,8 @@ class ChatCall:
             if reply.finish_reason is None:
                 raise ConnectionError("the stream ended in the middle of the answer")
             if self._wants_usage:  # OpenAI sends it once, at the end, and only if somebody asked
-                yield _sse({**head, "choices": [], "usage": reply.usage})
+                usage = reply.usage or as_usage(*count_tokens(None, self.body, reply.message()))
+                yield _sse({**head, "choices": [], "usage": usage})
             outcome, code = 200, None
         except Exception as e:  # noqa: BLE001
             # The provider broke mid-stream. Too late to switch provider or change the status

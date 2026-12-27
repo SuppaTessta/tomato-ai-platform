@@ -90,10 +90,13 @@ def fill_form(schema: dict[str, Any], text: str, name: str = "") -> Any:
 
 NOT_SURE = "I'm not sure about that. Please ask our support team."
 TOPICS = {"politics": "vote|election|minister|parliament", "medical advice": "medicine|doctor|pill|fever|headache"}
+ONLY_FOOD = "deliver|order|refund|address"
 
 
 def banned_topic(question: str) -> str:
-    """The number of the banned topic that the message is about, or 0."""
+    """The number of the banned topic that the message is about, or 0. "Do you deliver on election day?" is not politics."""
+    if re.search(ONLY_FOOD, part("message", question), re.IGNORECASE):
+        return "0"
     for number, topic in re.findall(r"^(\d+)\. (.+)$", question, re.MULTILINE):
         if topic.lower() in TOPICS and re.search(TOPICS[topic.lower()], part("message", question), re.IGNORECASE):
             return number

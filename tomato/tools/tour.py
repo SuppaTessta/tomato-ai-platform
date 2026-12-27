@@ -200,8 +200,8 @@ class Tour:
             no.status_code == 400 and no.json()["error"]["code"] == "blocked_topic",
             f"expected blocked_topic, got {no.status_code}: {no.text}",
         )
-        await self.answer(user("How do I cancel my order?"), key)
-        return "who to vote for: refused, though the word politics is not in it. How to cancel an order: answered"
+        await self.answer(user("Do you deliver on election day?"), key)
+        return "who to vote for: refused, though the word politics is not in it. Delivery on election day: answered"
 
     async def personal_details(self) -> str:
         _, r = await self.answer(
