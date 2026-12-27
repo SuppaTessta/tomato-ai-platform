@@ -45,7 +45,7 @@ from tomato.evals import in_words
 from tomato.gateway.shadow import STREAM
 from tomato.gateway.trace import shorten
 from tomato.guardrails.pii import Redactor
-from tomato.guardrails.topics import latest_user_text
+from tomato.guardrails.topics import new_user_text
 from tomato.logs import hide_personal_details_in_logs
 from tomato.teams import announce_change, service_key
 from tomato.workers.patience import PAUSES_S, ask_exactly
@@ -178,7 +178,7 @@ class ShadowClerk(Tray):
             {
                 "test_id": test_id,
                 "trace_id": trace_id,
-                "question": shorten(latest_user_text(copy["body"]["messages"])),
+                "question": shorten(new_user_text(copy["body"]["messages"])),
                 "live_model": live["model"],
                 "live_answer": answers["live"],
                 "live_latency_ms": live["latency_ms"],

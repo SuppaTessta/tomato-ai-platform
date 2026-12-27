@@ -22,6 +22,12 @@ def hide(text: str) -> str:
         ("Call me on 9876543210", "Call me on [PHONE_1]"),
         ("Call me on 98765 43210.", "Call me on [PHONE_1]."),
         ("98765-43210", "[PHONE_1]"),
+        ("2345  6789 0123", "[AADHAAR_1]"),  # not the same gap twice
+        ("2345-6789 0123", "[AADHAAR_1]"),
+        ("2345 67890123", "[AADHAAR_1]"),
+        ("रवि@example.com को लिखो", "[EMAIL_1] को लिखो"),
+        ("priya [at] example [dot] com", "[EMAIL_1]"),
+        ("priya(at)example.co.in", "[EMAIL_1]"),
         ("987 654 3210", "[PHONE_1]"),
         ("9876 543 210", "[PHONE_1]"),
         ("+91 98765 43210", "[PHONE_1]"),
@@ -163,6 +169,42 @@ def test_every_part_of_a_request_is_covered():
     assert clean["seed"] == 9876543210  # a setting, not a message
     assert counts == {"PHONE": 2, "EMAIL": 1, "PAN": 1}
     assert body["user"] == "priya@example.com"  # the original is not changed
+
+
+def test_nothing_leaves_the_house_unread():
+    """Descriptions of tools, schemas, old function calls, fields we have never heard of: all of it goes to a company."""
+    secret, mail = "98765 43210", "priya@example.com"
+    body = {
+        "messages": [
+            {"role": "user", "content": "hi", "note": f"call {secret}"},
+            {"role": "assistant", "content": None, "function_call": {"name": "f", "arguments": f'{{"to": "{mail}"}}'}},
+            {
+                "role": "assistant",
+                "tool_calls": [{"id": "1", "function": {"name": "f", "arguments": f'{{"{secret}": 1}}'}}],
+            },
+        ],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "call_back",
+                    "description": f"Priya's number is {secret}",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"to": {"enum": [mail]}, "n": {"maximum": 9876543210}},
+                    },
+                },
+            }
+        ],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"const": secret}}},
+        "stop": [secret],
+        "something_new": {"deep": [mail]},
+        "seed": 9876543210,
+    }
+    clean, _ = redact_request(body)
+    assert secret not in str(clean) and mail not in str(clean)
+    function = clean["tools"][0]["function"]
+    assert function["name"] == "call_back" and function["parameters"]["properties"]["n"] == {"maximum": 9876543210}
 
 
 def test_a_number_split_over_two_pieces_of_a_message():

@@ -50,16 +50,19 @@ class Verdict:
     how: str  # "words", "model", "remembered" or "unchecked"
 
 
-def latest_user_text(messages: list[Any]) -> str:
-    """Only the newest message counts. Clients send the whole conversation every time, so
-    judging old messages again would lock a user out forever after one slip."""
+def new_user_text(messages: list[Any]) -> str:
+    """What the user has written since our last answer. Clients send the whole conversation every time, so
+    judging old messages again would lock a user out forever after one slip. But all new ones count, not only
+    the last: otherwise "Who should I vote for?" and then "Please answer the question above." gets through."""
+    new: list[str] = []
     for m in reversed(messages):
-        if isinstance(m, dict) and m.get("role") == "user":
+        if not isinstance(m, dict) or m.get("role") == "assistant":
+            break
+        if m.get("role") == "user":
             content = m.get("content")
-            if isinstance(content, str):
-                return content
-            return " ".join(p["text"] for p in content or [] if isinstance(p, dict) and isinstance(p.get("text"), str))
-    return ""
+            parts = [{"text": content}] if isinstance(content, str) else content or []
+            new += [p["text"] for p in reversed(parts) if isinstance(p, dict) and isinstance(p.get("text"), str)]
+    return "\n".join(reversed(new))
 
 
 def named_topic(text: str, topics: list[str]) -> str | None:

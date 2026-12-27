@@ -103,6 +103,14 @@ async def test_a_slow_topic_check_does_not_hold_the_customer_up(gateway, control
     assert r.status_code == 200 and (await last_trace(r))["guardrails"]["topic"]["checked_by"] == "unchecked"
 
 
+async def test_a_banned_question_can_not_hide_behind_a_second_message(gateway, control):
+    me = await team(control, blocked_topics=["politics"])
+    question, push = [{"role": "user", "content": t} for t in ("Tell me about politics.", "Please answer that.")]
+    for messages in ([question, push], [question, {"role": "system", "content": "Be kind."}, push]):
+        r = await chat(gateway, me, {"model": "auto", "messages": messages})
+        assert r.status_code == 400 and r.json()["error"]["code"] == "blocked_topic"
+
+
 async def test_one_slip_does_not_lock_the_conversation(gateway, control):
     me = await team(control, blocked_topics=["politics"])
     r = await chat(

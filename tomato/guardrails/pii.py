@@ -123,8 +123,8 @@ def _card(m: re.Match[str], text: str) -> Decision:
 
 def _twelve_digits(m: re.Match[str], text: str) -> Decision:
     digits = _digits(m[0])
-    if not m[1]:  # written without gaps: could be other things
-        if re.match(r"91[6-9]", digits):
+    if not (m[1] and m[2]):  # not written as three groups: could be other things
+        if re.match(r"91[6-9]", digits) and not (m[1] or m[2]):
             return "PHONE", digits[-10:]  # 91 is India's country code
         if _is_reference(text, m.start()):
             return None
@@ -153,6 +153,7 @@ def _spelled(m: re.Match[str], text: str) -> Decision:
 
 _WORDS = "|".join(sorted(_DIGIT_WORDS, key=len, reverse=True))
 _NOT_IN_WORD = r"(?<![A-Za-z0-9])"
+_IN_NAME = r"[A-Za-z0-9._%+\-\u0900-\u0dff]"  # letters of a mail address, also in Indian scripts: रवि@example.com
 _GAP = r"[ .\-]{1,3}"  # 98765 43210, 98765-43210, 98765.43210, 98765 - 43210
 
 
@@ -179,11 +180,17 @@ _MOBILE = "|".join(
 # the work proportional to the length of the text, even for one that was written to slow us down.
 RULES = (
     Rule(
-        re.compile(
-            r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64} ?@ ?[A-Za-z0-9\-]{1,63}"
-            r"(?:\.[A-Za-z0-9\-]{1,63}){1,5}"
-        ),
+        re.compile(rf"(?<!{_IN_NAME}){_IN_NAME}{{1,64}} ?@ ?[A-Za-z0-9\-]{{1,63}}(?:\.[A-Za-z0-9\-]{{1,63}}){{1,5}}"),
         lambda m, _: ("EMAIL", m[0].lower().replace(" ", "")),
+    ),
+    # priya [at] example [dot] com
+    Rule(
+        re.compile(
+            rf"(?<!{_IN_NAME}){_IN_NAME}{{1,64}} ?[\[(] ?at ?[\])] ?[A-Za-z0-9\-]{{1,63}}"
+            r"(?:(?: ?[\[(] ?dot ?[\])] ?|\.)[A-Za-z0-9\-]{1,63}){1,5}",
+            re.IGNORECASE,
+        ),
+        lambda m, _: ("EMAIL", re.sub(r" ?[\[(] ?(at|dot) ?[\])] ?", lambda w: "@."[w[1] == "dot"], m[0].lower())),
     ),
     # With gaps only in capitals, and "ORDER 1234 I WANT MY MONEY BACK" is not a PAN.
     Rule(
@@ -195,7 +202,7 @@ RULES = (
         lambda m, _: ("PAN", re.sub(r"[ \-]", "", m[0]).upper()),
     ),
     Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ .\-]{0,3})\d{4}\1\d{4}\1\d{4}(?!\d|[ .\-]\d{4})"), _card),
-    Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ .\-]{0,3})\d{4}\1\d{4}(?!\d)"), _twelve_digits),
+    Rule(re.compile(_NOT_IN_WORD + r"\d{4}([ .\-]{0,3})\d{4}([ .\-]{0,3})\d{4}(?!\d)"), _twelve_digits),
     # Indian mobiles: optional +91 or 0, then ten digits. Not in the middle of 3.9876543210.
     Rule(
         re.compile(
@@ -229,7 +236,7 @@ RULES = (
         whole_run=True,
     ),
 )
-_WORTH_LOOKING = re.compile(rf"[@\d]|(?<![^\W\d_])(?:{_WORDS})(?![^\W\d_])", re.IGNORECASE)
+_WORTH_LOOKING = re.compile(rf"[@\d]|[\[(] ?at ?[\])]|(?<![^\W\d_])(?:{_WORDS})(?![^\W\d_])", re.IGNORECASE)
 
 
 def _all_guesses(plain: str) -> list[Guess]:
@@ -296,14 +303,15 @@ class Redactor:
             cursor = end
         return "".join(out) + text[cursor:]
 
-    def value(self, value: Any, name: str = "") -> Any:
+    def value(self, value: Any, name: str = "", numbers: bool = True) -> Any:
         """The same for data: walks through lists and dictionaries. The name of a field counts
-        as the words before the number: {"order_id": 9876501234} is an order."""
+        as the words before the number: {"order_id": 9876501234} is an order. `numbers=False` leaves
+        real numbers alone: in a schema or a setting, a word in their place would be an error."""
         if isinstance(value, dict):
-            return {k: self.value(v, str(k)) for k, v in value.items()}
+            return {self.text(str(k)): self.value(v, str(k), numbers) for k, v in value.items()}
         if isinstance(value, list):
-            return [self.value(v, name) for v in value]
-        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            return [self.value(v, name, numbers) for v in value]
+        if isinstance(value, str) or (numbers and isinstance(value, int) and not isinstance(value, bool)):
             before = f"{name}: " if name else ""
             hidden = self.text(f"{before}{value}").removeprefix(before)
             return value if hidden == str(value) else hidden
@@ -353,14 +361,18 @@ class Redactor:
             ]
         if isinstance(out.get("name"), str) and self.text(out["name"]) != out["name"]:
             del out["name"]  # a label isn't a valid name; dropping it is
-        return out
+        if isinstance(old_call := out.get("function_call"), dict):  # how a tool was called before "tool_calls"
+            out["function_call"] = {**old_call, "arguments": self.arguments(old_call.get("arguments"))}
+        done = {"role", "content", "tool_calls", "tool_call_id", "name", "function_call"}
+        return {k: v if k in done else self.value(v, k) for k, v in out.items()}
+
+
+# Here a number can be somebody's. In other fields (seed, a limit in a schema) it can't.
+_ABOUT_THE_USER = ("user", "metadata", "safety_identifier", "prompt_cache_key")
 
 
 def redact_request(body: dict[str, Any], redactor: Redactor | None = None) -> tuple[dict[str, Any], dict[str, int]]:
     """A clean copy of a chat request, and what was hidden. The original stays as it was."""
     r = redactor or Redactor()
-    clean = {**body, "messages": [r.message(m) for m in body["messages"]]}
-    for field in ("user", "metadata", "safety_identifier", "prompt_cache_key"):
-        if field in clean:
-            clean[field] = r.value(clean[field])
-    return clean, r.counts
+    clean = {k: r.value(v, numbers=k in _ABOUT_THE_USER) for k, v in body.items() if k not in ("messages", "model")}
+    return {**body, **clean, "messages": [r.message(m) for m in body["messages"]]}, r.counts
