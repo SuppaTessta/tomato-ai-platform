@@ -92,7 +92,8 @@ def find_json(reply: str) -> tuple[str, Any]:
     go:" in front. Cutting that off is free, asking the model again is not.
     Raises ValueError if there is no JSON at all."""
     candidates = [reply.strip()]
-    if fenced := re.search(r"```(?:json)?\s*\n(.*?)\n?\s*```", reply, re.DOTALL):
+    # [^\S\n]: blanks, but no line breaks. With \s here, a reply of 4,000 empty lines kept us busy for half a minute.
+    if fenced := re.search(r"```(?:json)?[^\S\n]*\n(.*?)```", reply, re.DOTALL):
         candidates.append(fenced[1].strip())
     starts = [i for i in (reply.find("{"), reply.find("[")) if i >= 0]
     end = max(reply.rfind("}"), reply.rfind("]"))

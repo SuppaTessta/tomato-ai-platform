@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from tomato.guardrails.structured import BadFormat, OutputFormat
+from tomato.guardrails.structured import BadFormat, OutputFormat, find_json
 
 REFUND = {
     "type": "object",
@@ -138,3 +138,12 @@ def test_patterns_are_checked():
 def test_schemas_that_can_not_be_checked_are_refused_at_once(schema, message):
     with pytest.raises(BadFormat, match=message):
         fmt(schema)
+
+
+def test_a_reply_of_empty_lines_does_not_block_everybody():
+    """4,000 line breaks after "```json" kept the whole gateway busy for more than 25 seconds."""
+    started = time.perf_counter()
+    for reply in ("```json" + "\n" * 50_000, "```json" + " \n" * 50_000, "```json\n" * 5_000):
+        with pytest.raises(ValueError):
+            find_json(reply)
+    assert time.perf_counter() - started < 0.5
