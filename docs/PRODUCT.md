@@ -6,13 +6,24 @@ What the platform is for, how we know that it helps, and what we left out.
 
 | What hurt at Tomato | What we wanted | How we see it | Where it stands |
 |---|---|---|---|
-| The bill was a surprise | Every rupee belongs to a team, and nobody can spend more than planned | Overview: "What will this month cost?", "Who is close to a limit?" | Counted with the AI companies' own numbers. Limits hold at once, the forecast is there from the first day |
+| The bill was a surprise | Every rupee belongs to a team, and every team has an end to its budget | Overview: "What will this month cost?", "Who is close to a limit?" | Counted with the AI companies' own numbers. A request sets its price aside before it is sent, so also a crowd stops close to the limit. The forecast is there from the first day |
 | One company's outage stopped customer support for 3 hours | Customers get their answer from somebody else | Overview: "came from a second model after the first one failed" | The next company answers in the same request. With a free Gemini key only about 30 times a minute, see below |
 | Nobody knew which prompt was live | One look, and one click to go back | Prompts: "What was live when?" | Every change with time and name. Going back takes a second, without a deployment |
 | Phone numbers stood in the logs | No personal details at AI companies or in logs | Requests: "Details hidden" | Phone, email, Aadhaar, PAN and card numbers, also in Hindi and Bengali digits. Names and addresses not yet |
 
 And one promise to the 40 teams, because nobody uses a platform that is in the way: **two lines to change, and no waiting.** The
-address and the key are the two lines. The gateway adds 7 ms (p95) to an answer that takes a second.
+address and the key are the two lines. The gateway's own work adds 7 ms (p95, on a test machine) to an answer that takes a second. One thing
+does cost time, and only teams that want it pay for it: with banned topics, a small model reads each new message first, for about half a second.
+
+## How 40 teams move over
+
+1. **Customer support first.** They had the three hours of outage, so they gain the most, and they know why they are doing it.
+2. **Two lines, in a test environment.** The team gets a key and a budget from its own last bill, plus a quarter. For a week, nothing else changes: the
+   route is pinned to the model that they use today.
+3. **Then the gateway may choose.** A shadow test shows on real requests whether a cheaper model is good enough.
+4. **The old key is switched off when the team has moved,** not before and not much later. Only then is the bill complete, and no phone number can
+   take the old way.
+5. **Two or three teams a week.** Whoever has special wishes (another company, another region) comes last, when we know more.
 
 ## Who comes with which question
 

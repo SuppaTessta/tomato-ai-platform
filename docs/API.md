@@ -38,12 +38,14 @@ The usual OpenAI fields: `messages`, `stream`, `stream_options`, `tools`, `tool_
 - **Prompts from the registry** are our own addition: `"prompt": {"id": "refund-agent", "variables": {"customer_name": "Priya"},
   "version": 2}` puts these instructions in front of the messages. Without `version`, the one that is live now.
 - **`reasoning_effort`** decides how much a model may think. Our default is the least (for `claude-sonnet-5-6`: `medium`), because
-  thinking costs time and money.
+  thinking costs time and money. (Sonnet accepts `low`, too. But whoever chooses the most expensive model wants its quality.)
 - **JSON that fits:** with `response_format` (`json_schema` or `json_object`), the gateway checks the answer. If it doesn't fit,
   the model gets the list of mistakes and one more try. If that fails, too, you get an error and never broken data. A stream with
   `response_format` comes in one piece, because it is checked first.
-- **What a company can't do** is left out for it: Claude ignores `temperature`, `top_p` and `seed`, Gemini ignores `seed`. Requests with
-  pictures go to Gemini.
+- **What a company can't do** is left out for it: Claude ignores `temperature`, `top_p`, `seed`, the penalties and `logprobs`, Gemini ignores `seed`.
+  OpenAI's old `functions` are refused with a 400 that says what to use instead: `tools`.
+- **Personal details** become labels everywhere: in messages, results and descriptions of tools, schemas, metadata. The answer and the
+  arguments of a tool call contain the label, too (`{"phone": "[PHONE_1]"}`). Your app knows the number and can put it back.
 - **Limits:** 10 MB, 200,000 characters and 10 pictures per request, otherwise a 413. An answer has at most 4,096 tokens. A larger
   `max_tokens` is cut without an error. The hidden notes of a model that thinks don't count against it, but they are on the bill.
 
@@ -52,9 +54,9 @@ The usual OpenAI fields: `messages`, `stream`, `stream_options`, `tools`, `tool_
 | Header | Effect |
 |---|---|
 | `X-Tomato-Route: support-chat` | use this named route of your team instead of its normal policy |
-| `X-Tomato-Session: order-4711` | groups the calls of one conversation in the records |
+| `X-Tomato-Session: order-4711` | groups the calls of one conversation in the records, and keeps the conversation on one version during an A/B test. Without it, every request is tossed anew |
 | `X-Tomato-Cache: off` | a fresh answer, please |
-| `X-Tomato-Chaos: fail-provider=anthropic` | fire drill: pretend that this company is down |
+| `X-Tomato-Chaos: fail-provider=anthropic` | fire drill: pretend that this company is down. Several names with commas. A name that we don't know has no effect: `GET /api/eval/providers` lists them |
 
 ### Headers you get back
 
@@ -120,7 +122,7 @@ They exist only if `EVAL_HOOKS_ENABLED=true`, and they need no key.
 | | |
 |---|---|
 | `POST /api/eval/team` | body, all optional: `{"rpm": 60, "budget_inr": 10, "blocked_topics": ["politics"]}`. Reply: `{"api_key": "tmt_…"}` |
-| `GET /api/eval/providers` | `{"providers": ["anthropic", "gemini"]}`: the names that the chaos header understands |
+| `GET /api/eval/providers` | `{"providers": ["anthropic", "gemini", "openrouter"]}`: the names that the chaos header understands |
 
 These teams live in fences, because anybody can make one. Without `budget_inr` they get ₹25 a month, and never more than ₹100. Without
 `rpm` there is no speed limit. All teams of strangers together can spend ₹150 a day.

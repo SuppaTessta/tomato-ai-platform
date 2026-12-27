@@ -387,7 +387,7 @@ class Tour:
             async with Client(streamable_http_client(f"{self.base_url}/mcp", http_client=http)) as client:
                 names = [t.name for t in (await client.list_tools()).tools]
                 spending = (await client.call_tool("spending", {"period": "today"})).structured_content
-        need(spending and spending["teams"], f"no numbers: {spending}")
+        need(spending and (spending["teams"] or spending["other_spending"]), f"no numbers: {spending}")
         asked = await self.control("POST", "/agent/ask", question="Which team spent the most today?")
         return f"tools: {', '.join(names)}. 'Which team spent the most today?' {asked['answer']}"
 

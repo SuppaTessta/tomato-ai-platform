@@ -9,6 +9,7 @@ import pytest
 from tomato.gateway.app import app as gateway_app
 from tomato.gateway.chat import ChatCall
 from tomato.guardrails import topics
+from tomato.providers.mock import MockProvider
 
 
 async def team(control, **limits):
@@ -48,6 +49,24 @@ async def test_providers_never_see_personal_details(gateway, control):
     ) == {"EMAIL=1", "PAN=1", "AADHAAR=1", "PHONE=1"}
     r = await chat(gateway, me, ask(secret, stream=True))
     assert "98765" not in r.text and "[PHONE_1]" in streamed(r)[0]
+
+
+async def test_a_number_in_a_schema_is_hidden_from_the_model(gateway, control, monkeypatch):
+    """The gateway writes the schema into the instructions itself. That text must be a clean one, too."""
+    seen, real = [], MockProvider.chat
+
+    async def chat_(self, body):
+        seen.append(json.dumps(body))
+        return await real(self, body)
+
+    monkeypatch.setattr(MockProvider, "chat", chat_)
+    schema = {"type": "object", "properties": {"to": {"enum": ["98765 43210", "nobody"]}}, "required": ["to"]}
+    wanted = {"type": "json_schema", "json_schema": {"name": "x", "schema": schema}}
+    r = await chat(
+        gateway, await team(control), ask('[mock-a:reply]{"to": "[PHONE_1]"}[/reply]', response_format=wanted)
+    )
+    assert r.status_code == 200 and text_of(r) == '{"to": "[PHONE_1]"}'  # it may choose the label
+    assert seen and not any("43210" in s for s in seen)
 
 
 async def test_ordinary_messages_pass_unchanged(gateway, control):

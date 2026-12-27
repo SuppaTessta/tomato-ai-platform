@@ -21,7 +21,8 @@ Built solo for India AI Open 2026, Round 2 (AI Engineer, Scale), 21 to 27 Decemb
 2. **[Hide a phone number](https://tomato-ai-platform-production.up.railway.app/#playground/phone)**, also in Hindi. The
    model never sees it, and neither does the log.
 3. **[Ask for a refund](https://tomato-ai-platform-production.up.railway.app/#agent).** An agent looks up the
-   order and decides. Try to trick it: the money rules are in the code, not in the prompt.
+   order and decides. Try to trick it: whose order, how old, how much is left, at most ₹500: these limits are in the code, not in
+   the prompt.
 4. **[Open the overview](https://tomato-ai-platform-production.up.railway.app/#overview).** Is everything healthy? What will
    this month cost? Who is close to a limit?
 
@@ -49,8 +50,9 @@ Everything that the brief asks for is built, tested, and running on the live lin
 
 ![A moving picture: a request passes the gateway, Claude is down, Gemini answers, and only then the record is written](docs/pictures/journey.svg)
 
-Everything that can wait happens after the answer, in other programs, so it can't slow down or break anybody's request. (On the free live server all
-parts share one program, so there a heavy report can cost a request a few milliseconds.) More in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+Everything that can wait happens after the answer: saving it for the cache, and two notes to other programs, which do the rest. (On the free
+live server all parts share one program, so there a heavy report can cost a request a few milliseconds.) More in
+**[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ## Use it
 
@@ -107,8 +109,7 @@ On a server, free or your own: [docs/DEPLOY.md](docs/DEPLOY.md). When something 
 
 How much time does the gateway itself add while 50 answers are streamed at once? A pretend AI company notes when each
 question arrives and when it sends each word, so its own time can be subtracted
-([how](tomato/tools/loadtest.py)). Every request is complete: key, limits, budget, a phone number to hide, cache, routing,
-record.
+([how](tomato/tools/loadtest.py)). Every request brings a key, limits, a budget, a phone number to hide, routing and a record.
 
 | 1,000 streams, 50 at the same time, 0 errors | p50 | p95 | p99 |
 |---|---|---|---|
@@ -118,7 +119,13 @@ record.
 
 The middle one of five rounds, 25 December 2026, on a cloud machine with two cores that ran everything at once: two gateway
 processes, Postgres, Redis, the pretend company and the test. On the free live server, whose neighbours we can't choose, p95
-was 42 to 96 ms in the daytime (24 December, 3,000 streams, 0 errors).
+was 42 to 96 ms in the daytime (24 December, 3,000 streams, 0 errors). The final code, measured the same way on 27 December: 5.3 ms, and 21 ms
+in the worst case.
+
+**What is not in these numbers:** answers of small models. A question with a phone number never goes into the cache, and the test's team has no
+banned topics. In real life, a team with banned topics waits about half a second for the check of each new message. A question that
+is not in the cache word for word waits about a third of a second for its place on the map of meanings, if something
+was saved for the same instructions before. The page shows these times separately ("Checks by a small model").
 
 After the setup with real models, you can run it yourself. It costs nothing, because the pretend company answers:
 
@@ -145,7 +152,9 @@ ruff and mypy.
 - Whether a banned topic is meant is decided by a small model. In an exam with 77 messages, Claude Haiku was wrong once, and
   Gemini three times. If nobody answers, the request passes and the record says "unchecked".
 - The cache is careful: with 36 test pairs in English and Hindi it gave no wrong answer, but missed 3 of 16 it could have
-  used.
+  used. And a hit "in other words" saves little with our cheapest models, because it needs a small model as a judge. The same words again
+  are free and take milliseconds.
+- The labels stay: the model, its tools and its answer only see `[PHONE_1]`. The app knows the number, and can put it back.
 - If Claude is down, Gemini takes over, and behind it OpenRouter. Our keys for both are free: about 30 questions a minute at
   Gemini, and 50 a day at OpenRouter. After that, customers get a 503 that says when to come back.
 - The live server is one small free container. If it restarts, it is away for about ten seconds.
@@ -159,8 +168,12 @@ how it was checked, and where it was wrong. In short:
 - **I** chose the scope, the stack, the AI companies and the host, typed in all keys myself, ran the long comparisons and shadow tests
   on the live server, and asked for the reason behind every decision.
 - **How it was checked:** the code was broken on purpose 53 times, to see if the tests notice. They did 49 times, and the gaps were
-  closed. And the real models on the live server showed what no pretend model can, like an answer 280 times longer than the app had
-  asked for ([D120](docs/DECISIONS.md#d120-max_tokens-is-what-the-app-can-read-revises-d35)).
+  closed. The real models on the live server showed what no pretend model can, like an answer 280 times longer than the app had
+  asked for ([D120](docs/DECISIONS.md#d120-max_tokens-is-what-the-app-can-read-revises-d35)). And on the last day I had it judged by four
+  AI reviewers who knew nothing about it. They found mistakes that all our tests had missed
+  ([D122 to D128](docs/DECISIONS.md#the-jury-27-dec-2026)).
+- **Where AI was not used:** money, limits, personal details, the choice of the model and every number on a page are decided by plain
+  code ([the table](docs/AI_USAGE_LOG.md#where-ai-wasnt-used)).
 
 ## Documents
 
@@ -168,7 +181,7 @@ how it was checked, and where it was wrong. In short:
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | for whom it is, how we know that it helps, what we left out, what comes next |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | the parts, the data model, where the hot path ends, what happens when something fails |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 121 decisions: what, why, and what was rejected. With a list of ten to read first |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 128 decisions: what, why, and what was rejected. With a list of ten to read first |
 | [docs/API.md](docs/API.md) | addresses, headers, errors |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | a free server, a server of your own |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | what to do when something is wrong |
@@ -186,8 +199,29 @@ tomato/
   workers/      what happens after the answer: records, comparisons, shadow tests, example teams
   tools/        check, tour, load test, pretend AI
   onebox.py     all of it in one program, for a small free server
+  budgets.py    what each team has spent, and what requests on their way have promised
+  catalog.py    the menu of models: prices, quality, special habits
+  evals.py      is an answer right? Is version 2 better, or was it luck?
+  prompts.py    prompts with versions, and who gets which
+  embeddings.py texts as places on a map of meanings
+  redis_trips.py, db.py, config.py, logs.py, security.py, teams.py    tools that all parts share
 db/             the tables
 deploy/         containers, front door, installation
 examples/       three small programs to copy
 tests/          pytest
 ```
+
+Some things have house names in the code, because a picture is easier to remember. The usual words for them:
+
+| Here | Usually |
+|---|---|
+| black marker (`pii.py`) | PII redaction |
+| circuit, down or sick (`breaker.py`) | circuit breaker |
+| queue at the door, places (`slots.py`) | concurrency limiter, semaphore |
+| a model rests (`rests.py`) | cooldown after a 429 |
+| tray (`trace.py`, `shadow.py`) | message queue (Redis Streams) |
+| edition number (`auth.py`) | cache invalidation by version |
+| the promise to a budget (`budgets.py`) | reservation, settled later |
+| place on the map (`embeddings.py`) | embedding |
+| fire drill | chaos test |
+| the pretend AI (`tools/pretend_ai.py`) | mock server |

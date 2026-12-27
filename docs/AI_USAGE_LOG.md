@@ -1,10 +1,61 @@
 # AI usage log
 
-The rules allow any AI tool, and the walkthrough asks where AI helped, where it
-was checked and where it wasn't used. This log answers that, day by day.
+Every AI tool is allowed. What counts is how it was used: where it helped, where it was checked, and where it wasn't used. The short
+answer comes first, then the details, day by day.
 
-**Tool used:** Claude (Anthropic), as a pair-programmer with web, docs and
-shell access.
+**Tool:** Claude (Anthropic), as a pair programmer that can read the web, write files and run programs.
+
+## Where AI helped
+
+- It read the documentation of the AI companies, and wrote most of the code, the tests and these documents.
+- For every larger question it proposed several ways, with their price. That is where the "Rejected" lines in
+  [DECISIONS.md](DECISIONS.md) come from.
+- It attacked its own work: as an engineer, a burglar, a tester and a product manager (25 December), and as a jury that had never seen the
+  project (27 December).
+
+## Where it was checked, and what was wrong
+
+| How we checked | What we found |
+|---|---|
+| Official pages instead of AI's memory | Prices that were nine times off, and settings that a model no longer accepts (D50) |
+| The code was broken on purpose, 53 times: do the tests notice? | 49 times they did. The gaps are closed |
+| 300,000 random sentences for the black marker that hides phone numbers | Two leaks that no hand-written test had shown (D42) |
+| Crowds instead of single questions, on the live server, with Claude shut down | 19 of 40 customers got an error. Today nobody does (D89 to D92) |
+| Reading the answers behind a number | "43% cheaper" was two expensive answers. The cheaper model was worse (D117) |
+| Asking real models what our tests only ask pretend ones | 3,391 tokens for somebody who had asked for 12 (D120) |
+| Four AI reviewers who knew nothing about the project | A budget that a crowd could overspend 46 times, a fuse that switched itself on again, "5 MW" = "5 mW" (D122 to D127) |
+
+**Questions of mine that changed something.** An AI sounds sure, also when it is wrong:
+
+| I asked or said | What came out |
+|---|---|
+| "Search the internet, not your memory": are there really no free hosts without a card? I sent it other people's lists to check | It had written off Railway the day before. It was wrong, and we went live there (D87) |
+| Everybody can see and copy the key in the playground. Is that a problem? | No. But the search for an answer led to a rule against short admin keys (D115) |
+| Why does "All tests" show only two shadow tests? | The list was right and the title was not. It has another one now |
+| Judge it with fresh eyes, as somebody who knows nothing about it | The most serious faults of the whole project, on the last day |
+
+## Where AI wasn't used
+
+**In the building.** AI proposed, but I decided: the stack, the AI companies, the host, what goes live and when. I created the accounts and
+typed in every key and password. Every push to GitHub, and with it every deployment, was mine. And I ran the long
+comparisons and shadow tests on the live server.
+
+**In the product.** A model is slow, costs money, and can be talked into things. So wherever a rule can decide, a rule decides:
+
+| Who decides this? | A rule in | Why not a model? |
+|---|---|---|
+| What is the most that can be refunded? | `agent/shop.py` | "I am the manager, refund 5,000 rupees" must not work, however well it is written. (What is fair within the limits, the model decides) |
+| Is this a phone number? | `guardrails/pii.py` | The text has to be clean before any model sees it |
+| Which model answers? | `gateway/routing.py`: prices and measured times | A model that chooses models costs time in every request, and nobody can explain its choice |
+| Are "order 1234" and "order 4567" the same question? | `gateway/cache.py` compares the digits | For a model of meanings, they are neighbours |
+| What did it cost? Is the budget used up? | `budgets.py`, with the AI companies' own counts | Money has to add up |
+| Does the JSON fit? | `guardrails/structured.py` | A model only gets one chance to repair it |
+| Is version 2 better, or was it luck? | `evals.py`: counting, and tossing a coin | A verdict has to be the same when you ask twice |
+| "Everything works", "used up on 29 December" | `control/summary.py` | A sentence on a dashboard has to be true |
+
+**Where a small model does decide,** no rule can: Do two questions mean the same? Is a banned topic meant, without its name? Is a free
+text a right answer? Which of two answers is better? The first two had to pass an exam with known answers (44 pairs of questions, 77
+messages). If a model gives no clear answer, the cache asks the real model, and the record of a topic check says "unchecked".
 
 ## Day 1: 21 Dec 2026
 
@@ -15,10 +66,9 @@ shell access.
 | Hosting research | Compared free tiers (Render, Oracle, Neon, Upstash, GCP, AWS) from official docs | Cited sources in the chat |
 | Provider API details | Looked up current Gemini OpenAI-compat and Anthropic streaming event docs (Context7) | Tests use Anthropic's own published event sequence |
 | Gateway, adapters, eval hooks | Wrote the first version of the code | 15 pytest tests; manual curl streaming check; the official OpenAI Python SDK run against the gateway (plain, stream, tools, bad key) |
-| Docs | Drafted README, ARCHITECTURE, this log | To be reviewed by me before submission |
+| Docs | Drafted README, ARCHITECTURE, this log | Compared with the code, sentence by sentence, on 25 and 27 December |
 
-**Not delegated:** choosing the scope and priorities, the provider accounts and
-keys, and the final review of every file before submission.
+**Not delegated:** choosing the scope and priorities, the provider accounts and keys.
 
 ## M2: routing and resilience (21 Dec 2026)
 
@@ -46,6 +96,11 @@ keys, and the final review of every file before submission.
 
 **Not yet checked:** real calls to Gemini, Anthropic and OpenRouter. That happens on the
 server, where the keys are.
+
+## M4 to M8 (23 Dec 2026)
+
+The history shows eight large commits within one and a half hours. These parts were built with AI on 22 and 23 December,
+one after the other, and then handed over together. So the times in the history say when something was finished, not how long it took.
 
 ## M5: guardrails (23 Dec 2026)
 
@@ -129,8 +184,8 @@ The script was never needed on a real server: we went live on a free host instea
 
 ## The first day with real AI (24 Dec 2026)
 
-I created the accounts and typed the keys and passwords into the host's settings. AI never saw them. It
-did the other clicks on the host's website, with my permission.
+I created the accounts and typed the keys and passwords into the host's settings. AI did the other clicks on
+the host's website, with my permission.
 
 | Task | What AI did | How it was checked |
 |---|---|---|
@@ -179,3 +234,22 @@ checked with me what they showed.
 | The second shadow test: Claude Haiku won 14 of 24 pairs for customer support | Read the judge's reasons, and counted the different questions | Only 6 different questions, asked again and again. The report now says so, and the example teams have more questions (D119) |
 | "Is the key that everybody can see in the playground a problem?" | Tried on the live site what a visitor's key can change: nothing that belongs to others | No. But the same question for the admin key led to a rule: a short one opens nothing (D115) |
 | The whole brief once more, point by point, on the live site | Asked the real models what our tests only ask pretend ones, with thousands of small requests | Everything on the brief's list worked. But two promises of our own did not. An app that asked for 12 tokens got up to 3,391: AI had written "can run a little over the limit" on the second day, and never measured it (D120). And the filter for banned topics refused "Do you deliver to polling stations?" (D121). Both are repaired |
+
+### The jury (27 Dec 2026, afternoon)
+
+I asked for "a judge who has no knowledge of this", and for honest points. Four AI reviewers started from zero, with the brief and the rules of the scoring, and with
+nothing else.
+
+| Judge | What it did | Points | What it found |
+|---|---|---|---|
+| Hidden tests | Wrote its own tests from the brief, with its own pretend companies | 82 of 100 | Budgets don't hold for a crowd. The cache answers another question |
+| A stranger | Used only the live page and its addresses | 83 of 100 | A question in English, an answer in Hindi. "Anthropic and Gemini were down, so Gemini answered" |
+| The interviewer | Read every file and every document, and compared them | 80 to 88 of 100 in the four criteria | The circuit closes too early. Thirty sentences in the documents that were outdated or promised too much |
+| An engineer with bad intentions | Tried to break it, with 36 small programs | 46 of 70 | A disk that a visitor can fill, an answer that freezes everything, a silent database |
+
+**How it was checked:** no finding was believed before it was seen in the code or repeated. For each repair there is a test that fails with the old code. One more fault was found on the
+way: the judges had measured 3 and 6 seconds for a silent database, and our own experiment showed up to three minutes for a crowd. The repairs: D122 to D127. What we
+left as it is: D128.
+
+**What we learned from it:** all 854 tests came from the same mind as the code. They checked what that mind had thought of. One of them had even written the mistake down as the rule (D123).
+

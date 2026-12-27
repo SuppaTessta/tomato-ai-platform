@@ -21,7 +21,8 @@ requests: `#requests/only/failed`. Each of them says step by step what happened.
 
 **By itself:** the gateway tries once more, then asks the next company in the same request. After five failures in a row, or five
 failures that are at least half of all calls (both within 30 seconds), it stops asking this company. Every 20 seconds a single
-call tests whether it is back. When that works, everything is as before.
+call tests whether it is back. When that works, everything is as before. (Fire drills with the chaos header don't open the circuit, because
+other teams would notice. To see it open and close, stop the pretend AI of the demo: `docker compose -f deploy/demo.yml stop pretend-ai`.)
 
 **You:**
 1. Look at the company's status page. `GET $SITE/v1/providers/health` shows what we see.
@@ -45,6 +46,8 @@ The code in the error says which one.
   ```
 - `budget_exceeded`: the month's rupees or tokens are used up. The overview had warned: "Who is close to a limit?". Click on the team
   there and raise its budget, or let it wait for the 1st of the month (Indian time).
+- "What is left of the budget is set aside for requests that are being answered right now": many requests at once, and little left. It passes
+  within seconds. If it comes often, the budget is too small.
 - "The platform's budget for all teams is used up": that is the fence around everybody, `PLATFORM_BUDGET_INR` in the settings.
 
 ## Money
@@ -58,6 +61,9 @@ In these settings, **0 means "no limit"**, not "no rupee".
 4. Our own programs are the reason: comparisons, shadow tests, the refund agent and the question box are paid by teams of ours ("Evals",
    "Shadow tests", "Refund agent", "Platform analyst"), also when a visitor uses them. Each of them has a monthly budget.
    `EXAMPLES_PER_HOUR=0` stops the example teams.
+
+**What nobody sees yet:** a request with a wrong key gets a 401, but leaves no record and has no speed limit. Each one costs one question to
+Postgres. If somebody tries keys by the thousand, stop them at the front door.
 
 ## A key has leaked
 

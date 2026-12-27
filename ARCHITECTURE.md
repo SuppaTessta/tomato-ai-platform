@@ -10,7 +10,7 @@ it can be checked, sent to the right cook, paid from the right account, and writ
 
 **Three rules that decide almost everything below:**
 
-1. While somebody waits, do only what the answer needs. Everything else happens afterwards, in another program.
+1. While somebody waits, do only what the answer needs. Everything else happens afterwards, most of it in another program.
 2. If one of our helpers fails (cache, Redis, topic check), the customer still gets an answer. Only checks of *who you are* say
    no when in doubt.
 3. Money is counted in one place, and every program of ours pays from a budget, too.
@@ -50,20 +50,25 @@ their calls show up in the same dashboard.
 
 ## Where the hot path ends
 
-The hot path is everything that runs while somebody waits for an answer. It is one file, `tomato/gateway/chat.py`, read from
-top to bottom:
+The hot path is everything that runs while somebody waits for an answer. One file conducts it, `tomato/gateway/chat.py`, read from
+top to bottom. The others in `gateway/`, `providers/` and `guardrails/` do what it asks for:
 
 ```
-check_card → check_limits → read_form → fill_prompt → check_size → hide_personal_details → check_topic
-           → choose_models → look_in_cache → call the company → check the JSON → add up the cost
-           → last piece sent
+check_card → check_limits → read_form → fill_prompt → check_size → hide_personal_details → read_route → check_topic
+           → choose_models → look_in_cache → set_money_aside → call the company → check the JSON → add up the cost
+           → finish()
 ```
 
-It ends when the last piece of the answer has been sent. Saving the answer for the cache, the record, the copy for a shadow
-test, dashboards and comparisons come after that, in other programs. They can't slow down or break anybody's request. (In the
-[one container](#two-ways-to-run-the-same-code) they share one program, so there they can cost a few milliseconds.)
+**It ends at `finish()`.** At that moment the cost is booked and the answer is complete. What follows, nobody waits for:
 
-What it costs: 3 ms (p50) and 7 ms (p95) with 50 streams at the same time ([load test](README.md#load-test)).
+1. In the gateway itself, as a task of its own (`_paperwork()`): save the answer for the cache, and drop two notes into trays in Redis, the
+   record and (during a shadow test) a copy.
+2. In other programs: file the record, ask the candidate of a shadow test, add up dashboards, run comparisons. If they are slow, or crash, no
+   request notices. (In the [one container](#two-ways-to-run-the-same-code) all of them share one program, so there they can cost a few
+   milliseconds.)
+
+What our own code costs: 3 ms (p50) and 7 ms (p95) with 50 streams at the same time, on a test machine
+([what is in it, and what is not](README.md#load-test)). On the free live server it is about 40 ms.
 
 **One trip for everybody.** Before the first call, a request needs several answers from Redis: too fast? too much? has a key
 changed? which circuits are open? which models rest? Fifty requests in the same instant would make hundreds of trips. So requests
@@ -85,6 +90,9 @@ sequenceDiagram
 revoked must stop at once. So every change of a team, a key or a route counts up one number in Redis, the *edition*. It comes back
 with the trip above. Another number than before: ask Postgres again.
 
+Only the promise to the budget needs a trip of its own, because it has to know how large the request is
+([D122](docs/DECISIONS.md#d122-a-request-promises-its-price-before-it-is-sent-replaces-d27)).
+
 ## Resilience
 
 ```mermaid
@@ -96,6 +104,10 @@ stateDiagram-v2
     HalfOpen --> Open: the single test call fails
 ```
 
+Answers that come in while the circuit is open belong to requests from before. They change nothing, neither good nor bad ones. The 30 seconds
+begin with the first call, and when they are over, the counting starts anew. What doesn't count: mistakes of the client, "too many requests",
+a model that was asked to think hard and needs long, and fire drills.
+
 The gateway has a list of models, best first for the team's policy. In the first round each company sends its best one, in
 the second round the others follow. What happens after a failure depends on what the failure means:
 
@@ -105,7 +117,7 @@ the second round the others follow. What happens after a failure depends on what
 | 429 "too many per minute" | this model rests as long as it asks for, at most a minute, and the next one takes over |
 | 429 "too many at the same moment" | wait in the queue at this company's door, at most 10 s |
 | 503, 529 "overloaded" | once more, then the next one. Another model of the same company may still be fine |
-| no first word after 5 s (15 s if nobody else can help), or no end after 60 s | the next one, at once: we have waited long enough |
+| no first word after 5 s (15 s if nobody else can help), or no end after 60 s. Four times as long for models that think hard, like Claude Sonnet | the next one, at once: we have waited long enough |
 | 401, 403, 404 | the next one: our key or a model name is wrong |
 | 400, 413, 422 | one second opinion from another company. If it refuses, too, the request is wrong: tell the client |
 
@@ -126,6 +138,7 @@ words have reached the client. After that, the status is already sent.
 | What is away | What a customer notices | Why |
 |---|---|---|
 | Postgres | nothing for teams that a gateway process has seen since the last change. "Try again in 5 seconds" for others, and for requests with a prompt from the registry | keys are remembered, prompts are not. The newest 2,000 records wait in Redis |
+| Postgres, but silent instead of gone | half a second, for one request every five seconds. Then the same as above | the cache asks, waits half a second, and then leaves it alone for a while ([D124](docs/DECISIONS.md#d124-silent-is-worse-than-gone)) |
 | Redis | nothing if it is gone, a few seconds if it hangs. Limits, budgets and circuits are off meanwhile, and the records of this time are lost | rather a few rupees too many than 40 teams without AI. The log says it |
 | The topic check | nothing. The record says "unchecked" | a small model that is slow must not stop everybody |
 | The embedding, or the cache's judge | nothing. The model is asked, as if the cache had found nothing | |
@@ -150,7 +163,11 @@ SHA-256 fingerprint and the first ten characters, so a stolen database opens not
 
 **Fences around the bill:** a platform budget of ₹2,000 a month, ₹150 a day for all teams of strangers together, at most ₹100
 a month for one of them, answers of at most 4,096 tokens, 10 MB per request, and limits per address for new teams, comparisons,
-shadow tests and the agent. Those last three are paid by teams of our own, each with a monthly budget.
+shadow tests and the agent. Those last three are paid by teams of our own, each with a monthly budget, and the comparisons of one visitor
+may cost ₹10 a day. Before a request is sent, it sets its probable price aside in every fence that it stands in.
+
+**And around the disk:** a test set has at most 200,000 characters, a prompt at most 100 versions, and all that visitors save may
+take 30 MB together.
 
 ## Data model
 
@@ -205,6 +222,7 @@ Also: `datasets` (example questions with right answers), `feedback` (thumbs), an
 |---|---|---|
 | `rl:key:<key>` | times of this key's requests | 60 s |
 | `spend:<team>:<month>` | rupees (in millionths), tokens, requests, cache hits. Months follow Indian time | two months |
+| `promises:<team>`, `:all`, `:strangers` | what requests on their way will probably cost | until the bill, at most 5 min |
 | `cb:<company>:calls`, `:open_until`, `:probe` | the circuit | seconds to minutes |
 | `rest:<model>`, `lat:<model>` | seconds to rest, the last 50 response times | minutes |
 | `topic:<fingerprint>` | verdict of the topic check | 10 min |
@@ -232,7 +250,8 @@ What makes each *model* different is data in `tomato/catalog.py`, not special ca
 | gemini-3.5-flash-lite | 0.30 / 2.50 | 2 | minimal |
 | openrouter/free | free, only as a spare | 1 | low |
 
-Tokens are counted by the company itself. We estimate only if its count never arrives, because the client hung up.
+Tokens are counted by the company itself. We estimate only if its count never arrives, because the client hung up, or because we did (where
+the app's `max_tokens` ends, D120). Claude says at the beginning how much it has read, so then only the answer and its hidden notes are estimated.
 
 ## Semantic cache
 
@@ -244,7 +263,7 @@ flowchart TD
     w -->|yes| hit[saved answer]
     w -->|no| c{"anything saved with<br/>this context?"}
     c -->|no| ask
-    c -->|yes| e["embedding: nearest questions"] --> t{"similar enough, same numbers,<br/>same 'not'?"}
+    c -->|yes| e["embedding: nearest questions"] --> t{"similar enough, same numbers,<br/>same letters, same 'not'?"}
     t -->|no| ask
     t -->|yes| j{"small model: does one<br/>answer fit both?"}
     j -->|yes| hit
@@ -253,15 +272,16 @@ flowchart TD
 ```
 
 "Similar" is not "the same": *How long does a refund take?* and *How long does a delivery take?* lie close together. That is why
-a small model has the last word. With real AI and 36 pairs in English and Hindi: no wrong answer, 13 of 16 shortcuts found.
+a small model has the last word. With real AI and 36 pairs in English and Hindi: no wrong answer, 13 of 16 shortcuts found. The rule that both
+questions must be in the same language came later ([D125](docs/DECISIONS.md#d125-the-same-words-are-the-same-letters-in-the-same-language)).
 Teams never share answers.
 
 ## Guardrails
 
 | Guard | Where | If it fails itself |
 |---|---|---|
-| Personal details → `[PHONE_1]`, `[EMAIL_1]`, … | before the topic check, the companies, the record and every log line | it can't fail separately: it is plain code in the request |
-| Banned topics | first the words, then the cheapest model picks a topic from the team's list | the message passes, the record says "unchecked" |
+| Personal details → `[PHONE_1]`, `[EMAIL_1]`, … | in the whole request, before the topic check, the companies and the record. And in every line that we write into the log | it can't fail separately: it is plain code in the request |
+| Banned topics | everything the user has written since the last answer: first the words, then the cheapest model picks a topic from the team's list | the message passes, the record says "unchecked" |
 | JSON that fits the client's schema | after the answer: one repair with the list of mistakes | 502 with the list, never broken data |
 
 ## Prompts and comparisons
@@ -309,8 +329,9 @@ sequenceDiagram
     A->>C: answer
 ```
 
-A model can be talked into anything. So the prompt decides how the agent *speaks*, and the code decides what it may *do*. The same
-call can't pay twice: conversation and call number are the primary key of `agent_refunds`.
+A model can be talked into anything. So the prompt says what is fair (cold food: how much?), and the code sets the limits: only the customer's own
+order, only if it was delivered, within 48 hours, never more than is left, at most ₹500. Whoever lies well can get what an honest customer would
+have got for the same story, and not a rupee more. The same call can't pay twice: conversation and call number are the primary key of `agent_refunds`.
 
 ## Two ways to run the same code
 
@@ -322,12 +343,15 @@ call can't pay twice: conversation and call number are the primary key of `agent
 | Postgres, Redis | a container each | beside it, in the same container |
 | If one part crashes | only that part restarts | everything restarts (6 to 12 seconds) |
 | Memory | about 450 MB | about 180 MB |
-| Made for | real traffic: each part can grow by itself | a small free server |
+| Made for | real traffic: gateway and trace worker can run several times | a small free server |
 
 The path of a request is the same in both, and so is the place where the hot path ends. What the one container doesn't have are
 walls: a part that kept the processor busy would slow down the gateway, too.
 
 ## What breaks first at ten times the traffic
+
+Ten times what? The brief gives no number, so this is our assumption: 40 teams with 5,000 requests a day each are 200,000 a day. A tenth of
+them come in the busiest hour, about 6 per second, and 15 per second in its worst minutes. Ten times that is 150 per second.
 
 1. **What the AI companies allow us.** Our Claude account answers 25 calls in the same moment. At 1.5 seconds each, that is
    about 16 answers per second. Then the queue at the door grows, after 10 seconds it sends customers on to Gemini, and its

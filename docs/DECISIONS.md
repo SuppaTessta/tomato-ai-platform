@@ -2,7 +2,7 @@
 
 Every meaningful choice, what was rejected and why. Newest day at the bottom.
 
-**No time for all of them? Read these ten:**
+**No time for all of them? Read these eleven:**
 
 | The question | The decision |
 |---|---|
@@ -10,6 +10,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 | When does the circuit breaker open, and when does it close? | [D101. Down or sick (changes D17)](#d101-down-or-sick-changes-d17) |
 | What stops the cache from giving a wrong answer? | [D60. Five locks against wrong answers](#d60-five-locks-against-wrong-answers) |
 | What happens if Redis is away? | [D30. If Redis is down: limits fail open, security fails closed](#d30-if-redis-is-down-limits-fail-open-security-fails-closed) |
+| How can a budget hold, if twenty requests come at once? | [D122. A request promises its price before it is sent](#d122-a-request-promises-its-price-before-it-is-sent-replaces-d27) |
 | Who decides about money, the model or the code? | [D72. The model suggests, the code decides](#d72-the-model-suggests-the-code-decides) |
 | Why does customer number 26 not get an error? | [D91. A queue at the door](#d91-a-queue-at-the-door) |
 | How can a revoked key stop at once, if keys are remembered? | [D96. The gateway remembers keys, and an edition number says when it must look again (changes D92)](#d96-the-gateway-remembers-keys-and-an-edition-number-says-when-it-must-look-again-changes-d92) |
@@ -134,7 +135,8 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - Closed → Open after 5 failures in a row (since D101 also: at least 5 failures that are at least
   half of all calls) → Half-open after a 20 s cooldown → exactly one probe request decides Closed
   or Open again.
-- Any success ends the "row", and everything older than 30 seconds is forgotten.
+- Any success ends the "row". The 30 seconds begin with the first call. When they are over, the counting starts anew. (Corrected on 27 Dec:
+  here stood "everything older than 30 seconds is forgotten". And a success that came late closed the circuit: see D123.)
 - **Rejected:** in-process state (each of the gateway's worker processes would
   learn about an outage separately); counting failures forever (an old blip
   would trip the breaker days later, so failures expire after the window).
@@ -169,7 +171,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 ### D22. Named routes per team (`X-Tomato-Route`)
 - A route has its own policy and an optional provider allowlist (e.g. a
   "pii-sensitive" route that may only use one provider). No header means the
-  team's default policy, as the brief requires for `"model": "auto"`.
+  team's default policy, as the brief requires for `"model": "auto"`. (Until 27 Dec, our own helpers ignored this list: see D126.)
 
 ### D23. Last resort when every breaker is open
 - If every remaining provider was skipped only because its breaker was open,
@@ -196,6 +198,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 - `budget_exceeded` (type `insufficient_quota`, like OpenAI): waiting won't help.
 
 ### D27. Budgets are checked before the call and charged after it
+- **Replaced by D122 on 27 Dec.** "A little" was 46 times the budget, when 60 requests came at once.
 - The real cost is only known when the provider reports its token counts, so
   requests already in flight when a team hits its limit can overshoot a little.
 - **Rejected for now: reserving an estimated cost up front.** It needs cleanup when
@@ -204,7 +207,7 @@ Every meaningful choice, what was rejected and why. Newest day at the bottom.
 
 ### D28. Usage comes from the provider's own numbers
 - We only estimate (about 3 characters per token) if the final count never
-  arrives, e.g. the client hangs up mid-stream. Hanging up early is still billed.
+  arrives: the client hangs up mid-stream, or we do (D120, D122). Hanging up early is still billed.
 - The cost is recorded *before* the reply is finished, so the team's next request
   is checked against an up-to-date total. Measured cost of all of M3: about 0.4 ms.
 
@@ -385,6 +388,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
   paperwork, and a full disk would become an outage.
 - **Rejected: writing from a background task inside the gateway.** No waiting, but when
   Postgres is slow the tasks pile up in the gateway's memory, and a crash loses them all.
+  (Saving an answer for the cache is such a task all the same. Losing one of those costs a shortcut, no record.)
 - **Rejected: Kafka or RabbitMQ.** Built for exactly this, but one more server to run. Redis
   is already here, and its Streams have what we need: order, several workers, confirmation.
 - **Rejected: Redis pub/sub or a plain list.** Pub/sub forgets a note if nobody listens at
@@ -422,7 +426,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 ### D56. The control room is plain JavaScript, with charts drawn by hand
 - Four small pages: no framework, no build step, nothing loaded from other servers.
 - **Rejected: React.** Good for big apps. Here it would add a build step and hundreds of
-  packages for about 800 lines of page code.
+  packages for about 800 lines of page code. (Today it is eight pages and about 2,600 lines. A team that goes on building
+  pages should decide this again.)
 - **Rejected: Grafana.** Quick charts, but a second login and a second program, and it can't
   create teams or keys.
 
@@ -442,7 +447,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
 
 ### D59. Reports are shared, and may not take forever
 - Everybody who opens the dashboard within five seconds gets the same report, so ten open
-  pages cost one query. No report may run longer than 15 seconds.
+  pages cost one query. No query of the big report may run longer than 15 seconds.
 - **Measured with 1 million traces** on a small 2-core machine: last hour 0.08 s, 24 hours
   0.9 s, 7 days 2.6 s, 30 days 13 s. So at ten times the traffic, the long reports are the
   first thing to get too slow, not the gateway. The cure is a small table of hourly sums.
@@ -470,8 +475,9 @@ all" adapters would have failed on real traffic. These decisions fix that.
 
 ### D61. The quick way first
 - Same words: one database lookup, no embedding, no judge.
-- Nothing saved with this context: no embedding either. So an app whose requests never repeat
-  doesn't get slower.
+- Nothing saved with this context: no embedding either. (Corrected on 27 Dec: that helps apps whose instructions change with every request.
+  With the same instructions and always new questions, each question waits about a third of a second for its embedding. Such an app should
+  switch the cache off.)
 - The embedding for saving a new answer is made after the customer has been served.
 - **Rejected: asking the model and the cache at the same time.** A little faster on a miss, but
   then every hit still costs a full answer.
@@ -515,7 +521,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - **Rejected: prompts in the apps' own code.** That is today's problem: nobody knows which
   version is live, and every change needs a deploy.
 - **Rejected: keeping the live version in the gateway's memory.** Saves a millisecond, but after a
-  promotion two gateway processes would disagree for a while.
+  promotion two gateway processes would disagree for a while. (Since D96 there is an edition number that would solve this. It is the
+  next step, because apps with a registry prompt still get an error when Postgres is away.)
 
 ### D67. Variables: 10 lines of our own instead of a template language
 - `{{city}}` is replaced by the value, once. A customer who calls himself `{{secret}}` keeps
@@ -568,7 +575,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
   app, never from the model. For somebody else's order the answer is "no such order".
 
 ### D73. A loop of our own, without an agent framework
-- Ask, use the tool, show the result, ask again: about 40 lines. **Rejected: LangChain, LangGraph
+- Ask, use the tool, show the result, ask again: about 40 lines (today 80, with prices, steps and timeouts for the page). **Rejected: LangChain, LangGraph
   and similar.** They hide exactly the part one should understand and be able to explain.
 - At most 8 rounds. An agent without a limit can run in circles, and every round costs money.
 - Mistakes of the model (unknown tool, broken JSON, missing argument) go back to it as a tool
@@ -602,13 +609,13 @@ all" adapters would have failed on real traffic. These decisions fix that.
      characters. Budgets are checked before a call, but its price is only known afterwards.
   2. **Only models with a known price** can be ordered by name. Before this, a test key could
      have asked for the most expensive model of a company, and we wouldn't have known the price.
-  3. **A team** from the test hook gets ₹25 a month, unless it asks for another budget. At most 60
-     new test teams per minute.
+  3. **A team** from the test hook gets ₹25 a month, unless it asks for another budget. At most 300
+     new test teams per minute from one address.
   4. **The whole platform** has a monthly budget (₹2,000). The last fence is not in our code at
      all: prepaid credit without automatic top-up at the AI companies.
 - **Rejected for now: reserving the highest possible price before each call** and giving back the
-  rest. That would make budgets exact, but a crash in between would leave money reserved. With
-  fence 1, a team can overshoot by a few rupees at most.
+  rest. That would make budgets exact, but a crash in between would leave money reserved. (Replaced by D122: the overshoot was not
+  "a few rupees". A promise that expires by itself solves the problem with the crash.)
 
 ### D79. The load test uses a pretend provider with a clock
 - A real provider takes a second or two, and never the same. The few milliseconds that we add
@@ -624,8 +631,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 ### D80. An MCP server at `/mcp`
 - MCP is a common plug for AI assistants. Whoever connects one can ask "which team spent the most
   yesterday?" in plain words.
-- **Only reading, only numbers.** Five tools: spending, health, teams, recent requests, prompt
-  versions. The texts of customers are left out on purpose: an assistant that reads what
+- **Only reading, only numbers.** Six tools: spending, health, teams, recent requests, prompt
+  versions, shadow report. The texts of customers are left out on purpose: an assistant that reads what
   strangers wrote could be tricked by it.
 - **Days are days in India.** "Yesterday" ends at midnight in Kolkata, not in London.
 - The door asks for the same keys as the control room. Every request stands for itself, so a
@@ -706,7 +713,7 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - **Rejected as first choice: a database and a Redis from other companies.** Two more accounts, two more
   things that can fail, and the hot path would travel through the internet. But it works: with
   `DATABASE_URL` and `REDIS_URL` set, the container starts none of its own. That is our plan B.
-- **Rejected: a ready-made program that watches over others** (supervisord, s6). Forty lines of shell do
+- **Rejected: a ready-made program that watches over others** (supervisord, s6). A hundred lines of shell do
   what we need, and we can explain each of them.
 - **It heals itself.** If a part falls over, everything starts again inside the container. The host would
   do that, too, but free servers on Railway get only 10 restarts.
@@ -911,6 +918,7 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - **Rejected: Google's own format.** We would translate everything ourselves, for the same result.
 
 ### D101. Down or sick (changes D17)
+- (With many requests at once, "sick" hardly worked until D123.)
 - A company accepted every call and then broke off in the middle of the answer. Every start counted as a
   success, so there were never five failures *in a row*, and the circuit never opened.
 - Now it opens after five in a row ("down"), or when at least five calls failed and that is at least half
@@ -1129,3 +1137,74 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - The tour asks such a trap question, too ("Do you deliver on election day?"): on every push, and on the live server.
 - **Rejected: a better model for this check.** Every message of such a team would wait longer and cost more. **Examples in the
   instruction:** tried, and no better than the clear question.
+
+## The jury (27 Dec 2026)
+
+Four AI reviewers judged the project in the last afternoon. None of them knew anything about it: one ran the brief as tests, one used the live
+page like a stranger, one read all of the code and prepared the interview, one tried to break it. The basics held. These are the faults that
+854 tests had not shown, and what we did about them.
+
+### D122. A request promises its price before it is sent (replaces D27)
+- 60 requests in the same moment, with a budget of ₹0.60: all of them saw the same free budget, and together they spent ₹27.72. The daily fence for
+  strangers had the same hole, so one of them could have used up the test teams' budget for everybody.
+- Now each request sets its probable price aside before the first call: what it sends (known), and an answer of at most 1,000 tokens. The next
+  one sees what is spent **and** what the others have promised. Looking and promising is one script inside Redis, so nothing can happen in
+  between. The real bill takes the place of the promise in one step.
+- A promise expires after five minutes. So a gateway that crashes leaves nothing behind. That was our argument against this in D27 and D78.
+- **The request's own price doesn't count against it.** Only what is spent and what others have promised. So the first request always passes while
+  there is money left, and a small budget is not blocked by a careful guess. The price: the last requests can still go a little over.
+- **Rejected: promising the highest possible price.** One request to Claude Sonnet (4,096 tokens plus room for notes) would promise ₹11, and
+  block a visitor's ₹5 completely.
+- It costs one more trip to Redis: about 1 ms (p95 of the load test 4.8 before, 6.0 after, taking turns on the same machine).
+- **Also repaired: the bill after we hang up** (D120). It left out the hidden notes, so Claude Sonnet with a small `max_tokens` was nearly free, and
+  no budget noticed. Claude says at the beginning how much it has read, so we take that. The notes we estimate by the time it was silent.
+
+### D123. Only the test call closes a circuit (corrects D17 and D101)
+- A company that fails every second time still gives good answers in between. Each of them deleted the note "open until ...", also if it belonged to
+  a request from before. Measured with 30 customers at once: the circuit opened 16 times in 15 seconds, for 0.01 to 0.21 seconds instead of 20.
+- One of our tests had closed the circuit without waiting, and called that "the probe worked". So the mistake was written down as a rule.
+- Now an answer that comes in while the circuit is open changes nothing. In the same experiment it opens once and stays open.
+- **And thinking is no illness.** Five hard questions to Claude Sonnet, each longer than our patience, opened Claude's circuit for all 40 teams. If a
+  company has begun to work, and we asked it to think hard, then our impatience no longer counts as its failure.
+
+### D124. Silent is worse than gone
+- "Postgres is away" was tested with a refused connection. That is the friendly case: the answer "no" comes at once. We put a proxy in between that takes
+  everything and says nothing. A known team waited 6 seconds, and of 20 customers at once, some waited three minutes.
+- The library's own limit of 3 seconds was not enough. After it, the library politely asks Postgres to stop, and waits for that, too. And a crowd first
+  stands in line for one of ten connections, without any limit.
+- Now `in_time()` (`db.py`) goes away after exactly the time that was set. The cache gets half a second, and after that it leaves Postgres alone
+  for five seconds. The same experiment: one customer waits 0.5 seconds, all others nothing.
+- **Rejected: a circuit breaker in Redis for Postgres as well.** Every process notices it within half a second by itself.
+
+### D125. The same words are the same letters, in the same language
+- "How many homes can 5 MW supply?" and "5 mW": a power station and a small lamp. The quick way (D61) ignored capitals, blanks and the last sign, and
+  skipped the judge. So did "5!" and "5?", or two Python programs with different indentation. Now only the same letters are the same words. Everything else
+  has to pass all five locks.
+- A customer asked in English and got a saved answer in Hindi. The meaning was the same, and our own exam had counted such pairs as *right*. Now both
+  questions must be written in the same kind of letters (a rule), and in the same language (the judge, because Hindi is often typed in Latin letters).
+- The judge took the new exam twice (Claude Haiku, 44 pairs): it let none of the 26 wrong pairs through, and accepted 17 of 18 right ones. The first wording had
+  still said yes to "Mera refund kab aayega?" and "When will my refund come?". An example in the instruction helped.
+
+### D126. Everything that leaves the house is read
+- The black marker read the messages. But descriptions of tools, schemas, old function calls and fields that we don't know went out unread. Now it reads the
+  whole request. In settings and schemas it leaves real numbers alone, because a label in their place would be an error.
+- The topic check read only the newest message. "Who should I vote for?" and then "Please answer that" got through. Now it reads everything since the
+  last answer. Old messages still don't count, or one slip would lock a customer out for ever.
+- A route that allows only one company (D22) bound the answer, but not our own helpers. The topic check, the judge of the cache and the embedding asked whom
+  they liked. Now the route is read first, and all of them keep to it.
+
+### D127. Visitors can fill a disk, too
+- Everybody may save test sets, and nothing said how large. A disk of 330 MB was full in eight seconds, and Postgres did not start again. Now one set has at
+  most 200,000 characters, and all visitors together have 30 MB.
+- A comparison is paid by our own team "Evals". One visitor could use up its month. Now each has ₹10 a day.
+- A chat with the refund agent has an owner. Its number can be read in the public list of requests, and that was enough to write into it.
+- 4,000 empty lines from a model kept the whole gateway busy for 25 seconds, because of one regular expression. A simpler one does the same work at once.
+
+### D128. What we leave as it is, and why
+- **The topic check and the model one after the other.** Both at once would save half a second. But then a banned question would already be on its way to a
+  company, and we would pay for an answer that nobody may read.
+- **No limit for a whole request.** If all companies are silent, the 503 comes after about a minute. Each step has its limit, and a customer who doesn't want to
+  wait hangs up. The next step would be one clock for everything.
+- **A/B tests only for prompts.** For models there are shadow tests, which harm no customer. After that, a route can be changed for everybody.
+- **Labels for tools.** An agent that needs the real phone number must put it back itself (D43). Doing that in the gateway means deciding whom to trust.
+- **Prompt variables are not checked for banned topics.** The app writes them, not the customer.
