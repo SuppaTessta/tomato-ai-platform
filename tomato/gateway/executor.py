@@ -38,7 +38,6 @@ from tomato import catalog
 from tomato.config import Settings
 from tomato.gateway.background import start_task
 from tomato.gateway.breaker import CircuitBreaker
-from tomato.gateway.latency import LatencyTracker
 from tomato.gateway.lookout import Look, Lookout
 from tomato.gateway.rests import RestingModels
 from tomato.gateway.routing import Target
@@ -152,7 +151,6 @@ class Executor:
         self.breaker: CircuitBreaker = state.breaker
         self.rests: RestingModels = state.rests
         self.lookout: Lookout = state.lookout
-        self.latency: LatencyTracker = state.latency
         self.background: set[asyncio.Task] = state.background
         self.last_look: Look | None = None
         # Seconds this request has spent waiting for others (providers, and pauses before a
@@ -295,13 +293,9 @@ class Executor:
                         name, target.model, ok=True, latency_ms=ms, queued_ms=int(queue_time_s.get() * 1000) or None
                     )
                 )
-                start_task(self.background, self._note_success(target, ms))
+                start_task(self.background, self.breaker.record_success(name))  # the answer doesn't wait for this
                 return value
         raise AssertionError("unreachable: the last try either returns or raises")
-
-    async def _note_success(self, target: Target, ms: int) -> None:
-        """The answer doesn't have to wait until this is written down."""
-        await asyncio.gather(self.breaker.record_success(target.provider.name), self.latency.record(target.label, ms))
 
     # ---- the two kinds of call ----
 

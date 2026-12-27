@@ -13,6 +13,7 @@ from fastapi import Request
 from starlette.requests import ClientDisconnect
 
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.gateway.chat import ChatCall
 from tomato.gateway.executor import backoff_seconds, parse_chaos
 from tomato.providers.base import error_from_status
@@ -312,6 +313,17 @@ async def test_fastest_policy_uses_measured_latency(gateway, api_key):
     await redis.lpush("lat:mock-b/mock-b-pro", 2000)
     r = await gateway.post("/v1/chat/completions", json=chat("hi"), headers=auth(api_key))
     assert r.headers["x-tomato-model"] == "mock-b-model"
+
+
+async def test_only_answers_to_apps_count_for_the_speed(gateway, control):
+    """The cheapest model also does small jobs for the platform, one word long. On the live server, that made it look like
+    the fastest one (27 Dec 2026)."""
+    key = (await control.post("/api/eval/team", json={"blocked_topics": ["politics"]})).json()["api_key"]
+    body = chat("Is the paneer pizza spicy? [mock-a:reply]0[/reply]")
+    r = await gateway.post("/v1/chat/completions", json=body, headers=auth(key))
+    assert r.status_code == 200 and r.headers["x-tomato-model"] == "mock-a-model"  # it also did the topic check
+    await all_done(gateway_app.state.background)
+    assert await gateway_app.state.redis.llen("lat:mock-a/mock-a-model") == 1
 
 
 def test_backoff_grows_and_respects_cap_and_retry_after():

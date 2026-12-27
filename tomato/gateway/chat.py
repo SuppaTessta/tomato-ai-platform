@@ -342,6 +342,9 @@ class ChatCall:
         self.answered_by = target
         self.trace.provider, self.trace.model = target.provider.name, target.model
         self.trace.attempts += [a.as_dict() for a in attempts]
+        # For the policy "fastest". The small jobs that we give to a model ourselves don't count: with answers of one word,
+        # the cheapest model would look fast.
+        start_task(self.state.background, self.state.latency.record(target.label, attempts[-1].latency_ms))
 
     def _price(self, target: Target, prompt: int, completion: int) -> float:
         return cost_inr(target.provider.name, target.model, prompt, completion, self.state.settings.usd_inr)

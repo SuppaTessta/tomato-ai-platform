@@ -6,6 +6,7 @@ would drag an average up for a long time; the median ignores single outliers.
 
 The sample is "time until the first useful byte": the whole reply for normal
 calls, the first words for streams. That is what a user feels as "speed".
+Only answers to apps count (chat.py), not the small jobs of the platform itself.
 
 Numbers nobody has refreshed for 10 minutes are forgotten. A model that was slow
 this morning then gets another chance, instead of being avoided forever.

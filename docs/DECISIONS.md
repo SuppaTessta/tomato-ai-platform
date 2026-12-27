@@ -276,6 +276,8 @@ all" adapters would have failed on real traffic. These decisions fix that.
 - A model without a recent measurement is tried first; otherwise the first one ever
   measured would win forever. Measurements expire after 10 minutes, so a model that was
   slow this morning is tested again.
+- Since 27 December, only answers to apps count. The cheapest model also does small jobs for the platform itself (Is this a banned
+  topic? Do these two questions mean the same?). With answers of one word, it looked like the fastest one, too.
 
 ### D39. A timeout is not retried on the same provider
 - Limits: 60 s for a full answer, 15 s for a stream's first words (since D118: 5 s for the first words
