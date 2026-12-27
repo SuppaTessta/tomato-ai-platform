@@ -115,9 +115,11 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
             system_parts.append(_text_of(m.get("content")))
         elif role == "user":
             content = m.get("content")
-            for part in content if isinstance(content, list) else [content]:
-                is_picture = isinstance(part, dict) and part.get("type") == "image_url"
-                add("user", [_picture(part)] if is_picture else text_block([part] if isinstance(part, dict) else part))
+            if isinstance(content, list) and any(p.get("type") == "image_url" for p in content):
+                for p in content:
+                    add("user", [_picture(p)] if p.get("type") == "image_url" else text_block([p]))
+            else:
+                add("user", text_block(content))
         elif role == "assistant":
             blocks = text_block(m.get("content"))
             for tc in m.get("tool_calls") or []:
