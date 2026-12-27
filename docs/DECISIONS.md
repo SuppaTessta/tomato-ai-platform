@@ -1083,3 +1083,17 @@ product. They brought about 60 findings. Each was reproduced first, then fixed, 
 - **A long question takes time to read:** one more second for each 10,000 tokens.
 - **Rejected: taking the model off the menu.** Nine times out of ten it is fine, and it is Google's cheapest one. **Patience from
   each model's own times** (say, eight times its usual one): one more question to Redis for every request, to gain a second or two.
+
+### D119. The same question again is not a new coin (extends D117)
+- The second long shadow test (24 pairs, 27 December) tried Claude Haiku for customer support. It won 14 pairs, today's answers won 5.
+  The judge's reasons showed a pattern. To "please call me", Haiku says that it can't, and won 5 of 6 times. To "I was charged
+  twice", it wrote three sentences instead of two, and lost 5 of 6 times. All five defeats came from this one question.
+- So the 24 pairs were only 6 different questions, asked again and again. But "by luck, that happens in 6 of 100 tests" takes every
+  pair for a new toss of the coin. **The report now counts the different questions,** and below 20 it says that the result says
+  little about others.
+- **Three steps instead of two:** "better" (luck does it in less than 5 of 100 tests), "looks better, but it can still be luck" (less
+  than 20 of 100), and "no clear difference". Before, 14 to 5 was called "no clear difference", and nobody understands that.
+- **The example teams have 68 questions now instead of 18,** and take them like a pack of cards: each one has its turn before any
+  comes again. So the next test compares different questions.
+- **Rejected: comparing every question only once.** An agent asks its model several times with the same last question, and different
+  results of its tools. Those are different tasks, and we would lose them.

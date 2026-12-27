@@ -12,7 +12,7 @@ from tomato.gateway.app import app as gateway_app
 from tomato.guardrails.structured import OutputFormat
 from tomato.teams import service_key
 from tomato.workers import examples
-from tomato.workers.examples import TEAMS, ask, body_for, pause_s, work
+from tomato.workers.examples import TEAMS, ask, body_for, pause_s, questions_of, work
 
 QUESTIONS = [(name, question) for name, team in TEAMS.items() for question in team.questions]
 
@@ -26,6 +26,20 @@ def test_every_question_is_a_good_request_from_somebody_who_says_what_he_is(team
     # Without this, a real model asks "which shop do you mean?" or writes a letter of complaint for the customer.
     job = body["messages"][0]
     assert job["role"] == "system" and "Tomato, a food delivery app" in job["content"]
+
+
+def test_every_question_has_its_turn_before_any_comes_again():
+    """A shadow test wants many DIFFERENT questions. The cache wants some that come twice."""
+    team = "Example: customer support"
+    everything, asked, twice = set(TEAMS[team].questions), [], 0
+    for question in questions_of(team):
+        if asked and question == asked[-1]:
+            twice += 1
+            continue
+        if len(asked) == len(everything):
+            break
+        asked.append(question)
+    assert set(asked) == everything and len(everything) > 24 and twice > 0
 
 
 async def test_they_ask_like_everybody_else(gateway):

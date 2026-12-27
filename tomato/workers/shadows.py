@@ -102,7 +102,9 @@ def choose_judge(menu: dict[str, int], sides: set[str]) -> str:
 def who_is_who(reason: str, sides: dict[str, str]) -> str:
     """The judge must not know whose answer is whose. The reader of the report should."""
     names = {"live": "today's answer", "candidate": "the candidate's answer"}
-    plain = re.sub(r"\b[Aa]nswer ([AB])\b", lambda found: names[sides[found[1]]], reason.strip())
+    # "answer A", or a lonely A or B in the middle of a sentence. (A big A at its beginning can be "A refund ...")
+    letters = r"\b[Aa]nswer ([AB])\b|(?<=[a-z,;] )([AB])(?= [a-z])|(?<=\bthan )([AB])\b"
+    plain = re.sub(letters, lambda found: names[sides[found[1] or found[2] or found[3]]], reason.strip())
     return plain[:1].upper() + plain[1:]
 
 

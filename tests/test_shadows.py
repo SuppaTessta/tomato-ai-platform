@@ -686,7 +686,9 @@ async def test_the_numbers_of_a_report(shop, finished):
 
 async def test_a_few_expensive_answers_can_not_hide_in_the_average(shop, finished):
     """The first long test on the live server said "43% less". Two answers of an expensive model had made 59% of the bill."""
-    (only,) = (await shop.report(finished))["by_model"]
+    report = await shop.report(finished)
+    (only,) = report["by_model"]
+    assert report["questions"] == 21
     assert only == {"model": TODAY, "answers": 20, "cost_of_1000_inr": 4, "share_of_cost": 1, "p50_ms": 1050}
     await control_app.state.pool.execute(
         """UPDATE shadow_results SET live_model = $2, live_cost_inr = 0.076 WHERE test_id = $1::uuid AND question = 'question 1'""",
@@ -731,6 +733,17 @@ async def test_assistants_can_ask_for_the_report(shop, finished, control):
             "The candidate's answers are better. The candidate won 13 pairs, today's answers won 4, and 7 were equally good. "
             "By luck, that happens in 5 of 100 tests.",
         ),
+        (  # a real test, 27 Dec
+            14,
+            5,
+            "The candidate's answers look better, but it can still be luck. The candidate won 14 pairs, today's answers won 5, "
+            "and 7 were equally good. By luck, that happens in 6 of 100 tests.",
+        ),
+        (
+            5,
+            14,
+            "Today's answers look better, but it can still be luck. The candidate won 5 pairs, today's answers won 14,",
+        ),
         (
             9,
             4,
@@ -749,6 +762,41 @@ def test_the_first_sentence_says_who_is_better(won, lost, words):
     side = {"p50_ms": 1000, "cost_of_1000_inr": 4}
     verdicts = {"same": 7, "candidate": won, "live": lost, "unclear": 2, "no_answer": 0}
     assert conclusion("company/new-cook", side, side, verdicts).startswith(words)
+
+
+@pytest.mark.parametrize(
+    "questions, words",
+    [
+        (6, "These pairs come from only 6 different questions, so they say little about others."),
+        (1, "These pairs come from only 1 question, so they say little about others."),
+        (20, None),
+        (None, None),  # the team doesn't let us keep texts, so nobody knows
+    ],
+)
+def test_the_same_question_again_is_not_a_new_coin(questions, words):
+    """24 pairs looked like a lot, on 27 December. But they were 6 questions, asked again and again."""
+    side = {"p50_ms": 1000, "cost_of_1000_inr": 4}
+    verdicts = {"same": 7, "candidate": 13, "live": 4, "unclear": 0, "no_answer": 0}
+    text = conclusion("company/new-cook", side, side, verdicts, questions)
+    assert (words in text) if words else ("These pairs" not in text)
+
+
+@pytest.mark.parametrize(
+    "reason, plain",
+    [
+        (
+            "answer A is vaguer, though B assumes a refund.",
+            "Today's answer is vaguer, though the candidate's answer assumes a refund.",
+        ),
+        (
+            "A refund is promised in answer B, while A only says sorry.",
+            "A refund is promised in the candidate's answer, while today's answer only says sorry.",
+        ),
+        ("Both answer a question about vitamin A.", "Both answer a question about vitamin A."),
+    ],
+)
+def test_a_and_b_get_their_names(reason, plain):
+    assert worker.who_is_who(reason, {"A": "live", "B": "candidate"}) == plain
 
 
 @pytest.mark.parametrize(

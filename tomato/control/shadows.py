@@ -48,6 +48,7 @@ class TestIn(Form):
 _REPORT = f"""
     SELECT s.*, t.name AS team, t.owner AS team_owner, count(r.verdict) AS pairs,
            {", ".join(f"count(*) FILTER (WHERE r.verdict = '{v}') AS {v}" for v in VERDICTS)},
+           nullif(count(DISTINCT r.question), 0) AS questions,  -- unknown if the team keeps no texts
            array_agg(DISTINCT r.live_model) FILTER (WHERE r.live_model IS NOT NULL) AS live_models,
            percentile_cont(0.5) WITHIN GROUP (ORDER BY r.live_latency_ms) FILTER (WHERE r.candidate_latency_ms IS NOT NULL) AS live_p50_ms,
            percentile_cont(0.95) WITHIN GROUP (ORDER BY r.live_latency_ms) FILTER (WHERE r.candidate_latency_ms IS NOT NULL) AS live_p95_ms,
@@ -97,6 +98,7 @@ def _view(r: asyncpg.Record) -> dict[str, Any]:
             "created_at",
             "ended_at",
             "pairs",
+            "questions",
         )
     }
     # Only answered requests are copied. So today's share of missing answers is not 0, it is unknown.
@@ -112,11 +114,17 @@ def _view(r: asyncpg.Record) -> dict[str, Any]:
         "live": live,
         "candidate": candidate,
         "verdicts": verdicts,
-        "conclusion": conclusion(r["model"], live, candidate, verdicts),
+        "conclusion": conclusion(r["model"], live, candidate, verdicts, r["questions"]),
     }
 
 
-def conclusion(model: str, live: dict[str, Any], candidate: dict[str, Any], verdicts: dict[str, int]) -> str:
+def conclusion(
+    model: str,
+    live: dict[str, Any],
+    candidate: dict[str, Any],
+    verdicts: dict[str, int],
+    questions: int | None = None,
+) -> str:
     """The report in a few sentences. Plain rules write them, not a model, so they can't flatter anybody.
     Quality comes first: a cheap model with worse answers is no bargain."""
     judged = verdicts["same"] + verdicts["candidate"] + verdicts["live"]
@@ -127,20 +135,30 @@ def conclusion(model: str, live: dict[str, Any], candidate: dict[str, Any], verd
     )
     if judged < ENOUGH:
         return f"Judged pairs so far: {judged}. That is too little to decide, {ENOUGH} are the minimum.{silent}"
-    quality = f"{_who_is_better(verdicts)}{silent}"
+    quality = f"{_who_is_better(verdicts)}{_only_a_few(questions)}{silent}"
     if candidate["cost_of_1000_inr"] is None:  # nothing but broken JSON: there is no price
         return quality
     return f"{quality} {model.split('/', 1)[1]} would {_price(live, candidate)} and {_speed(live, candidate)}."
 
 
+def _only_a_few(questions: int | None) -> str:
+    """`luck` takes every pair for a new toss of the coin. But the same question once more is not a new one."""
+    if questions is None or questions >= ENOUGH:
+        return ""
+    few = "1 question" if questions == 1 else f"{questions} different questions"
+    return f" These pairs come from only {few}, so they say little about others."
+
+
 def _who_is_better(verdicts: dict[str, int]) -> str:
     won, lost = verdicts["candidate"], verdicts["live"]
     chance = luck(won, lost)  # the same rule as in the comparisons of prompts
-    better = (
-        "No clear difference."
-        if chance >= 0.05
-        else f"{'The candidate' if won > lost else 'Today'}'s answers are better."
-    )
+    winner = "The candidate's answers" if won > lost else "Today's answers"
+    if chance < 0.05:
+        better = f"{winner} are better."
+    elif chance < 0.2:
+        better = f"{winner} look better, but it can still be luck."
+    else:
+        better = "No clear difference."
     pairs = {0: "no pair", 1: "1 pair"}.get(won, f"{won} pairs")
     often = "less than 1" if chance < 0.01 else f"{chance * 100:.0f}"
     return (
