@@ -59,8 +59,19 @@ async def test_a_stream_that_breaks_off_was_no_success(breaker):
 
 async def test_after_an_outage_everything_is_forgotten(breaker):
     await report(breaker, "---")
+    await asyncio.sleep(0.25)  # cooldown passes
     await breaker.record_success("p")  # the probe worked
     assert await report(breaker, "--") == [False, False]  # needs three again
+
+
+@pytest.mark.parametrize("late", ["+", "-"])
+async def test_late_answers_do_not_move_an_open_circuit(breaker, late):
+    """Requests that began before the circuit opened still come back. A company that is sick gives good answers in between:
+    each of them closed the circuit again, so it was open for 0.2 seconds instead of 20."""
+    await report(breaker, "---")
+    until = await breaker.redis.get(breaker.open_key("p"))
+    await report(breaker, late * 4)
+    assert await breaker.redis.get(breaker.open_key("p")) == until and not await breaker.allow("p")
 
 
 async def test_half_open_allows_exactly_one_probe(breaker):

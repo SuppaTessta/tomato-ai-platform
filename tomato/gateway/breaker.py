@@ -13,7 +13,8 @@ The three states, per provider:
      |  so sick that asking it does more harm than good.
      v
   OPEN       provider skipped instantly (no waiting for a timeout) until the
-             cooldown (cb_cooldown_ms) passes.
+             cooldown (cb_cooldown_ms) passes. Answers to requests that began
+             earlier still come in. They don't count, neither good nor bad.
      |  cooldown over
      v
   HALF-OPEN  exactly ONE request (the "probe") is let through to test it.
@@ -84,6 +85,10 @@ class CircuitBreaker:
             log.warning("breaker admit() failed open for %s: %r", provider, e)
             return True
 
+    async def _state_now(self, provider: str) -> str:
+        note = await self.redis.get(self.open_key(provider))
+        return self.state(float(note) if note else None)
+
     async def _count(self, key: str, ok: bool, broke_off: bool = False) -> tuple[int, int, int]:
         """Notes how a call ended. Returns (failures in a row, all failures, all successes)."""
         pipe = self.redis.pipeline()
@@ -99,8 +104,11 @@ class CircuitBreaker:
     async def record_success(self, provider: str) -> None:
         calls_key, open_key, probe_key = self._keys(provider)
         try:
-            if await self.redis.delete(open_key, probe_key):  # the probe worked: back to CLOSED,
-                await self.redis.delete(calls_key)  # and yesterday's failures are forgotten
+            now = await self._state_now(provider)
+            if now == "open":  # a late answer. Only the probe may close the circuit
+                return
+            if now == "half_open":  # the probe worked: back to CLOSED, and yesterday's failures are forgotten
+                await self.redis.delete(open_key, probe_key, calls_key)
             await self._count(calls_key, ok=True)
         except Exception as e:  # noqa: BLE001
             log.warning("breaker record_success failed for %s: %r", provider, e)
@@ -118,10 +126,12 @@ class CircuitBreaker:
         middle. Its first words were counted as a success, and that is taken back."""
         calls_key, open_key, probe_key = self._keys(provider)
         try:
-            was_probing = await self.redis.get(open_key) is not None
+            now = await self._state_now(provider)
+            if now == "open":  # a late answer. The end of the break stays where it is
+                return True
             row, bad, good = await self._count(calls_key, ok=False, broke_off=broke_off)
             down, sick = row >= self.threshold, bad >= self.threshold and bad >= good
-            if was_probing or down or sick:
+            if now == "half_open" or down or sick:
                 open_until = time.time() * 1000 + self.cooldown_ms
                 pipe = self.redis.pipeline()
                 # Keep the key a while after the cooldown so we can tell
