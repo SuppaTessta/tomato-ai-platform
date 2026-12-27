@@ -20,6 +20,7 @@ from tomato.gateway.app import app as gateway_app
 from tomato.gateway.executor import Executor
 from tomato.gateway.lookout import Lookout
 from tomato.gateway.routing import Target
+from tomato.gateway.usage import count_tokens
 from tomato.providers import ADAPTERS, ProviderError
 
 from .test_gateway_basic import auth, parse_sse
@@ -213,7 +214,7 @@ async def test_conversation_always_ends_with_a_user_message():
 @pytest.mark.parametrize(
     "messages",
     [
-        [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://x/y.png"}}]}],
+        [{"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": "AAAA"}}]}],
         [*HI, {"role": "tool", "content": "no tool_call_id"}],
         ["not a message at all"],
     ],
@@ -452,7 +453,7 @@ async def test_stream_that_dies_half_way_says_so(gateway, api_key, real_adapters
     assert "Half an ans" in r.text and "error" in events[-2] and events[-1] == "[DONE]"
 
 
-async def test_picture_goes_to_a_provider_that_can_see(gateway, api_key, real_adapters):
+async def test_claude_gets_the_picture(gateway, api_key, real_adapters):
     providers = real_adapters(anthropic=claude_reply, gemini=GEMINI_OK)
     body = {
         "model": "auto",
@@ -467,11 +468,63 @@ async def test_picture_goes_to_a_provider_that_can_see(gateway, api_key, real_ad
         ],
     }
     r = await gateway.post("/v1/chat/completions", json=body, headers=auth(api_key))
-    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "gemini"
-    assert providers["anthropic"].sent == []
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "anthropic"
+    [text, picture] = providers["anthropic"].sent[0]["messages"][0]["content"]
+    assert text["text"] == "what is this?"
+    assert picture["source"] == {"type": "base64", "media_type": "image/png", "data": "AAAA"}
+
+
+async def test_a_picture_on_the_internet():
+    p = make_provider("anthropic", claude_reply)
+    content = [{"type": "image_url", "image_url": {"url": "https://example.com/pizza.jpg"}}]
+    await p.chat({"model": "claude-haiku-5-5", "messages": [{"role": "user", "content": content}]})
+    [picture] = p.sent[0]["messages"][0]["content"]
+    assert picture == {"type": "image", "source": {"type": "url", "url": "https://example.com/pizza.jpg"}}
+
+
+async def test_a_long_think_is_no_illness(real_adapters):
+    """Five hard questions must not take Claude away from all 40 teams. A company that never even begins is ill."""
+    start = b'data: {"type": "message_start", "message": {"usage": {"input_tokens": 9}}}\n\n'
+
+    async def thinks():
+        yield start
+        await asyncio.sleep(30)
+
+    async def says_nothing():
+        await asyncio.sleep(30)
+        yield start
+
+    s = gateway_app.state
+    s.settings = dataclasses.replace(s.settings, first_chunk_timeout_s=0.05, provider_timeout_s=0.3)
+    for body, counts in ((thinks, False), (says_nothing, True)):
+        real_adapters(anthropic=lambda _r, body=body: httpx.Response(200, content=body()), gemini=GEMINI_OK)
+        await s.redis.delete("cb:anthropic:calls")
+        models = [Target(p, p.config.models[-1].name) for p in s.providers.values()]
+        target, *_ = await Executor(s).chat(models, set(), {"messages": HI, "reasoning_effort": "high"})
+        assert target.provider.name == "gemini"
+        assert bool(await s.redis.hget("cb:anthropic:calls", "bad")) is counts
 
 
 @pytest.mark.parametrize("bad", [0, -5, "100", 1.5, True])
 async def test_nonsense_max_tokens_is_refused_clearly(gateway, api_key, bad):
     r = await gateway.post("/v1/chat/completions", json=chat("hi", max_tokens=bad), headers=auth(api_key))
     assert r.status_code == 400 and "max_tokens" in r.json()["error"]["message"]
+
+
+async def test_a_bill_without_the_final_count(monkeypatch):
+    """We stop an answer at the app's max_tokens. The company's count comes at the very end, so we don't get it. What
+    Claude has read, it has told us at the beginning. Its hidden notes we estimate by the time it was silent."""
+
+    async def answer():
+        yield b'data: {"type": "message_start", "message": {"usage": {"input_tokens": 3200}}}\n\n'
+        await asyncio.sleep(0.5)  # notes
+        for _ in range(50):
+            yield b'data: {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "word "}}\n\n'
+
+    body = {"model": "claude-sonnet-5-6", "messages": HI, "max_tokens": 5}
+    p = make_provider("anthropic", lambda _r: httpx.Response(200, content=answer()))
+    r = await p.chat(body)
+    message = r["choices"][0]["message"]
+    assert "usage" not in r and len(message["content"]) <= 18
+    prompt, completion = count_tokens(None, body, message, r["usage_so_far"])
+    assert prompt == 3200 and 5 + 45 <= completion <= 5 + 120  # half a second of notes, about 50 tokens

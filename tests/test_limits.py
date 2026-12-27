@@ -10,8 +10,10 @@ import os
 import pytest
 import redis.asyncio as aioredis
 
+from tomato import budgets as budgets_module
 from tomato.budgets import BudgetTracker, rupees
 from tomato.gateway.app import app as gateway_app
+from tomato.gateway.background import all_done
 from tomato.gateway.limits import RateLimiter
 from tomato.security import hash_key
 from tomato.teams import announce_change
@@ -116,6 +118,44 @@ async def test_rupee_budget_blocks_once_spent(gateway, control):
     err = blocked.json()["error"]
     assert err["code"] == "budget_exceeded" and err["type"] == "insufficient_quota"
     assert "₹0.0001 is used up" in err["message"]  # not a puzzling "₹0.00"
+
+
+async def test_requests_of_the_same_moment_see_each_other(gateway, control):
+    """Twenty big requests at once all saw the same free budget. They spent 46 times what the team had."""
+    key = await make_team(control, budget_inr=0.05)
+    replies = await asyncio.gather(*[ask(gateway, key, chat("slow [mock-a:slow=200]")) for _ in range(20)])
+    passed = [r for r in replies if r.status_code == 200]
+    assert 1 <= len(passed) <= 3  # each promises 0.04 rupees (1,000 tokens), and costs much less in the end
+    refused = next(r for r in replies if r.status_code == 429)
+    assert refused.json()["error"]["code"] == "budget_exceeded" and refused.headers["retry-after"] == "5"
+    assert (await ask(gateway, key)).status_code == 200  # the bills have taken the place of the promises
+
+
+async def test_a_token_budget_sees_promises_too(gateway, control):
+    key = await make_team(control)
+    await gateway_app.state.pool.execute(
+        "UPDATE teams SET token_budget = 1500 WHERE id = (SELECT team_id FROM api_keys WHERE key_hash = $1)",
+        hash_key(key),
+    )
+    await announce_change(gateway_app.state.redis)
+    replies = await asyncio.gather(*[ask(gateway, key, chat("slow [mock-a:slow=200]")) for _ in range(10)])
+    assert [r.status_code for r in replies].count(200) == 2
+
+
+@pytest.mark.parametrize("text", ["ok", "[mock-a:fail=500][mock-b:fail=500]"])
+async def test_no_promise_stays_behind(gateway, control, text):
+    key = await make_team(control, budget_inr=5)
+    await ask(gateway, key, chat(text))
+    await all_done(gateway_app.state.background)
+    assert await gateway_app.state.redis.keys("promises:*") == []
+
+
+async def test_a_promise_of_a_gateway_that_crashed_is_forgotten(redis, monkeypatch):
+    monkeypatch.setattr("tomato.budgets._PROMISE", budgets_module._PROMISE.replace("now + 300", "now + 1"))
+    tracker, team = budgets_module.BudgetTracker(redis), {"team_id": "t", "budget_inr": 1}
+    assert await tracker.promise(team, "a", 1.5, 10) and await tracker.promise(team, "b", 0.1, 10) is None
+    await asyncio.sleep(2.1)
+    assert await tracker.promise(team, "b", 0.1, 10)
 
 
 async def test_zero_budget_blocks_immediately(gateway, control):

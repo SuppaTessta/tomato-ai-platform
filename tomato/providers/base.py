@@ -54,6 +54,7 @@ class ProviderError(Exception):
         retry_after_s: float | None = None,
         is_crowded: bool = False,
         is_silent: bool = False,
+        is_thinking: bool = False,
     ):
         super().__init__(f"[{provider}] {message}")
         self.provider = provider
@@ -63,6 +64,7 @@ class ProviderError(Exception):
         # Too many of our questions at the same MOMENT (see slots.py), not too many per minute.
         self.is_crowded = is_crowded
         self.is_silent = is_silent  # our patience was over before its first or its last words came
+        self.is_thinking = is_thinking  # it has begun to work, and we asked it to think. We only didn't want to wait
         self.rests_s = 0.0  # set by the executor: how long we leave this model alone
 
     @property
@@ -84,8 +86,8 @@ class ProviderError(Exception):
     def counts_against_provider(self) -> bool:
         """Is this a sign that the provider is unhealthy? A bad request, a misspelled model
         name or a used-up allowance is not. If those counted, one team's buggy app could open
-        the circuit breaker and take a healthy provider away from all 40 teams."""
-        return not self.is_client_error and self.status not in (404, 429)
+        the circuit breaker and take a healthy provider away from all 40 teams. Five hard questions could, too."""
+        return not self.is_client_error and self.status not in (404, 429) and not self.is_thinking
 
 
 # Google doesn't send a Retry-After header, but writes "Please retry in 34.07s." into its answer.
@@ -157,8 +159,8 @@ class Provider(ABC):
 QUEUE_S = 10.0  # who hasn't got a place by then is sent to the next company
 # How long the last request of this task waited for a free place. The executor writes it down.
 queue_time_s: ContextVar[float] = ContextVar("queue_time_s", default=0.0)
-# Hears how far a question of this task has come: "queued" at our own door, "sent" to the company, "begun" when the
-# first words are here. With that, the executor decides how long the company may take.
+# Hears how far a question of this task has come: "queued" at our own door, "sent" to the company, "accepted" when it
+# starts to work, "begun" when the first words are here. With that, the executor decides how long the company may take.
 progress: ContextVar[Callable[[str], None]] = ContextVar("progress", default=lambda step: None)
 
 
@@ -270,12 +272,16 @@ class HttpProvider(Provider):
         with "data: [DONE]" at the end (OpenAI style).
         """
         async with self._send(path, payload) as resp:
+            accepted = False
             with self._network_errors():
                 async for line in resp.aiter_lines():
                     data = line[5:].strip() if line.startswith("data:") else ""
                     if data == "[DONE]":
                         return
                     if data:
+                        if not accepted:
+                            accepted = True
+                            progress.get()("accepted")
                         yield json.loads(data)
 
     async def aclose(self) -> None:

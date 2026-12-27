@@ -238,3 +238,22 @@ async def test_the_control_room_shows_the_platform_budget(gateway, control, api_
     m = (await control.get("/api/admin/metrics", headers={"Authorization": "Bearer test-viewer-token"})).json()
     assert m["platform"]["budget_inr"] == dataclasses.replace(control_app.state.settings).platform_budget_inr
     assert m["platform"]["spent_inr"] > 0
+
+
+async def test_a_field_that_no_model_reads_has_a_limit_too(gateway, api_key):
+    """Ten megabytes of metadata cost nothing, and kept everybody waiting for eight seconds."""
+    me = {"Authorization": f"Bearer {api_key}"}
+    for more in ({"metadata": {"x": "1 " * 110_000}}, {"something": ["1 " * 110_000]}):
+        r = await gateway.post("/v1/chat/completions", headers=me, json=ask(**more))
+        assert r.status_code == 413 and r.json()["error"]["code"] == "request_too_large"
+
+
+async def test_strangers_do_not_read_what_a_company_says_about_our_account(gateway, api_key):
+    r = await gateway.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json=ask("[mock-a:fail=500][mock-b:fail=500]"),
+    )
+    attempts = r.json()["error"]["attempts"]
+    assert r.status_code == 503 and {a["status"] for a in attempts} == {500}
+    assert not any("error" in a for a in attempts)

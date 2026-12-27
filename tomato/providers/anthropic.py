@@ -28,6 +28,7 @@ from tomato.providers.base import HttpProvider, ProviderError
 
 ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_MAX_TOKENS = 4096  # OpenAI has no limit unless you set one; Anthropic needs a number
+NOTES_PER_S = 100  # tokens. Claude writes its hidden notes about as fast as its answers; rather too many than too few
 
 FINISH_REASONS = {
     "end_turn": "stop",
@@ -48,12 +49,20 @@ def _text_of(content: Any) -> str:
         return ""
     if isinstance(content, str):
         return content
-    other = {p.get("type") for p in content} - {"text"}
-    if other:
-        # Say so, rather than quietly dropping a picture and answering as if we saw it.
-        # The executor then tries another provider, and Gemini does accept images.
+    if other := {p.get("type") for p in content} - {"text"}:
+        # Say so, rather than quietly dropping something and answering as if we had read it.
+        # The executor then tries another provider.
         raise ValueError(f"unsupported content: {sorted(map(str, other))}")
     return "".join(p.get("text", "") for p in content)
+
+
+def _picture(part: dict[str, Any]) -> dict[str, Any]:
+    """A picture is an address on the internet, or the picture itself: data:image/png;base64,iVBORw0..."""
+    url = part["image_url"]["url"]
+    if not url.startswith("data:"):
+        return {"type": "image", "source": {"type": "url", "url": url}}
+    kind, _, data = url.removeprefix("data:").partition(";base64,")
+    return {"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}}
 
 
 def _convert_tools(tools: list[dict]) -> list[dict]:
@@ -105,7 +114,10 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
         if role in ("system", "developer"):
             system_parts.append(_text_of(m.get("content")))
         elif role == "user":
-            add("user", text_block(m.get("content")))
+            content = m.get("content")
+            for part in content if isinstance(content, list) else [content]:
+                is_picture = isinstance(part, dict) and part.get("type") == "image_url"
+                add("user", [_picture(part)] if is_picture else text_block([part] if isinstance(part, dict) else part))
         elif role == "assistant":
             blocks = text_block(m.get("content"))
             for tc in m.get("tool_calls") or []:
@@ -167,9 +179,6 @@ def to_anthropic_request(body: dict[str, Any]) -> dict[str, Any]:
     return req
 
 
-# ---------- Anthropic response  ->  OpenAI response ----------
-
-
 # ---------- Anthropic stream events  ->  OpenAI chunks ----------
 
 
@@ -180,14 +189,25 @@ class StreamTranslator:
     belongs to which OpenAI tool-call index, and the token counts so far.
     """
 
-    def __init__(self, model: str):
-        self.model = model
+    def __init__(self, model: str, thinks: bool = False):
+        self.model, self.thinks = model, thinks
         self.chunk_id = "chatcmpl-" + uuid.uuid4().hex
         self.created = int(time.time())
         self.block_to_tool: dict[int, int] = {}
         self.no_arguments: set[int] = set()  # tool calls that have not got any so far
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.began_at = 0.0
+        self.has_spoken = False
+
+    def _first_words(self, chunk: dict) -> dict:
+        """The final count comes at the very end. If the answer is cut off before that, this is the bill so far: what
+        Claude has read (it says so at the beginning), and its hidden notes, by the time it was silent."""
+        if not self.has_spoken:
+            self.has_spoken = True
+            notes = round((time.monotonic() - self.began_at) * NOTES_PER_S) if self.thinks else 0
+            chunk["usage_so_far"] = {"prompt_tokens": self.prompt_tokens, "completion_tokens": notes}
+        return chunk
 
     def _chunk(self, delta: dict, finish_reason: str | None = None) -> dict:
         return {
@@ -211,6 +231,7 @@ class StreamTranslator:
                 + usage.get("cache_read_input_tokens", 0)
             )
             self.completion_tokens = usage.get("output_tokens", 0)
+            self.began_at = time.monotonic()
             return [self._chunk({"role": "assistant", "content": ""})]
         if etype == "content_block_start":
             block = event["content_block"]
@@ -236,7 +257,7 @@ class StreamTranslator:
         if etype == "content_block_delta":
             delta = event["delta"]
             if delta["type"] == "text_delta":
-                return [self._chunk({"content": delta["text"]})]
+                return [self._first_words(self._chunk({"content": delta["text"]}))]
             if delta["type"] == "input_json_delta" and delta.get("partial_json"):
                 self.no_arguments.discard(event["index"])
                 return [self._arguments(event["index"], delta["partial_json"])]
@@ -284,7 +305,8 @@ class AnthropicProvider(HttpProvider):
             raise ProviderError(self.name, f"can't translate this request: {e!r}", status=400, retry_same=False) from e
 
     async def _ask(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any]]:
-        translator = StreamTranslator(body["model"])
-        async for event in self._post_stream("v1/messages", {**self._translate(body), "stream": True}):
+        request = self._translate(body)
+        translator = StreamTranslator(body["model"], thinks="output_config" in request)
+        async for event in self._post_stream("v1/messages", {**request, "stream": True}):
             for chunk in translator.handle(event):
                 yield chunk

@@ -24,6 +24,8 @@ TOOL = {"type": "function", "function": {"name": "find"}}
         ("temperature", [3, -0.1, "0", True, [0]], [0, 0.7, 2, None]),
         ("top_p", [1.1, "1"], [0, 1, 0.5]),
         ("stop", [5, [5], ["a"] * 5, {"a": 1}], ["END", ["a", "b"], [], None]),
+        ("functions", [[{"name": "f"}]], [None]),
+        ("function_call", ["auto"], [None]),
         ("tools", ["x", ["x"], [{"type": "function"}], [{"type": "function", "function": "x"}]], [[TOOL], [], None]),
         ("tool_choice", [5, ["auto"]], ["auto", {"type": "function", "function": {"name": "find"}}, None]),
         ("parallel_tool_calls", ["no", 0], [False, None]),

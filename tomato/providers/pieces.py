@@ -51,10 +51,12 @@ class ReplyCollector:
         self._head: dict[str, Any] = {}
         self.finish_reason: str | None = None
         self.usage: dict[str, Any] | None = None
+        self.usage_so_far: dict[str, Any] | None = None  # good enough if the final count never comes
 
     def add(self, chunk: dict[str, Any]) -> None:
         self._head = self._head or {k: chunk[k] for k in ("id", "created", "model") if k in chunk}
         self.usage = chunk.get("usage") or self.usage
+        self.usage_so_far = chunk.get("usage_so_far") or self.usage_so_far
         for choice in chunk.get("choices") or []:
             if choice.get("index", 0) != 0:
                 continue
@@ -80,5 +82,5 @@ class ReplyCollector:
     def whole(self) -> dict[str, Any]:
         """The answer in the shape that OpenAI sends to somebody who doesn't want a stream."""
         choice = {"index": 0, "message": self.message(), "finish_reason": self.finish_reason}
-        usage = {"usage": self.usage} if self.usage else {}
+        usage = {"usage": self.usage} if self.usage else {"usage_so_far": self.usage_so_far}
         return {"object": "chat.completion", **self._head, "choices": [choice], **usage}

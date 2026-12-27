@@ -51,10 +51,10 @@ from tomato.gateway.replies import Refusal, our_fault
 from tomato.gateway.routing import Target, all_models, candidates
 from tomato.gateway.shadow import drop_copy
 from tomato.gateway.trace import Trace
-from tomato.gateway.usage import as_usage, count_tokens, what_goes_in
+from tomato.gateway.usage import as_usage, count_tokens, what_else, what_goes_in
 from tomato.guardrails.pii import Redactor, redact_request
 from tomato.guardrails.structured import BadFormat, OutputFormat
-from tomato.guardrails.topics import latest_user_text
+from tomato.guardrails.topics import new_user_text
 from tomato.providers.pieces import ReplyCollector
 
 log = logging.getLogger("tomato.gateway")
@@ -63,6 +63,8 @@ MAX_BODY_BYTES = 10 * 1024 * 1024
 # OpenAI's libraries send a failed request again, two times. Where that can't help, we tell them.
 DONT_RETRY = {"x-should-retry": "false"}
 MAX_PICTURES = 10
+TYPICAL_ANSWER = 1_000  # tokens, for the promise to the budget. With the longest possible answer, one request to Claude
+# Sonnet would block a visitor's whole budget
 # Whoever sets such a budget wants to see what happens when it is used up. Answers from the cache cost
 # nothing, so asking the same question again and again would never get there.
 TINY_BUDGET_INR = 0.5
@@ -81,8 +83,10 @@ class ChatCall:
         self.edition: str | None = None  # set if we know the team from memory (auth.py)
         self.body: dict[str, Any] = {}  # what we send to providers
         self.format: OutputFormat | None = None
+        self.companies: list[str] | None = None  # the only ones that may see this request. None: all
         self.targets: list[Target] = []
         self.answered_by: Target | None = None
+        self.promise = ""  # what this request will probably cost, set aside in the budgets (budgets.py)
         self.asked_ms = 0.0  # when our own checks were over and we asked the first model
         self.complete = False  # the model has said everything that it wanted to say
         self.answer_cost = 0.0  # the answer alone, without helpers like the topic check
@@ -97,10 +101,12 @@ class ChatCall:
             await self.fill_prompt()
             self.check_size()
             self.hide_personal_details()
+            self.read_route()
             await self.check_topic()
             await self.choose_models()
             if found := await self.look_in_cache():
                 return await self.answer_from_cache(found)
+            await self.set_money_aside()
             self.asked_ms = self.trace.elapsed_ms()
             if self.trace.stream:
                 return await self.answer_in_pieces()
@@ -137,7 +143,7 @@ class ChatCall:
         return name or None
 
     async def check_limits(self) -> None:
-        """Everything that we need from Redis before the first call, in one trip (redis_trips.py): the
+        """Everything that we need to know from Redis before the first call, in one trip (redis_trips.py): the
         counting, the budgets, a look at all kitchens, and whether we still know the team rightly."""
         self.rate, over, edition, _ = await asyncio.gather(
             self._count_this_request(),
@@ -208,10 +214,11 @@ class ChatCall:
         in read_form."""
         most = self.state.settings.max_input_chars
         chars, pictures = what_goes_in(self.body)
+        chars = max(chars, what_else(self.body))
         if chars > most:
             raise Refusal(
                 413,
-                f"The request has {chars} characters of text (messages, tools and formats), {most} are allowed.",
+                f"The request has {chars} characters of text (messages, tools, formats, metadata), {most} are allowed.",
                 code="request_too_large",
             )
         if pictures > MAX_PICTURES:
@@ -223,6 +230,10 @@ class ChatCall:
         self.body, hidden = redact_request(self.body, self.redactor)
         if hidden:
             self.trace.guardrails["hidden"] = dict(hidden)
+            try:
+                self.format = OutputFormat.from_request(self.body)  # its text goes to the model, too
+            except BadFormat as e:
+                raise Refusal(400, str(e), code="invalid_response_format", param="response_format") from None
         self.trace.request = {"messages": self.body["messages"]}
         if self.body.get("tools"):
             self.trace.request["tools"] = [
@@ -233,7 +244,7 @@ class ChatCall:
         topics = self.team["blocked_topics"]
         if not topics:
             return
-        verdict = await self.state.topics.check(latest_user_text(self.body["messages"]), topics, self._ask_small_model)
+        verdict = await self.state.topics.check(new_user_text(self.body["messages"]), topics, self._ask_small_model)
         self.trace.guardrails["topic"] = {"checked_by": verdict.how, "blocked": verdict.topic}
         if verdict.topic:
             raise Refusal(
@@ -243,23 +254,34 @@ class ChatCall:
                 "blocked_topic",
             )
 
+    def read_route(self) -> None:
+        """Which policy, and which companies may see this request at all. That comes before the topic check and
+        the cache, because they ask a small model and Google, and must keep to the list, too."""
+        name = (self.request.headers.get("x-tomato-route") or "default").strip()
+        self.trace.route, self.trace.policy = "default", self.team["routing_policy"]
+        if name != "default":
+            if name not in self.team["routes"]:
+                self.trace.route = "unknown"
+                known = ", ".join(sorted(["default", *self.team["routes"]]))
+                raise Refusal(400, f"Unknown route in X-Tomato-Route. This team has: {known}.", code="unknown_route")
+            self.trace.route, self.trace.policy = name, self.team["routes"][name]["policy"]
+            self.companies = self.team["routes"][name]["providers"] or None
+
     async def choose_models(self) -> None:
         if not self.state.providers:
             raise Refusal(503, "No LLM providers are configured.", "server_error")
-        name = (self.request.headers.get("x-tomato-route") or "default").strip()
-        self.trace.route = name[:100]
-        route: dict[str, Any] = {"policy": self.team["routing_policy"], "providers": None}
-        if name != "default":
-            if name not in self.team["routes"]:
-                raise Refusal(400, "Unknown route in X-Tomato-Route.", code="unknown_route")
-            route = self.team["routes"][name]
-        self.trace.policy = route["policy"]
         # Latency numbers only matter for the "fastest" policy; skip the Redis round trip otherwise.
         latency_ms = (
-            await self.state.latency.medians(all_models(self.state.providers)) if route["policy"] == "fastest" else None
+            await self.state.latency.medians(all_models(self.state.providers))
+            if self.trace.policy == "fastest"
+            else None
         )
         self.targets = candidates(
-            self.body.get("model", "auto"), route["policy"], self.state.providers, latency_ms, route["providers"]
+            self.body.get("model", "auto"),
+            self.trace.policy or "cheapest",
+            self.state.providers,
+            latency_ms,
+            self.companies,
         )
         if not self.targets:
             raise Refusal(503, "No provider is allowed for this route.", "server_error")
@@ -269,6 +291,7 @@ class ChatCall:
         if isinstance(question, str):  # a reason why not
             self.trace.cache_info = {"skipped": question}
             return None
+        question.companies = self.companies
         self.question = question
         found = await self.state.cache.look(self.team, question, self._ask_small_model)
         self.executor.outside_s += question.outside_s
@@ -295,6 +318,25 @@ class ChatCall:
             return "personal details"
         return read_question(self.body, self.trace.route, self.trace.policy, self.state.settings.embedding_model)
 
+    async def set_money_aside(self) -> None:
+        """Before the first model is asked for the answer. The bill takes the place of the promise (_bill)."""
+        prompt, answer = count_tokens(None, self.body, {})[0], TYPICAL_ANSWER
+        limit = self.body.get("max_completion_tokens") or self.body.get("max_tokens") or answer
+        answer = min(limit, answer)
+        promise = await self.state.budgets.promise(
+            self.team, self.trace.id.hex, self._price(self.targets[0], prompt, answer), prompt + answer
+        )
+        if promise is None:
+            raise Refusal(
+                429,
+                "What is left of the budget is set aside for requests that are being answered right now. "
+                "Try again in a few seconds.",
+                "insufficient_quota",
+                "budget_exceeded",
+                {"Retry-After": "5"},
+            )
+        self.promise = promise
+
     # ---------- asking models ----------
 
     async def _ask(self, messages: list[Any]) -> dict[str, Any]:
@@ -309,18 +351,18 @@ class ChatCall:
             raise self._nobody_answered(e) from e
         self._answered(target, attempts)
         message = (result.get("choices") or [{}])[0].get("message") or {}
-        tokens = count_tokens(result.get("usage"), body, message)
+        tokens = count_tokens(result.get("usage"), body, message, result.pop("usage_so_far", None))
         result.setdefault("usage", as_usage(*tokens))
         await self._bill(target, *tokens)
         return result
 
     async def _ask_small_model(self, body: dict[str, Any]) -> str:
-        """For the topic check and the cache's judge: the cheapest model that is available. The
-        team pays for it, but it doesn't count as one of its requests."""
-        targets = candidates("auto", "cheapest", self.state.providers, None, None)
+        """For the topic check and the cache's judge: the cheapest model that is available, and that this
+        request may go to. The team pays for it, but it doesn't count as one of its requests."""
+        targets = candidates("auto", "cheapest", self.state.providers, None, self.companies)
         target, result, _ = await self.executor.chat(targets, self.chaos, body)
         message = result["choices"][0]["message"]
-        prompt, completion = count_tokens(result.get("usage"), body, message)
+        prompt, completion = count_tokens(result.get("usage"), body, message, result.get("usage_so_far"))
         await self._bill_helper(self._price(target, prompt, completion), prompt, completion)
         return message.get("content") or ""
 
@@ -335,7 +377,13 @@ class ChatCall:
             "provider_error",
             "all_providers_failed",
             back,
-            extra={"attempts": self.trace.attempts},
+            # A company's own words can contain details of our account. Strangers get the rest of the story.
+            extra={
+                "attempts": [
+                    {k: v for k, v in a.items() if k != "error" or not self.team["stranger"]}
+                    for a in self.trace.attempts
+                ]
+            },
         )
 
     def _answered(self, target: Target, attempts: list[Attempt]) -> None:
@@ -361,8 +409,15 @@ class ChatCall:
         self.trace.completion_tokens += completion
         self.trace.cost_inr += inr
         self.answer_cost += inr
+        promise, self.promise = self.promise, ""
         await self.state.budgets.record(
-            self.team, inr, prompt, completion, requests=1 if first else 0, cache=self.trace.cache if first else None
+            self.team,
+            inr,
+            prompt,
+            completion,
+            requests=1 if first else 0,
+            cache=self.trace.cache if first else None,
+            promise=promise,
         )
 
     async def _bill_helper(self, inr: float, prompt: int, completion: int = 0) -> None:
@@ -388,7 +443,8 @@ class ChatCall:
             self.trace.guardrails["json"] = "ok"
             if problems:
                 first_usage = result.get("usage")
-                self.trace.guardrails.update(json="repaired", json_problems=problems)
+                quoted = [self.redactor.text(p) for p in problems]  # they quote the answer
+                self.trace.guardrails.update(json="repaired", json_problems=quoted)
                 result = await self._ask(self.format.ask_again(messages, message["content"], problems))
                 message = result["choices"][0]["message"]
                 message["content"], problems = self.format.check(message.get("content"))
@@ -509,7 +565,7 @@ class ChatCall:
 
         async def close_the_books() -> None:
             message = reply.message()
-            await self._bill(target, *count_tokens(reply.usage, self.body, message))
+            await self._bill(target, *count_tokens(reply.usage, self.body, message, reply.usage_so_far))
             self.trace.response = self.redactor.message(message)
             if outcome == 200:
                 self._remember({"message": message, "finish_reason": reply.finish_reason})
@@ -526,7 +582,7 @@ class ChatCall:
             if reply.finish_reason is None:
                 raise ConnectionError("the stream ended in the middle of the answer")
             if self._wants_usage:  # OpenAI sends it once, at the end, and only if somebody asked
-                usage = reply.usage or as_usage(*count_tokens(None, self.body, reply.message()))
+                usage = reply.usage or as_usage(*count_tokens(None, self.body, reply.message(), reply.usage_so_far))
                 yield _sse({**head, "choices": [], "usage": usage})
             outcome, code = 200, None
         except Exception as e:  # noqa: BLE001
@@ -616,6 +672,8 @@ class ChatCall:
     def finish(self, status: int, error_code: str | None = None) -> None:
         self.trace.status, self.trace.error_code = status, error_code
         self.trace.latency_ms = self.trace.elapsed_ms()
+        if self.promise:
+            start_task(self.state.background, self.state.budgets.take_back(self.team, self.promise))
         start_task(self.state.background, self._paperwork())
 
     async def _paperwork(self) -> None:

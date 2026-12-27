@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-ROLES = ("system", "developer", "user", "assistant", "tool", "function")
+ROLES = ("system", "developer", "user", "assistant", "tool")
 
 
 class BadForm(ValueError):
@@ -63,6 +63,10 @@ def _one(value: Any) -> str | None:
     return None if type(value) is int and value == 1 else "must be 1: this gateway gives one answer per request"
 
 
+def _old(value: Any) -> str | None:
+    return "is OpenAI's old way to call functions, and not every company knows it. Please use 'tools'"
+
+
 def _stop_words(value: Any) -> str | None:
     words = [value] if isinstance(value, str) else value
     fine = isinstance(words, list) and len(words) <= 4 and all(isinstance(w, str) for w in words)
@@ -91,6 +95,8 @@ OPTIONAL = {
     "temperature": _number(0, 2),
     "top_p": _number(0, 1),
     "tools": _tools,
+    "functions": _old,
+    "function_call": _old,
     "tool_choice": _is((str, dict), "a text or an object"),  # type: ignore[arg-type]
     "parallel_tool_calls": _is(bool, "true or false"),
     "reasoning_effort": _is(str, "a text"),
@@ -113,8 +119,10 @@ def _problem_in(message: Any) -> str | None:
     if not isinstance(message, dict):
         return "must be an object with 'role' and 'content'"
     role, content, calls = message.get("role"), message.get("content"), message.get("tool_calls")
+    if role == "function":
+        return "is a result in OpenAI's old way. Please use 'tools', and the role \"tool\" for results"
     if role not in ROLES:
-        return f"has the role {json.dumps(role)}. Known roles: {', '.join(ROLES[:5])}"
+        return f"has the role {json.dumps(role)}. Known roles: {', '.join(ROLES)}"
     if isinstance(content, list):
         for part in content:
             if not isinstance(part, dict) or not isinstance(part.get("type"), str):

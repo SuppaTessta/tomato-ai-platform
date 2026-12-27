@@ -122,11 +122,12 @@ class Patience:
     """How long a company may take: `silence_s` until its first words, `whole_s` until its last ones. The wait at our
     own door doesn't count here, it has a limit of its own (slots.py)."""
 
-    def __init__(self, target: Target, silence_s: float, whole_s: float = 0.0):
+    def __init__(self, target: Target, thinks: bool, silence_s: float, whole_s: float = 0.0):
         self.name, self.silence_s, self.whole_s = target.provider.name, silence_s, whole_s
         self.queue_s = target.provider.longest_queue_s()
         self.clock = asyncio.get_running_loop().time
         self.sent_at, self.begun = self.clock(), False
+        self.thinks, self.accepted = thinks, False
         self.alarm = asyncio.timeout(self.queue_s + silence_s)
         progress.set(self.note)
 
@@ -136,13 +137,17 @@ class Patience:
         elif step == "sent":
             self.sent_at = self.clock()
             self.alarm.reschedule(self.sent_at + self.silence_s)
+        elif step == "accepted":
+            self.accepted = True
         else:
             self.begun = True
             self.alarm.reschedule(self.sent_at + self.whole_s)
 
     def is_over(self) -> ProviderError:
         said = f"no whole answer within {self.whole_s:g}s" if self.begun else f"no words within {self.silence_s:.3g}s"
-        return ProviderError(self.name, said, retry_same=False, is_silent=True)
+        return ProviderError(
+            self.name, said, retry_same=False, is_silent=True, is_thinking=self.thinks and self.accepted
+        )
 
 
 class Executor:
@@ -299,9 +304,13 @@ class Executor:
 
     # ---- the two kinds of call ----
 
+    @staticmethod
+    def _thinks(target: Target, body: dict[str, Any]) -> bool:
+        spec = catalog.find(target.provider.name, target.model)
+        return catalog.thinks_hard(spec.effort_for(body.get("reasoning_effort")))
+
     def _time_limit(self, normal_s: float, target: Target, body: dict[str, Any]) -> float:
-        effort = catalog.find(target.provider.name, target.model).effort_for(body.get("reasoning_effort"))
-        return normal_s * (THINKING_PATIENCE if catalog.thinks_hard(effort) else 1)
+        return normal_s * (THINKING_PATIENCE if self._thinks(target, body) else 1)
 
     def _silence_limit(self, target: Target, body: dict[str, Any], last_hope: bool) -> float:
         """How long this model may take until its first words."""
@@ -313,7 +322,7 @@ class Executor:
     ) -> tuple[Target, dict[str, Any], list[Attempt]]:
         async def call(t: Target, last_hope: bool) -> dict[str, Any]:
             whole_s = self._time_limit(self.settings.provider_timeout_s, t, body)
-            patience = Patience(t, self._silence_limit(t, body, last_hope), whole_s)
+            patience = Patience(t, self._thinks(t, body), self._silence_limit(t, body, last_hope), whole_s)
             try:
                 async with patience.alarm:
                     return await t.provider.chat({**body, "model": t.model})
@@ -334,7 +343,7 @@ class Executor:
         """
 
         async def call(t: Target, last_hope: bool) -> tuple[list[dict], AsyncGenerator[dict]]:
-            patience = Patience(t, self._silence_limit(t, body, last_hope))
+            patience = Patience(t, self._thinks(t, body), self._silence_limit(t, body, last_hope))
             stream = t.provider.stream({**body, "model": t.model})
             early: list[dict] = []
             try:
