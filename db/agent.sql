@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS agent_chats (
 -- Which instructions does the agent follow in this chat? A prompt of the registry, and a version of it (NULL: the live one).
 ALTER TABLE agent_chats ADD COLUMN IF NOT EXISTS prompt  TEXT NOT NULL DEFAULT 'refund-agent';
 ALTER TABLE agent_chats ADD COLUMN IF NOT EXISTS version INTEGER;
+-- Who has opened it (see control/access.py). Others can read about a chat in the list of requests, and must not write into it.
+ALTER TABLE agent_chats ADD COLUMN IF NOT EXISTS owner   TEXT;
 CREATE TABLE IF NOT EXISTS agent_orders (
     chat_id      UUID NOT NULL REFERENCES agent_chats(id) ON DELETE CASCADE,
     id           TEXT NOT NULL,

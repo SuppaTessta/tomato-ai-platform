@@ -196,7 +196,7 @@ async def lab(control, gateway):
     async with httpx.AsyncClient(
         transport=transport, base_url="http://gateway", headers={"Authorization": f"Bearer {key}"}
     ) as client:
-        yield Lab(control, Runner(pool, client, pauses_s=(0, 0)))
+        yield Lab(control, Runner(pool, client, control_app.state.budgets, pauses_s=(0, 0)))
 
 
 async def notes_of(run):
@@ -212,7 +212,7 @@ GOOD, BAD = "Sorry! Your refund is on its way.", "No."
 async def test_two_versions_on_two_models(lab):
     await lab.setup(
         [
-            f"Be brief. [mock-a:reply]{BAD}[/reply][mock-b:reply]{GOOD}[/reply]",
+            f"Be brief. [mock-a:reply]{BAD}[/reply][mock-b:reply]{BAD}[/reply]",
             f"Be kind. [mock-a:reply]{GOOD}[/reply][mock-b:reply]{GOOD}[/reply]",
         ],
         [{"input": "My food is cold", "expected": ["sorry", "refund"]}, {"input": "Where is it?", "expected": "sorry"}],
@@ -222,14 +222,14 @@ async def test_two_versions_on_two_models(lab):
     run = await lab.finish(run)
     assert run["status"] == "done" and run["done"] == 8 and run["finished_at"]
     scores = {(s["version"], s["model"]): (s["passed"], s["answered"]) for s in run["scores"]}
-    assert scores == {(1, A): (0, 2), (1, B): (2, 2), (2, A): (2, 2), (2, B): (2, 2)}
+    assert scores == {(1, A): (0, 2), (1, B): (0, 2), (2, A): (2, 2), (2, B): (2, 2)}
     assert all(s["p50_ms"] > 0 and s["cost_inr"] > 0 for s in run["scores"])
     assert (
         run["verdict"]["best"],
         run["verdict"]["only_best"],
         run["verdict"]["only_second"],
         run["verdict"]["luck"],
-    ) == (2, 2, 0, 0.5)
+    ) == (2, 2, 0, 0.5)  # 2 questions, not 4: a second model with the same question is no second proof
     assert (await lab.admin("GET", "/evals"))["runs"][0]["verdict"] == run["verdict"]  # the list says the same
     bad = next(r for r in run["results"] if r["version"] == 1 and r["model"] == A)
     assert bad["answer"] == BAD and bad["why"].startswith("missing: sorry") and bad["trace_id"]
@@ -390,3 +390,20 @@ async def test_the_spare_is_not_offered_for_comparisons(control, monkeypatch):
     models = (await control.get("/api/admin/models", headers=ADMIN)).json()["models"]
     assert "anthropic/claude-haiku-5-5" in models
     assert not [m for m in models if m.startswith("openrouter/")]
+
+
+async def test_one_visitor_can_not_use_up_the_comparisons_of_all(lab, control, monkeypatch):
+    """Our own team "Evals" pays for them. One big run on the dearest model used up its month."""
+    monkeypatch.setattr("tomato.budgets.VISITORS_RUNS_INR", 0.001)
+    me = {"Authorization": f"Bearer {(await control.post('/api/guest')).json()['key']}"}
+    name, admin = f"dear-{uuid.uuid4().hex[:8]}", "/api/admin"
+    await control.post(f"{admin}/prompts", headers=me, json={"name": name, "template": "Be kind."})
+    examples = [{"input": f"question {i}", "expected": "x"} for i in range(40)]
+    await control.put(f"{admin}/datasets/{name}", headers=me, json={"examples": examples})
+    order = {"prompt": name, "dataset": name, "versions": [1], "models": [A]}
+    run = (await control.post(f"{admin}/evals", headers=me, json=order)).json()
+    done = await lab.finish(run)
+    assert done["status"] == "stopped" and 1 <= done["done"] < 40
+    again = await control.post(f"{admin}/evals", headers=me, json=order)
+    assert again.status_code == 429 and "today" in again.json()["detail"]
+    assert (await control.post(f"{admin}/evals", headers=ADMIN, json=order)).status_code == 201

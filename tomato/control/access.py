@@ -75,6 +75,8 @@ async def check_access(request: Request) -> Caller:
     caller = request.state.caller = await caller_of(request)
     if caller.role in ("viewer", "team") and request.method not in ("GET", "HEAD"):
         raise HTTPException(403, "This key may look, but not change anything.")
+    if request.method not in ("GET", "HEAD"):
+        await not_too_often(request, "changes", 300)
     return caller
 
 

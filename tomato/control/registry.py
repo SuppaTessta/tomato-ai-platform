@@ -16,14 +16,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from tomato import evals, prompts
+from tomato.budgets import VISITORS_RUNS_INR, rupees
 from tomato.control.access import ADMINS, PLATFORM, check_access, may_change, must_own, not_too_often
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(check_access)])
 
 MAX_QUESTIONS = 500  # examples x versions x models in one run
+MAX_DATASET = 200_000  # characters
+MAX_VERSIONS = 100  # of one prompt
+VISITORS_ROOM = 30_000_000  # bytes for everything that all visitors have saved here. A full disk stops Postgres
 # What other visitors have made is left out of the lists unless somebody asks for it: it would bury the real things.
 # $1: show it all the same, $2: the caller.
 _KNOWN = f"($1 OR owner IN ('{ADMINS}', '{PLATFORM}', $2))"
+_VISITORS = f"NOT IN ('{ADMINS}', '{PLATFORM}')"
 
 
 class Form(BaseModel):
@@ -64,6 +69,21 @@ class RunIn(Form):
     dataset: str
     versions: list[int] = Field(min_length=1, max_length=4)
     models: list[str] = Field(min_length=1, max_length=4)
+
+
+async def _is_there_room(request: Request) -> None:
+    """Anybody on the internet can be a visitor and save things. Without this, one of them filled the disk in
+    eight seconds, and Postgres did not start again. pg_column_size: how much it takes on the disk."""
+    if request.state.caller.role != "visitor":
+        return
+    used = await request.app.state.pool.fetchval(
+        f"""SELECT (SELECT coalesce(sum(pg_column_size(examples)), 0) FROM datasets WHERE owner {_VISITORS})
+                 + (SELECT coalesce(sum(pg_column_size(examples)), 0) FROM eval_runs WHERE owner {_VISITORS})
+                 + (SELECT coalesce(sum(pg_column_size(template)), 0) FROM prompt_versions v
+                    JOIN prompts p ON p.name = v.prompt WHERE p.owner {_VISITORS})"""
+    )
+    if used > VISITORS_ROOM:
+        raise HTTPException(507, "The room for things that visitors save here is full. Please tell us.")
 
 
 # ---------- prompts ----------
@@ -112,6 +132,7 @@ async def _note_live(request: Request, conn: Any, name: str, version: int) -> No
 
 @router.post("/prompts", status_code=201)
 async def create_prompt(request: Request, body: PromptIn):
+    await _is_there_room(request)
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         try:
             await conn.execute(
@@ -154,6 +175,7 @@ async def get_prompt(request: Request, name: str):
 async def copy_prompt(request: Request, name: str, body: CopyIn):
     """A copy of one's own, with all versions. So everybody can change and promote something real
     without touching the original."""
+    await _is_there_room(request)
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         try:
             copied = await conn.fetchval(
@@ -188,6 +210,7 @@ async def delete_prompt(request: Request, name: str):
 async def add_version(request: Request, name: str, body: VersionIn):
     """A new version is not live. Existing versions are never changed."""
     await _prompt_to_change(request, name)
+    await _is_there_room(request)
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         # FOR UPDATE: two people saving at the same time get two different numbers.
         await conn.execute("SELECT 1 FROM prompts WHERE name = $1 FOR UPDATE", name)
@@ -198,6 +221,8 @@ async def add_version(request: Request, name: str, body: VersionIn):
             body.template,
             body.note,
         )
+        if version > MAX_VERSIONS:  # an exception ends the transaction, and nothing is saved
+            raise HTTPException(409, f"A prompt can have {MAX_VERSIONS} versions. Please begin a new one.")
     return {"version": version, "variables": prompts.variables_in(body.template)}
 
 
@@ -308,12 +333,16 @@ async def save_dataset(request: Request, name: str, body: DatasetIn):
         raise HTTPException(422, "Use small letters, digits, dots and dashes for the name.")
     if problems := evals.problems_in(body.examples):
         raise HTTPException(422, "; ".join(problems[:5]))
+    examples = json.dumps(body.examples)
+    if len(examples) > MAX_DATASET:
+        raise HTTPException(413, f"These examples have {len(examples):,} characters, {MAX_DATASET:,} are allowed.")
+    await _is_there_room(request)
     await pool.execute(
         """INSERT INTO datasets (name, description, examples, owner) VALUES ($1, $2, $3, $4)
            ON CONFLICT (name) DO UPDATE SET description = $2, examples = $3, updated_at = now()""",
         name,
         body.description,
-        json.dumps(body.examples),
+        examples,
         me,
     )
     return await get_dataset(request, name)
@@ -353,6 +382,12 @@ async def start_run(request: Request, body: RunIn):
                     422, f"Example {i} has no value for {', '.join(missing)}, which version {version} needs."
                 )
     await not_too_often(request, "comparisons", 10)
+    await _is_there_room(request)
+    caller = request.state.caller
+    if caller.role == "visitor" and await request.app.state.budgets.no_more_runs(caller.name):
+        raise HTTPException(
+            429, f"Your comparisons have cost {rupees(VISITORS_RUNS_INR)} today. That is what we pay for one visitor."
+        )
     run_id = await pool.fetchval(
         "INSERT INTO eval_runs (prompt, dataset, versions, models, examples, owner) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         body.prompt,
@@ -368,10 +403,13 @@ async def start_run(request: Request, body: RunIn):
 _SCORES = """SELECT version, model, count(*) AS asked, count(passed) AS answered, count(*) FILTER (WHERE passed) AS passed,
                     percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_ms, avg(cost_inr)::float8 AS cost_inr
              FROM eval_results WHERE run_id = $1 GROUP BY version, model ORDER BY version, model"""
-# The same question on the same model: how often was one version right and another one wrong?
-_DUELS = """SELECT a.version AS winner, b.version AS loser, count(*) AS n FROM eval_results a
-            JOIN eval_results b ON (b.run_id, b.example, b.model) = (a.run_id, a.example, a.model)
-            WHERE a.run_id = $1 AND a.passed AND NOT b.passed GROUP BY 1, 2"""
+# In how many questions was one version better than another one? Two models with the same question are no two proofs, so
+# a question counts once: for the version that was right on more of the models.
+_DUELS = """SELECT winner, loser, count(*) AS n FROM (
+              SELECT a.example, a.version AS winner, b.version AS loser FROM eval_results a
+              JOIN eval_results b ON (b.run_id, b.example, b.model) = (a.run_id, a.example, a.model)
+              WHERE a.run_id = $1 AND a.passed IS NOT NULL AND b.passed IS NOT NULL
+              GROUP BY 1, 2, 3 HAVING sum(a.passed::int) > sum(b.passed::int)) AS won GROUP BY 1, 2"""
 
 
 async def _run_view(request: Request, run: asyncpg.Record) -> dict[str, Any]:

@@ -26,8 +26,11 @@ from uuid import UUID
 
 import asyncpg
 import httpx
+import redis.asyncio as aioredis
 
+from tomato.budgets import BudgetTracker
 from tomato.config import get_settings
+from tomato.control.access import ADMINS, PLATFORM
 from tomato.db import apply_schema, create_pool
 from tomato.evals import grade, in_words, judge_request, request_for
 from tomato.logs import hide_personal_details_in_logs
@@ -47,8 +50,14 @@ _CLAIM = f"""UPDATE eval_runs SET status = 'running', alive_at = now() WHERE id 
 
 
 class Runner:
-    def __init__(self, pool: asyncpg.Pool, gateway: httpx.AsyncClient, pauses_s: tuple[float, ...] = PAUSES_S):
-        self.pool, self.gateway, self.pauses_s = pool, gateway, pauses_s
+    def __init__(
+        self,
+        pool: asyncpg.Pool,
+        gateway: httpx.AsyncClient,
+        budgets: BudgetTracker,
+        pauses_s: tuple[float, ...] = PAUSES_S,
+    ):
+        self.pool, self.gateway, self.budgets, self.pauses_s = pool, gateway, budgets, pauses_s
 
     async def run_once(self) -> UUID | None:
         """Take one order and finish it. None: there was nothing to do."""
@@ -71,6 +80,7 @@ class Runner:
         ]
         log.info("run %s: %d questions", run["id"], len(jobs))
         places = asyncio.Semaphore(AT_ONCE)
+        visitor = run["owner"] not in (ADMINS, PLATFORM)
 
         async def one(i: int, version: int, model: str) -> None:
             async with places:
@@ -81,6 +91,10 @@ class Runner:
                         # A question that nobody can grade must not stop the others, again and again.
                         log.exception("run %s, example %d", run["id"], i)
                         result = (None, f"could not be graded: {e!r}"[:200], "", None, None, None)
+                    if visitor:
+                        await self.budgets.record_run(run["owner"], result[4] or 0)
+                        if await self.budgets.no_more_runs(run["owner"]):
+                            await self._stop(run["id"])
                     await self.pool.execute(
                         """INSERT INTO eval_results (run_id, example, version, model, passed, why, answer, latency_ms, cost_inr, trace_id)
                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING""",
@@ -96,6 +110,11 @@ class Runner:
             "UPDATE eval_runs SET status = 'done', finished_at = now() WHERE id = $1 AND status = 'running'", run["id"]
         )
         return run["id"]
+
+    async def _stop(self, run_id: UUID) -> None:
+        await self.pool.execute(
+            "UPDATE eval_runs SET status = 'stopped', finished_at = now() WHERE id = $1 AND status = 'running'", run_id
+        )
 
     async def _still_wanted(self, run_id: UUID) -> bool:
         """Gives a sign of life, and notices when somebody pressed "stop"."""
@@ -139,12 +158,13 @@ async def work(stop: asyncio.Event) -> None:
     """Does the orders until somebody sets `stop`."""
     settings = get_settings()
     pool = await create_pool(settings.database_url)
+    redis = aioredis.from_url(settings.redis_url, decode_responses=True)
     await apply_schema(pool)
     key = await service_key(pool, TEAM, budget_inr=settings.evals_budget_inr)
     async with httpx.AsyncClient(
         base_url=settings.gateway_url, headers={"Authorization": f"Bearer {key}"}, timeout=120
     ) as gateway:
-        runner = Runner(pool, gateway)
+        runner = Runner(pool, gateway, BudgetTracker(redis))
         log.info("ready")
         while not stop.is_set():
             try:
@@ -155,6 +175,7 @@ async def work(stop: asyncio.Event) -> None:
             if worked is None:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), 2)
+    await redis.aclose()
     await pool.close()
     log.info("stopped")
 

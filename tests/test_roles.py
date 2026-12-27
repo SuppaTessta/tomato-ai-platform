@@ -312,3 +312,21 @@ async def test_a_short_key_opens_nothing(control, field, role):
         r = await answer_to(key)
         assert r.status_code == 401 and ("shorter than 16" in r.text) is bool(key)  # the owner has to know why
     assert (await answer_to("these-are-16-now")).json()["role"] == role
+
+
+async def test_a_visitor_can_not_fill_the_disk(call, visitors, monkeypatch):
+    """A test set had no limit. 330 MB were full in eight seconds, and Postgres did not start again."""
+    me, _ = visitors
+    name = f"big-{uuid.uuid4().hex[:8]}"
+    big = [{"input": "x" * 250_000, "expected": "y"}]
+    assert (await call(me, "PUT", f"/datasets/{name}", examples=big)).status_code == 413
+    assert (await call(me, "POST", "/prompts", name=name, template="One")).status_code == 201
+    monkeypatch.setattr("tomato.control.registry.VISITORS_ROOM", 1)  # all visitors together
+    small = {"examples": [{"input": "x", "expected": "y"}]}
+    for method, path, body in (
+        ("PUT", f"/datasets/{name}", small),
+        ("POST", f"/prompts/{name}/versions", {"template": "Two"}),
+        ("POST", f"/prompts/{name}/copy", {"name": f"{name}-2"}),
+    ):
+        assert (await call(me, method, path, **body)).status_code == 507
+        assert (await call(ADMIN, method, path, **body)).status_code < 300  # it is only about visitors

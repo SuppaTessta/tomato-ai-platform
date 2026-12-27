@@ -186,8 +186,8 @@ def luck(only_one: int, only_the_other: int) -> float:
 
 
 def verdict(scores: list[dict[str, Any]], duels: dict[tuple[int, int], int]) -> dict[str, Any] | None:
-    """The best version against the second best. `duels[2, 1]`: how many questions version 2 got right and version 1
-    got wrong, on the same model. None: there are no two versions with answers."""
+    """The best version against the second best. `duels[2, 1]`: in how many questions version 2 did better than version 1
+    (it was right on more of the models). None: there are no two versions with answers."""
     versions = sorted({s["version"] for s in scores})
     ranking = []
     for version in versions:

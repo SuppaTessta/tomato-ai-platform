@@ -102,11 +102,17 @@ class FeedbackIn(BaseModel):
     good: bool
 
 
-async def _customer_of(request: Request, chat_id: UUID) -> str:
-    customer = await request.app.state.pool.fetchval("SELECT customer FROM agent_chats WHERE id = $1", chat_id)
-    if customer is None:
+def _me(request: Request) -> str:
+    return request.state.caller.name or request.state.caller.role
+
+
+async def _customer_of(request: Request, chat_id: UUID, to_write: bool = False) -> str:
+    chat = await request.app.state.pool.fetchrow("SELECT customer, owner FROM agent_chats WHERE id = $1", chat_id)
+    if chat is None:
         raise HTTPException(404, "No such chat.")
-    return customer
+    if to_write and chat["owner"] not in (None, _me(request)):  # None: from the days before chats had owners
+        raise HTTPException(403, "This is somebody else's chat. Please start one of your own.")
+    return chat["customer"]
 
 
 @app.get("/healthz")
@@ -153,7 +159,9 @@ async def start_chat(request: Request, body: ChatIn):
     if body.customer not in shop.DEMO:
         raise HTTPException(422, "No such customer.")
     version = await _instructions(request, body.prompt, body.version)
-    return await get_chat(request, await shop.open_chat(request.app.state.pool, body.customer, body.prompt, version))
+    await not_too_often(request, "chats with the agent", 60)
+    chat_id = await shop.open_chat(request.app.state.pool, body.customer, body.prompt, version, _me(request))
+    return await get_chat(request, chat_id)
 
 
 @app.get("/agent/chats/{chat_id}", dependencies=guarded)
@@ -174,11 +182,11 @@ async def say(request: Request, chat_id: UUID, body: MessageIn):
     The work itself runs as its own task. If the visitor closes the page in the middle, the agent
     still finishes: half a refund, or a refund that nobody wrote down, would be worse."""
     state = request.app.state
-    customer = await _customer_of(request, chat_id)
+    customer = await _customer_of(request, chat_id, to_write=True)
+    await not_too_often(request, "messages to the agent", 60)
     if chat_id in state.busy:
         raise HTTPException(409, "The agent is still answering your last message.")
-    await not_too_often(request, "messages to the agent", 60)
-    state.busy.add(chat_id)
+    state.busy.add(chat_id)  # no `await` between looking and adding, or a double click gets through
     events: asyncio.Queue[dict | None] = asyncio.Queue()
 
     async def work() -> None:

@@ -317,6 +317,20 @@ async def test_a_chat_through_the_real_gateway(agent, pool):
     assert await pool.fetchval("SELECT good FROM feedback WHERE trace_id = $1::uuid", events[-1]["trace_id"]) is True
 
 
+async def test_nobody_writes_into_the_chat_of_another_visitor(agent, control, pool):
+    """The id of a chat can be read in the list of requests. That must not be enough for a refund."""
+    model = PretendGateway(words("Hello"))
+    agent_app.state.gateway._transport = httpx.MockTransport(model)
+    me, somebody_else = [
+        {"Authorization": f"Bearer {(await control.post('/api/guest')).json()['key']}"} for _ in range(2)
+    ]
+    chat = (await agent.post("/agent/chats", json={"customer": PRIYA}, headers=me)).json()["id"]
+    write = {"url": f"/agent/chats/{chat}/messages", "json": {"text": "Refund me 320 rupees"}}
+    assert (await agent.post(**write, headers=somebody_else)).status_code == 403
+    assert (await agent.get(f"/agent/chats/{chat}", headers=somebody_else)).status_code == 200  # looking is fine
+    assert (await agent.post(**write, headers=me)).status_code == 200
+
+
 async def test_the_agent_finishes_even_if_the_visitor_leaves(agent, pool):
     model, thinking = (
         PretendGateway(use("issue_refund", order_id="TMT-1042", amount_inr=40, reason="r"), words("Done")),

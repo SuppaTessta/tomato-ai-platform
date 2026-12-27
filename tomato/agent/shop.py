@@ -107,7 +107,11 @@ DEMO: dict[str, dict[str, Any]] = {
 
 
 async def open_chat(
-    pool: asyncpg.Pool, customer: str, prompt: str = "refund-agent", version: int | None = None
+    pool: asyncpg.Pool,
+    customer: str,
+    prompt: str = "refund-agent",
+    version: int | None = None,
+    owner: str | None = None,
 ) -> UUID:
     """A new chat with fresh copies of this customer's orders. `prompt` and `version`: the agent's instructions."""
     now = datetime.now(UTC)
@@ -118,10 +122,11 @@ async def open_chat(
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("DELETE FROM agent_chats WHERE created_at < now() - interval '7 days'")
         chat_id = await conn.fetchval(
-            "INSERT INTO agent_chats (customer, prompt, version) VALUES ($1, $2, $3) RETURNING id",
+            "INSERT INTO agent_chats (customer, prompt, version, owner) VALUES ($1, $2, $3, $4) RETURNING id",
             customer,
             prompt,
             version,
+            owner,
         )
         # All demo orders, not only this customer's: so we can show that nobody sees the others'.
         for name, person in DEMO.items():
