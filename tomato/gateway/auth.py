@@ -18,7 +18,7 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import Request
 
-from tomato.db import DATABASE_AWAY
+from tomato.db import DATABASE_AWAY, in_time
 from tomato.security import hash_key
 from tomato.teams import EDITION
 
@@ -26,6 +26,8 @@ log = logging.getLogger("tomato.auth")
 
 REMEMBER_S = 60  # in case the news of a change got lost on its way
 MOST_CARDS = 5_000
+PATIENCE_S = 3.0  # with Postgres, for a team that we don't know yet
+SHORT_PATIENCE_S = 0.5  # for one that we know, and only want to ask about once more
 
 
 class Cards:
@@ -59,7 +61,9 @@ class Cards:
             lookup = self._on_the_way[key] = asyncio.create_task(self._ask_postgres(key))
             lookup.add_done_callback(lambda _: self._on_the_way.pop(key, None))
         try:
-            return await asyncio.shield(lookup), None  # shield: if one of them hangs up, the others still get it
+            patience_s = SHORT_PATIENCE_S if team and not fresh else PATIENCE_S
+            # shield: if one of them hangs up, the others still get it
+            return await in_time(asyncio.shield(lookup), patience_s), None
         except DATABASE_AWAY:
             if team and not fresh:  # Postgres is away. Then nobody can have changed the team
                 self._known[key] = (edition, time.monotonic(), team)  # and we don't ask again for a minute

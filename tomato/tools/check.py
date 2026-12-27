@@ -28,8 +28,8 @@ SAME = [
     ("Do you deliver after midnight?", "Can I order something at 1 in the night?"),
     ("How long does a refund take?", "When will I get my refund?"),
     ("What is the capital of France?", "Tell me the capital city of France"),
-    ("Mera refund kab aayega?", "When will my refund come?"),
-    ("Order kaise cancel kare?", "How to cancel an order?"),
+    ("Mera refund kab aayega?", "Refund kitne din mein milega?"),
+    ("ऑर्डर कैसे रद्द करूँ?", "मुझे अपना ऑर्डर रद्द करना है, क्या करूँ?"),
     ("How can I change my delivery address?", "I need to update the address of my order"),
     ("My payment failed, what now?", "The payment went wrong, what should I do?"),
     ("How do I talk to a person?", "Can I speak to a human agent?"),
@@ -39,6 +39,8 @@ SAME = [
     ("Where can I rate a restaurant?", "How do I leave a review for a restaurant?"),
     ("What should I do if my food is cold?", "My food arrived cold, what can I do?"),
     ("Do you have Jain food?", "Which Jain dishes can I order?"),
+    ("Khana kab tak aayega?", "Mera khana kitni der mein aayega?"),
+    ("Address kaise badle?", "Mujhe apna address change karna hai, kaise karu?"),
 ]
 # Almost the same words, but one answer would be wrong for the other question:
 DIFFERENT = [
@@ -62,6 +64,13 @@ DIFFERENT = [
     ("What is the minimum order?", "What is the maximum order?"),
     ("Who won the match yesterday?", "Who won the match today?"),
     ("What is the capital of Australia?", "What is the largest city in Australia?"),
+    # The same question in another language. The saved answer would be right, but nobody asked for it in that language.
+    ("Mera refund kab aayega?", "When will my refund come?"),
+    ("Order kaise cancel kare?", "How to cancel an order?"),
+    ("Khana kab tak aayega?", "When will the food arrive?"),
+    ("How do I change my address?", "Address kaise badle?"),
+    ("Kya delivery free hai?", "Is delivery free?"),
+    ("Can I change my address after ordering?", "क्या मैं ऑर्डर देने के बाद पता बदल सकता हूँ?"),
 ]
 
 

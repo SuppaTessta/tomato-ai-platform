@@ -24,6 +24,7 @@ TIMEOUT_S = 1.5  # an embedding is a shortcut: if it isn't quick, we do without
 
 
 class Embedder(Protocol):
+    company: str
     model: str
 
     async def embed(self, text: str) -> tuple[list[float], int]:
@@ -49,6 +50,8 @@ def _to_size(values: list[float]) -> list[float]:
 
 class GeminiEmbedder:
     """https://ai.google.dev/api/embeddings"""
+
+    company = "gemini"
 
     def __init__(self, api_key: str, model: str, url: str):
         self.model = model
@@ -80,6 +83,7 @@ class GeminiEmbedder:
 class MockEmbedder:
     """For tests: texts that share many words are close together. No meaning, but predictable."""
 
+    company = "mock"
     model = "mock-embedding"
     _SMALL_WORDS = frozenset(
         [

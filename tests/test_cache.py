@@ -7,6 +7,7 @@ whatever stands between [mock-a:reply] and [/reply], which lets a test play the 
 import asyncio
 import dataclasses
 import json
+import time
 
 import pytest
 
@@ -74,7 +75,7 @@ async def team(gateway, control):
 async def test_the_same_words_again_are_free(team):
     first = await team.ask("Where is my order?")
     before = await team.usage()
-    again = await team.ask("where is my   ORDER")  # capitals, spaces and the ? don't matter
+    again = await team.ask("  Where is my order? ")
     assert first.headers["x-tomato-cache"] == "miss" and again.headers["x-tomato-cache"] == "hit"
     assert again.json()["choices"] == first.json()["choices"] and again.json()["id"] != first.json()["id"]
     assert again.headers["x-tomato-provider"] == "cache" and float(again.headers["x-tomato-cost-inr"]) == 0
@@ -246,10 +247,30 @@ async def test_lock_3_pictures_and_tool_results(team):
         ("Veg biryani?", "Non-veg biryani?", False),
         ("No onions please", "I do not want onions", True),
         ("Order नहीं आया", "Order आया", False),
+        # The question means the same, but whoever asks in Hindi can't use the English answer.
+        ("Can I change the address?", "क्या मैं पता बदल सकता हूँ?", False),
+        ("मेरा ऑर्डर कहाँ है?", "মেরা অর্ডার কোথায়?", False),
+        ("मेरा order कहाँ है?", "मेरा ऑर्डर कहाँ है?", True),
+        ("Café open?", "Cafe open?", True),
     ],
 )
 def test_lock_4_numbers_and_the_word_not(a, b, same):
     assert may_mean_the_same(a, b) is may_mean_the_same(b, a) is same
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        ("How many homes can 5 MW supply", "How many homes can 5 mW supply"),
+        ("What is 5!", "What is 5?"),
+        ("Hash of Password", "Hash of password"),
+        ("What does this print: if a:\n  b()\nc()", "What does this print: if a:\n  b()\n  c()"),
+    ],
+)
+async def test_almost_the_same_letters_are_not_the_same_words(team, a, b):
+    """They were, until a strict reader tried these. Now the judge has to say yes (here it says nothing)."""
+    await team.ask(a)
+    assert await team.cache(a) == "hit" and await team.cache(b) == "miss"
 
 
 async def test_lock_4_another_order_number_is_another_question(team):
@@ -389,3 +410,46 @@ def test_the_fingerprint_sees_small_differences():
     assert (
         q() == q(stream=True, user="u1") and len({q(), q(temperature=0), q(max_tokens=5), q(model="x"), q(seed=1)}) == 5
     )
+
+
+async def test_a_silent_postgres_costs_one_customer_a_moment_and_the_others_nothing(team, monkeypatch):
+    """Not refused, but silent: the worst way to be away. Customers stood in line for minutes, for a shortcut."""
+    monkeypatch.setattr("tomato.gateway.cache.PATIENCE_S", 0.2)
+    asked = []
+
+    class Silent:
+        async def fetch(self, *question):
+            asked.append(question)
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(gateway_app.state.cache, "pool", Silent())
+    started = time.monotonic()
+    assert await team.cache("Is anybody there?") == "miss" and 0.2 <= time.monotonic() - started < 0.6
+    started = time.monotonic()
+    assert {await team.cache(f"Hello number {i}?") for i in range(5)} == {"miss"}
+    assert time.monotonic() - started < 0.2 and len(asked) == 1
+
+
+async def test_a_route_for_one_company_keeps_helpers_and_embeddings_to_it(team, monkeypatch):
+    """The topic check and the cache's judge ask "any cheap model", and embeddings go to Google. Not from here."""
+    seen, real = [], MockProvider.chat
+
+    async def chat(self, body):
+        seen.append(self.name)
+        return await real(self, body)
+
+    monkeypatch.setattr(MockProvider, "chat", chat)
+    await team.set(blocked_topics=["politics"])
+    r = await team.control.put(
+        f"/api/admin/teams/{team.id}/routes/private",
+        headers=ADMIN,
+        json={"policy": "cheapest", "providers": ["mock-b"]},
+    )
+    assert r.status_code == 200
+    for text in ("How do I cancel my big pizza order?", f"Please, how can I cancel the big pizza order? {YES}"):
+        assert (await team.ask(text, headers={"X-Tomato-Route": "private"})).headers["x-tomato-provider"] == "mock-b"
+    assert set(seen) == {"mock-b"}
+    places = await control_app.state.pool.fetch(
+        "SELECT embedding IS NULL AS missing FROM cache_entries WHERE team_id = $1::uuid", team.id
+    )
+    assert len(places) == 2 and all(p["missing"] for p in places)

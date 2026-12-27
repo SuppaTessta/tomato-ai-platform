@@ -1,6 +1,7 @@
 """Whose key is this? The gateway remembers the answer, but never longer than it is true."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -181,6 +182,21 @@ async def test_a_postgres_that_hangs_costs_one_customer_three_seconds_not_all(ga
     assert len(asked) == 1
 
 
+async def test_a_postgres_that_says_nothing_does_not_stop_a_team_we_know(gateway, api_key, monkeypatch):
+    await crowd(gateway, api_key)
+
+    async def silent(_):
+        await asyncio.sleep(30)
+
+    cards = gateway_app.state.cards
+    monkeypatch.setattr(cards, "_ask_postgres", silent)
+    monkeypatch.setattr(cards_module, "SHORT_PATIENCE_S", 0.1)
+    monkeypatch.setattr(cards_module, "REMEMBER_S", 0)
+    started = time.monotonic()
+    assert {r.status_code for r in await crowd(gateway, *[api_key] * 20)} == {200}
+    assert time.monotonic() - started < 1
+
+
 async def test_every_key_gets_its_own_team(gateway, control, asked):
     keys = [(await control.post("/api/eval/team", json={"rpm": n})).json()["api_key"] for n in (11, 22)]
     for _ in range(2):
@@ -214,8 +230,9 @@ async def test_a_failed_question_is_not_remembered(gateway, api_key, monkeypatch
     assert [(await crowd(gateway, api_key))[0].status_code for _ in range(2)] == [503, 200]
 
 
-async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
-    """Counting, budget, edition, resting models and circuits: everything travels together."""
+async def test_two_trips_before_the_first_word(gateway, api_key, monkeypatch):
+    """Counting, budget, edition, resting models and circuits: everything travels together. Then the promise to the
+    budget, which must know what the request looks like."""
     await crowd(gateway, api_key)  # now the key is known
     await all_done(gateway_app.state.background)
     trips, walk = [], type(gateway_app.state.redis)._walk
@@ -234,10 +251,15 @@ async def test_one_trip_before_the_first_word(gateway, api_key, monkeypatch):
 
     monkeypatch.setattr(provider, "chat", noting)
     assert (await crowd(gateway, api_key))[0].status_code == 200
-    assert before == [1] and sorted(trips[0]) == [
-        "GET",
-        "HMGET",
-        "HMGET",
-        "HMGET",
-        "MGET",
-    ]  # this key has no rate limit
+    assert (
+        before == [2]
+        and trips[1] == ["EVALSHA"]
+        and sorted(trips[0])
+        == [
+            "GET",
+            "HMGET",
+            "HMGET",
+            "HMGET",
+            "MGET",
+        ]
+    )  # this key has no rate limit
